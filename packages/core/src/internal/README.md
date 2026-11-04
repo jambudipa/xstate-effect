@@ -80,3 +80,10 @@ does not belong here.
   own, non-enumerable property on the logic and on its `transition` function, so a spread copy
   of the logic still carries it. An action's stop target and delay are own, non-enumerable
   properties under registered symbols, so a second copy of the library reads them.
+
+## Known limits (found by a consumer, 0.4.1)
+
+- A progress delay whose implementation is missing gets no `NoProgressGuarantee` finding when an
+  agent invocation in the same state already guarantees exit. A plain function in its place
+  fails at machine creation with `ProgressDelayError`, but a missing one is seen only as a lower
+  explored count and a changed certificate hash.

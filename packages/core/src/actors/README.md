@@ -44,3 +44,9 @@ plainest example of the pattern that the other creators follow.
   machine waits for the macrostep, from a fiber whose `ProcessingActors` marker is cleared
   (`src/internal/processingActors.ts`), and a move stops the agent before the delivery returns.
   Its loop writes the attempt count ahead of each turn through its own actor.
+
+## Known limits (found by a consumer, 0.4.1)
+
+- A machine whose actors require services cannot be passed to the `graph` proof and explorer
+  functions without a cast; see `src/graph/README.md`. Build the machine again from its config
+  and implementations for the proof.

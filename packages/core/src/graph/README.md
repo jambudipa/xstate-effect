@@ -69,3 +69,16 @@ never starts an actor.
 - **Coupling with `src/actions`.** `validateMachine` finds a delayed `raise` or `sendTo` through
   the delay that `withDelay` attaches to the action definition. An action creator that drops
   that delay makes `createTestModel` accept a machine it cannot drive.
+
+## Known limits (found by a consumer, 0.4.1)
+
+- **`explore` cost follows the raw state space.** A merged state is expanded again for each
+  distinct raw value of its fields (`mergeKey`), so an abstraction does not cut the work. Each
+  order of independent children is a distinct raw state, and a field that grows on every cycle
+  makes the space infinite. A consumer run machine with two leaves did not finish in 155 s
+  (13 022 states). An expansion keyed by abstract value would remove this limit.
+- **A machine that requires services is refused by type.** `certify`, `checkCertificate`,
+  `proveSettlement`, `explore` and `processRestart` take `AnyStateMachine`, which a machine with a
+  non-empty `R` does not satisfy. A cast-free way is to pass
+  `createMachine(machine.config, machine.implementations)`: its `R` is `never`. The explorer
+  starts no actor, so nothing asks for the services.

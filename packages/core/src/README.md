@@ -78,3 +78,8 @@ needs neither the engine nor the runtime goes in `internal/`.
 - `docs/decisions.md` defines the decision ids (D-n, SD-n) that comments here cite.
 - Comments cite upstream by its file at xstate@5.33.2. Keep the citation current when you
   change the ported code.
+
+## Known limits
+
+The limits a consumer found in 0.4.1 are listed in `graph/README.md`, `actors/README.md` and
+`internal/README.md`, each under "Known limits".
