@@ -767,7 +767,7 @@ const cycleFindings = (proof: Proof): ReadonlyArray<SettlementFinding> => {
  * @since 0.4.0
  * @category Settlement
  */
-export const libraryVersion = "0.4.1"
+export const libraryVersion = "0.4.2"
 
 /**
  * What an explorer reports to {@link certify}: the states it visited, and optionally its verdict.

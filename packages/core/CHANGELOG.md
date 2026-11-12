@@ -1,5 +1,13 @@
 # @jambudipa/xstate-effect
 
+## 0.4.2
+
+### Patch Changes
+
+- Test against Effect 4.1.4 and run strict Effect diagnostics alongside ESLint.
+  Preserve the original values from promise rejections and graph callbacks that throw.
+  Document the current limits of actor turns, settlement, and wide state configurations.
+
 ## 0.4.1
 
 ### Patch Changes
