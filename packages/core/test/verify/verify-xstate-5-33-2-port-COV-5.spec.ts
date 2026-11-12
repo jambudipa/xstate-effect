@@ -217,6 +217,26 @@ describe("COV-5 the graph entry point describes, keys and traces the paths of an
       assert.deepStrictEqual(reason, { code: "E_STATE" })
     }))
 
+  it.effect("[COV-5] a model returns the original values thrown by a state test or matcher", () =>
+    Effect.gen(function* () {
+      const path = yield* pathToThird
+      const callbackFailure = { code: "E_CALLBACK" }
+      const model = yield* createTestModel(line)
+      const callbackResult = yield* Effect.flip(model.testPath(path, {
+        states: { third: () => { throw callbackFailure } },
+      }))
+      assert.strictEqual(callbackResult, callbackFailure)
+
+      const matcherFailure = { code: "E_MATCHER" }
+      const customModel = yield* createTestModel(line, {
+        stateMatcher: () => { throw matcherFailure },
+      })
+      const matcherResult = yield* Effect.flip(customModel.testPath(path, {
+        states: { third: () => Effect.void },
+      }))
+      assert.strictEqual(matcherResult, matcherFailure)
+    }))
+
   it.effect("[COV-5] a machine model's state key names the event and the previous value when the value changed, compared by structure", () =>
     Effect.gen(function* () {
       const model = yield* createTestModel(

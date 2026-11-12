@@ -63,14 +63,16 @@ const isEffectResult = (result: void | Effect.Effect<unknown, unknown>): result 
  * value, and the Effect it returns runs (upstream awaits the returned promise).
  */
 const runCallback = (callback: () => void | Effect.Effect<unknown, unknown>): Effect.Effect<void, unknown> =>
-  Effect.flatMap(Effect.try({ try: callback, catch: Function.identity }), (result) =>
-    isEffectResult(result) ? Effect.asVoid(result) : Effect.void
+  Effect.try(callback).pipe(
+    Effect.mapError(({ cause }) => cause),
+    Effect.flatMap((result) => isEffectResult(result) ? Effect.asVoid(result) : Effect.void)
   )
 
 /** Runs a state matcher: what it throws fails the Effect; the Effect it returns runs. */
 const runMatcher = (matcher: () => boolean | Effect.Effect<boolean, unknown>): Effect.Effect<boolean, unknown> =>
-  Effect.flatMap(Effect.try({ try: matcher, catch: Function.identity }), (result) =>
-    typeof result === "boolean" ? Effect.succeed(result) : result
+  Effect.try(matcher).pipe(
+    Effect.mapError(({ cause }) => cause),
+    Effect.flatMap((result) => typeof result === "boolean" ? Effect.succeed(result) : result)
   )
 
 /**
