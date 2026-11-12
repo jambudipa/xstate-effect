@@ -271,15 +271,9 @@ describe('waitFor', () => {
     controller.abort(new Error('Aborted!'));
     const spy = vi.spyOn(service, 'subscribe');
     const changesSpy = vi.spyOn(service, 'changes', 'get');
-    yield* waitFor(service, (state) => state.matches('b'), { signal }).pipe(
-      Effect.andThen(Effect.fail(new Error('Should not be reached'))),
-      Effect.catch(() =>
-        Effect.sync(() => {
-          expect(spy).not.toHaveBeenCalled();
-          expect(changesSpy).not.toHaveBeenCalled();
-        })
-      )
-    );
+    yield* Effect.flip(waitFor(service, (state) => state.matches('b'), { signal }));
+    expect(spy).not.toHaveBeenCalled();
+    expect(changesSpy).not.toHaveBeenCalled();
   }));
 
   // upstream: test/waitFor.test.ts > waitFor > should not listen for the "abort" event when it receives an aborted signal
@@ -308,14 +302,8 @@ describe('waitFor', () => {
     const spy = vi.fn();
     signal.addEventListener = spy;
 
-    yield* waitFor(service, (state) => state.matches('b'), { signal }).pipe(
-      Effect.andThen(Effect.fail(new Error('Should not be reached'))),
-      Effect.catch(() =>
-        Effect.sync(() => {
-          expect(spy).not.toHaveBeenCalled();
-        })
-      )
-    );
+    yield* Effect.flip(waitFor(service, (state) => state.matches('b'), { signal }));
+    expect(spy).not.toHaveBeenCalled();
   }));
 
   // upstream: test/waitFor.test.ts > waitFor > should not listen for the "abort" event for actor in its final state that matches the predicate
@@ -468,12 +456,8 @@ describe('waitFor', () => {
 
     yield* waitFor(service, (state) => state.matches('never'), { signal }).pipe(
       Effect.raceFirst(Effect.forever(TestClock.adjust("10 millis"))),
-      Effect.andThen(Effect.fail(new Error('Should not be reached'))),
-      Effect.catch(() =>
-        Effect.sync(() => {
-          expect(spy).toHaveBeenCalledTimes(1);
-        })
-      )
+      Effect.flip
     );
+    expect(spy).toHaveBeenCalledTimes(1);
   }));
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Deferred, Effect, Stream } from "effect"
+import { Data, Deferred, Effect, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -14,6 +14,9 @@ import {
 // The SCXML converter is an unexported test-support module (D4, T4.10)
 import { toMachine, sanitizeStateId } from "./support/scxml.js";
 import { getStateNodes } from "../../src/stateUtils.js";
+
+/** An SCXML case that fails or times out before its expected final state. */
+class ScxmlTestFailure extends Data.TaggedError("ScxmlTestFailure")<{ readonly message: string }> {}
 
 // Upstream finds the package folder with `pkg-up`; the port resolves the package's own
 // `package.json` instead (SD-14), which gives the same folder.
@@ -431,7 +434,7 @@ function runW3TestToCompletion(machine: AnyStateMachine) {
     }
     // upstream's test times out when the promise has not settled by then
     if (!(yield* Deferred.isDone(promise))) {
-      return yield* Effect.fail(new Error(`Test timed out in ${TEST_TIMEOUT_MS}ms.`));
+      return yield* new ScxmlTestFailure({ message: `Test timed out in ${TEST_TIMEOUT_MS}ms.` });
     }
     return yield* Deferred.await(promise);
   });
@@ -468,11 +471,9 @@ function runTestToCompletion(
       Effect.andThen(yieldUntil(() => nextState.status === 'done')),
       Effect.andThen(Effect.suspend(() => {
         if (nextState.value === 'fail') {
-          return Effect.fail(
-            new Error(
-              `Reached "fail" state from state ${JSON.stringify(prevState?.value)}`
-            )
-          );
+          return Effect.fail(new ScxmlTestFailure({
+            message: `Reached "fail" state from state ${JSON.stringify(prevState?.value)}`
+          }));
         }
         done = true;
         return Effect.void;

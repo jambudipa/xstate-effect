@@ -17,7 +17,7 @@
  * three lists and the table in step.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber, Logger, Option, Predicate, type Scope } from "effect"
+import { Cause, Data, Effect, Exit, Fiber, Logger, Option, Predicate, type Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -50,6 +50,9 @@ import { SimulatedClock, waitFor } from "../../src/testing/index.js"
 import { toMachine } from "../upstream/support/scxml.js"
 import * as Messages from "./upstream-messages.js"
 import { type Channel, rejectionSites, type ThrowSite, throwSites } from "./upstream-messages.js"
+
+/** A typed event test failure whose message receives the path trace. */
+class EventPathFailure extends Data.TaggedError("EventPathFailure")<{ readonly message: string }> {}
 
 const pkgRoot = fileURLToPath(new URL("../../", import.meta.url))
 const MANIFEST_PATH = join(pkgRoot, "test/upstream/upstream-manifest.json")
@@ -993,7 +996,7 @@ const TRIGGERS: ReadonlyMap<string, Trigger> = new Map<string, Trigger>([
     "src/graph/TestModel.ts:240 effect-failure",
     reaching(
       { rethrown: `inv1 event${PATH_TO_B_AT_GO}` },
-      pathTest({ events: { GO: () => Effect.fail(new Error("inv1 event")) } })
+      pathTest({ events: { GO: () => Effect.fail(new EventPathFailure({ message: "inv1 event" })) } })
     ),
   ],
   [

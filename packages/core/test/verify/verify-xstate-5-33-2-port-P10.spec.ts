@@ -180,10 +180,10 @@ describe("P10 The toPromise equivalent succeeds with the output and fails with t
       yield* failed.send({ type: "GO" })
 
       const output = yield* Effect.promise(() => toPromise(done))
-      const rejection = yield* Effect.flip(Effect.tryPromise({ try: () => toPromise(failed), catch: (error) => error }))
+      const rejection = yield* Effect.flip(Effect.tryPromise(() => toPromise(failed)))
 
       assert.deepStrictEqual(output, Option.some({ count: 100 }))
-      assert.strictEqual(rejection, failure)
+      assert.strictEqual(rejection.cause, failure)
     })
   )
 })

@@ -2,7 +2,7 @@
  * Actor logic tests
  */
 import { describe, it, expect, vi } from "vitest"
-import { Effect, Deferred, Fiber, Option } from "effect"
+import { Data, Effect, Deferred, Fiber, Option } from "effect"
 import {
   fromPromise,
   fromCallback,
@@ -204,9 +204,9 @@ describe("Actor Logic", () => {
     })
 
     it("should handle Effect failures", async () => {
-      const failingActor = fromEffect(() =>
-        Effect.fail(new Error("Effect failed"))
-      )
+      class ActorFailure extends Data.TaggedError("ActorFailure")<{ readonly message: string }> {}
+      const failure = new ActorFailure({ message: "Effect failed" })
+      const failingActor = fromEffect(() => Effect.fail(failure))
 
       const snapshot = await Effect.runPromise(
         Effect.scoped(Effect.gen(function* () {
@@ -219,7 +219,7 @@ describe("Actor Logic", () => {
       )
 
       expect(snapshot.status).toBe("error")
-      expect(Option.getOrThrow(snapshot.error)).toBeInstanceOf(Error)
+      expect(Option.getOrThrow(snapshot.error)).toBe(failure)
     })
 
     it("should support Effect composition", async () => {

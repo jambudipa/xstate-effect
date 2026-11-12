@@ -27,7 +27,7 @@
  * meets a `TypeError` first (ledger DEV-49).
  */
 import { assert, describe, it, vi } from "@effect/vitest"
-import { Effect, Option } from "effect"
+import { Data, Effect, Option } from "effect"
 import { assign, createMachine, fromTransition, isMachineSnapshot, raise, sendTo } from "../../src/index.js"
 import {
   type AdjacencyMap,
@@ -615,10 +615,13 @@ describe("P13 The graph entry point computes paths and test models", () => {
       )
 
       // An event executor's Effect that fails fails the path test the same way
+      class EventTestFailure extends Data.TaggedError("EventTestFailure")<{ readonly message: string }> {}
+      const failure = new EventTestFailure({ message: "exec error" })
       const failed = yield* Effect.flip(
-        model.testPath(path, { events: { NEXT_1: () => Effect.fail(new Error("exec error")) } })
+        model.testPath(path, { events: { NEXT_1: () => Effect.fail(failure) } })
       )
-      assert.isTrue(failed instanceof Error && failed.message.startsWith("exec error\nPath:\n"))
+      assert.strictEqual(failed, failure)
+      assert.isTrue(failure.message.startsWith("exec error\nPath:\n"))
     }))
 
   it.effect("[P13] createTestModel fails with the recorded message for an invocation, an after transition or a delayed action", () =>

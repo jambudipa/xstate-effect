@@ -1,7 +1,7 @@
 /**
  * Actions tests
  */
-import { describe, it, expect, vi } from "vitest"
+import { assert, describe, it, expect, vi } from "vitest"
 import { Effect, Option } from "effect"
 import { evaluateGuard } from "../src/guards/evaluateGuard.js"
 import {
@@ -28,7 +28,7 @@ const createMockContext = <TContext, TEvent extends EventObject>(
   system: {} as any,
   defer: () => Effect.void,
   emit: () => Effect.void,
-  spawn: (() => Effect.fail(new Error("Not implemented"))) as any,
+  spawn: () => assert.fail("Mock spawn is unavailable"),
   stopChild: () => Effect.void,
   children: {},
   // No machine: inline guards only, no named guards or delays

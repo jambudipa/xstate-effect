@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "@effect/vitest"
-import { Deferred, Duration, Effect, Fiber, Option, Scope, Stream } from "effect"
+import { Data, Deferred, Duration, Effect, Fiber, Option, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { interval, of, VirtualAction, VirtualTimeScheduler } from 'rxjs';
 import { map, take } from 'rxjs/operators';
@@ -883,6 +883,8 @@ describe('invoke', () => {
 
       // upstream: test/invoke.test.ts > invoke > with promises (${type}) > should be invoked with a promise factory and stop on unhandled onError target
       it.effect('should be invoked with a promise factory and stop on unhandled onError target', () => Effect.gen(function* () {
+        class InvocationRejected extends Data.TaggedError("InvocationRejected")<{ readonly message: string }> {}
+        const rejection = new InvocationRejected({ message: 'test' });
         const completeSpy = vi.fn();
 
         const promiseMachine = createMachine({
@@ -893,7 +895,7 @@ describe('invoke', () => {
               invoke: {
                 src: fromPromise(() =>
                   createPromise(() => {
-                    throw new Error('test');
+                    throw rejection;
                   })
                 ),
                 onDone: 'success'
@@ -917,8 +919,8 @@ describe('invoke', () => {
         );
         (yield* actor.start);
         const err = yield* Fiber.join(errored);
-        expect(err).toBeInstanceOf(Error);
-        expect((err as any).message).toBe('test');
+        expect(err).toBe(rejection);
+        expect(rejection.message).toBe('test');
         expect(completeSpy).not.toHaveBeenCalled();
       }));
 
