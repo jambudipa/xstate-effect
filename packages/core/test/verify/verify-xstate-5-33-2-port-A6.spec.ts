@@ -232,7 +232,7 @@ describe("A6 emit is delivered after the transition", () => {
           exec: (ctx) =>
             Effect.as(
               ctx.defer(
-                Effect.sync(() => {
+                Effect.sync((): void => {
                   throw boom
                 })
               ),
@@ -299,7 +299,7 @@ describe("A6 emit is delivered after the transition", () => {
         })
         const actor = yield* createActor(machine)
         yield* actor.on("boom", () =>
-          Effect.sync(() => {
+          Effect.sync((): void => {
             throw oops
           })
         )

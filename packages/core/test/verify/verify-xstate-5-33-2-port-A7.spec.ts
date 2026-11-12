@@ -409,7 +409,7 @@ describe("A7 Non-machine logic emits events from async code", () => {
         })
         const actor = yield* createActor(logic)
         yield* actor.on("a7.first", () =>
-          Effect.sync(() => {
+          Effect.sync((): void => {
             throw boom
           })
         )

@@ -134,7 +134,7 @@ describe("ERR-2 Unhandled root errors are reported and listener errors are isola
         yield* actor.start
         let calls = 0
         yield* actor.on("emitted", () =>
-          Effect.sync(() => {
+          Effect.sync((): void => {
             calls++
             throw oops
           })
@@ -170,7 +170,7 @@ describe("ERR-2 Unhandled root errors are reported and listener errors are isola
         const actor = yield* createActor(machine)
         yield* actor.system.inspect((event) =>
           event.type === "@xstate.snapshot"
-            ? Effect.sync(() => {
+            ? Effect.sync((): void => {
                 throw fromInspector
               })
             : Effect.void

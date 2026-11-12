@@ -155,7 +155,7 @@ describe('event emitter', () => {
 
       const actor = (yield* Effect.tap(createActor(machine), (a) => a.start));
       // the listener throws inside its Effect, as upstream's listener throws
-      yield* actor.on('emitted', () => Effect.sync(() => {
+      yield* actor.on('emitted', () => Effect.sync((): void => {
         throw new Error('oops');
       }));
       // upstream sends from a `setTimeout` after the listener is registered

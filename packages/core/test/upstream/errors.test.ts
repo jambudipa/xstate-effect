@@ -887,7 +887,7 @@ describe('error handling', () => {
 
       // the listener throws inside its Effect, as upstream's listener throws; the actor reports
       // the error through the test logger and keeps its status (SD-21)
-      yield* actor.on('emitted', () => Effect.sync(() => {
+      yield* actor.on('emitted', () => Effect.sync((): void => {
         errorThrown = true;
         throw new Error('oops');
       }));

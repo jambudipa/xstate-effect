@@ -395,7 +395,7 @@ describe("C21 system.inspect subscribes within a scope", () => {
           throw thrown
         })
         yield* actor.system.inspect(() =>
-          Effect.sync(() => {
+          Effect.sync((): void => {
             throw inEffect
           })
         )

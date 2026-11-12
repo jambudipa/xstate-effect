@@ -43,7 +43,7 @@ const failureValue = (site: string, form: Form) => ({ site, form })
 /** An Effect that fails with `value` in `form`: a throw inside it, a typed failure, or a defect. */
 const failingEffect = (form: Form, value: unknown): Effect.Effect<never> =>
   form === "throw"
-    ? Effect.sync(() => {
+    ? Effect.suspend((): Effect.Effect<never> => {
         throw value
       })
     : form === "typed failure"
