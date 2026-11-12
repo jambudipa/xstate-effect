@@ -1177,11 +1177,20 @@ describe("HARNESS-2 conformance harness configuration", () => {
       }
     }))
 
-  it.effect("[HARNESS-2] lint runs the cached eslint command over src and test", () =>
+  it.effect("[HARNESS-2] lint runs both strict checks and reports failure from either", () =>
     Effect.sync(() => {
+      const scripts = packageJson().scripts
       assert.strictEqual(
-        packageJson().scripts["lint"],
-        "eslint --cache --cache-location node_modules/.cache/eslint src test"
+        scripts["lint"],
+        "pnpm lint:eslint; eslint_status=$?; pnpm lint:effect; effect_status=$?; exit $(( eslint_status > effect_status ? eslint_status : effect_status ))"
+      )
+      assert.strictEqual(
+        scripts["lint:eslint"],
+        "eslint --cache --cache-location node_modules/.cache/eslint src test --max-warnings=0"
+      )
+      assert.strictEqual(
+        scripts["lint:effect"],
+        "effect-language-service diagnostics --project tsconfig.test.json --format text --severity error,warning --strict"
       )
     }))
 

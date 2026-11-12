@@ -17,6 +17,9 @@ three kinds of test and the guards of the default run.
 
 `pnpm test:coverage` prints a summary and writes `coverage/lcov.info` (gitignored).
 
+`pnpm lint` runs ESLint and the Effect language service over the source and tests. Both checks run
+even if one fails. Warnings fail the gate. Run `pnpm lint:eslint` or `pnpm lint:effect` to run one check.
+
 ## The coverage gate
 
 - **Thresholds:** 90 % lines and 85 % branches over `src/**/*.ts`. They live in one place,
