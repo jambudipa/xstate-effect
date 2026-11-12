@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 The runtime behaviour of [XState](https://github.com/statelyai/xstate) 5.33.2, in Effect-native
-form, on [`effect`](https://effect.website) 4.0.0, published as
+form, tested with [`effect`](https://effect.website) 4.1.4, published as
 [`@jambudipa/xstate-effect`](https://www.npmjs.com/package/@jambudipa/xstate-effect).
 
 ```bash

@@ -7,11 +7,10 @@
  * `todo.md` and added the end-to-end smoke test. Nothing later may undo them, so the finished
  * port is checked again:
  *
- * - AC 2: `package.json` declares `effect` at exactly 4.0.0 in `devDependencies`, with the peer
- *   range `^4.0.0` and no `effect` in `dependencies` (a consumer installs the one copy of the
- *   peer), and `@effect/vitest` at 4.0.0; the installed `effect` is exactly 4.0.0, the package
- *   store holds one copy of it, and `@effect/vitest` is 4.0.0 and resolves that same copy; the
- *   lockfile resolves `effect` and `@effect/vitest` at 4.0.0 only (AC 41);
+ * - AC 2: `package.json` pins `effect` and `@effect/vitest` to the current test baseline in
+ *   `devDependencies` and declares `effect` as a peer with range `^4.0.0`. The package store
+ *   holds one copy of each at the pinned version, and the adapter resolves that same copy of
+ *   `effect`. The lockfile resolves both packages at the pinned version only (AC 41).
  * - AC 2: no source file of the package imports a v3-only module. The scan reads every source
  *   file of the package folder (`src`, `test`, `examples`, `scripts`, `eslint-rules` and the
  *   configuration files; not `node_modules` and not the ignored dot folders such as the upstream
@@ -20,7 +19,7 @@
  *   "Install and configure v4") says never to add to a v4 repository (`@effect/platform`,
  *   `@effect/rpc`, `@effect/cluster`, `@effect/cli`, `@effect/ai`, `@effect/sql`,
  *   `@effect/workflow`, `@effect/experimental`, `@effect/schema`) or a sub-path of one, or an
- *   `effect` module that the installed `effect` 4.0.0 does not resolve (a v3 module such as
+ *   `effect` module that the installed `effect` does not resolve (a v3 module such as
  *   `effect/Either`, or a prerelease path such as `effect/unstable/http`). Each other `@effect/*`
  *   package a file imports (`@effect/vitest` today) is installed at the version of `effect`.
  *   A fixture text proves that the scan finds each form;
@@ -119,8 +118,8 @@ const v3OnlyReason = (specifier: string, effectDir: string): Effect.Effect<Optio
     if (v3Package !== undefined) return Option.some(`${v3Package} is a v3-only package`)
     if (!isEffectModule(specifier)) return Option.none()
     const file = yield* resolvedFile(specifier)
-    if (Option.isNone(file)) return Option.some("effect 4.0.0 has no such module")
-    return file.value.startsWith(`${effectDir}/`) ? Option.none() : Option.some(`resolves outside effect 4.0.0: ${file.value}`)
+    if (Option.isNone(file)) return Option.some("the installed Effect has no such module")
+    return file.value.startsWith(`${effectDir}/`) ? Option.none() : Option.some(`resolves outside the installed Effect: ${file.value}`)
   })
 
 /**
@@ -173,6 +172,9 @@ const sourceFiles = (): ReadonlyArray<string> => {
 
 /** The SHA-256 of a file of the package, as hex. */
 const sha256Of = (path: string): string => createHash("sha256").update(readFileSync(join(pkgRoot, path))).digest("hex")
+
+/** The exact version shared by the development runtime and test adapter. */
+const EFFECT_VERSION = "4.1.4"
 
 /** The digest of `eslint-rules/effect-rules.mjs` that T1.1 recorded in the fixture (commit 0439e339). */
 const T1_1_RULES_DIGEST = "0283faebe3e3af5f6da0d21592ab6f5dba6ceec8d6dc46212d139f18471ee126"
@@ -342,13 +344,13 @@ const runSmokeTest = Effect.acquireUseRelease(
 )
 
 describe("BASELINE-1 The Phase 0 and Phase 1 outcomes still hold", () => {
-  it.effect("[BASELINE-1] package.json declares effect 4.0.0 as a dev dependency with the peer range ^4.0.0 and not as a dependency, @effect/vitest at 4.0.0, and no v3-only package", () =>
+  it.effect("[BASELINE-1] package.json pins the matching Effect and test adapter and declares the Effect peer range", () =>
     Effect.sync(() => {
       const manifest = readJson<PackageJson>("package.json")
-      assert.strictEqual(manifest.devDependencies?.["effect"], "4.0.0")
+      assert.strictEqual(manifest.devDependencies?.["effect"], EFFECT_VERSION)
       assert.strictEqual(manifest.peerDependencies?.["effect"], "^4.0.0")
       assert.isFalse(Object.hasOwn(manifest.dependencies ?? {}, "effect"), "effect is a peer, not a dependency")
-      assert.match(manifest.devDependencies?.["@effect/vitest"] ?? "", /^\^?4\.0\.0$/)
+      assert.strictEqual(manifest.devDependencies?.["@effect/vitest"], EFFECT_VERSION)
       const declared = [
         ...Object.keys(manifest.dependencies ?? {}),
         ...Object.keys(manifest.devDependencies ?? {}),
@@ -357,28 +359,28 @@ describe("BASELINE-1 The Phase 0 and Phase 1 outcomes still hold", () => {
       assert.deepStrictEqual(declared.filter((name) => v3OnlyPackageOf(name) !== undefined), [], "no v3-only package is declared")
     }))
 
-  it.effect("[BASELINE-1] the installed effect is exactly 4.0.0, the store holds one copy, and @effect/vitest is 4.0.0 and resolves that copy", () =>
+  it.effect("[BASELINE-1] the store holds one copy of each pinned package and the adapter resolves that Effect copy", () =>
     Effect.gen(function* () {
       const effectDir = packageDir(pkgRoot, "effect")
       const vitestDir = packageDir(pkgRoot, "@effect/vitest")
-      assert.strictEqual(versionOf(effectDir), "4.0.0")
-      assert.strictEqual(versionOf(vitestDir), "4.0.0")
+      assert.strictEqual(versionOf(effectDir), EFFECT_VERSION)
+      assert.strictEqual(versionOf(vitestDir), EFFECT_VERSION)
 
       // Node's resolution of `effect` from the package lands in that folder
       const resolved = yield* resolvedFile("effect")
-      assert.isTrue(Option.isSome(resolved) && resolved.value.startsWith(`${effectDir}/`), "effect resolves to the 4.0.0 folder")
+      assert.isTrue(Option.isSome(resolved) && resolved.value.startsWith(`${effectDir}/`), "effect resolves to the pinned folder")
 
       // pnpm keeps one folder per resolved version in its store: one is effect's, one @effect/vitest's
       const store = readdirSync(join(pkgRoot, "node_modules", ".pnpm"))
-      assert.deepStrictEqual(store.filter((entry) => entry.startsWith("effect@")), ["effect@4.0.0"])
+      assert.deepStrictEqual(store.filter((entry) => entry.startsWith("effect@")), [`effect@${EFFECT_VERSION}`])
       const vitestEntries = store.filter((entry) => entry.startsWith("@effect+vitest@"))
       assert.strictEqual(vitestEntries.length, 1)
-      assert.match(vitestEntries[0] ?? "", /^@effect\+vitest@4\.0\.0_effect@4\.0\.0_/)
+      assert.isTrue(vitestEntries[0]?.startsWith(`@effect+vitest@${EFFECT_VERSION}_effect@${EFFECT_VERSION}_`))
       // @effect/vitest's own `effect` (its peer, beside it in its store folder) is the package's
       assert.strictEqual(realpathSync(join(vitestDir, "..", "..", "effect")), effectDir)
     }))
 
-  it.effect("[BASELINE-1] the lockfile resolves effect and @effect/vitest at 4.0.0 only", () =>
+  it.effect("[BASELINE-1] the lockfile resolves Effect and its test adapter at the pinned version only", () =>
     Effect.sync(() => {
       const lock = readText("pnpm-lock.yaml")
       const versionsOf = (name: string): ReadonlyArray<string> => {
@@ -389,8 +391,8 @@ describe("BASELINE-1 The Phase 0 and Phase 1 outcomes still hold", () => {
           .map((line) => /@(\d+\.\d+\.\d+[^:'(]*)/.exec(line.slice(2 + quoted.length))?.[1] ?? line)
         return [...new Set(keys)]
       }
-      assert.deepStrictEqual(versionsOf("effect"), ["4.0.0"])
-      assert.deepStrictEqual(versionsOf("@effect/vitest"), ["4.0.0"])
+      assert.deepStrictEqual(versionsOf("effect"), [EFFECT_VERSION])
+      assert.deepStrictEqual(versionsOf("@effect/vitest"), [EFFECT_VERSION])
     }))
 
   it.effect("[BASELINE-1] the v3-only import scan finds a fixture source's v3-only modules in each import form, and passes the v4 modules", () =>

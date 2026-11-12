@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 The runtime behaviour of [XState](https://github.com/statelyai/xstate) 5.33.2, in Effect-native
-form, on [`effect`](https://effect.website) 4.0.0. State machines, statecharts and actors run as
+form, tested with [`effect`](https://effect.website) 4.1.4. State machines, statecharts and actors run as
 Effects: each actor lives in a `Scope`, failures are typed, and snapshots arrive as `Stream`s.
 The 74 test files of `xstate@5.33.2` are rewritten in Effect form and run in this package's test
 suite, and every deliberate difference from upstream is recorded with the decision behind it.

@@ -18,8 +18,8 @@ importers:
         specifier: ^0.87.3
         version: 0.87.3
       '@effect/vitest':
-        specifier: 4.0.0
-        version: 4.0.0(effect@4.0.0)(vitest@5.0.3)
+        specifier: 4.1.4
+        version: 4.1.4(effect@4.1.4)(vitest@5.0.3)
       '@scion-scxml/test-framework':
         specifier: 2.0.16
         version: 2.0.16
@@ -45,8 +45,8 @@ importers:
         specifier: ^14.0.2
         version: 14.0.2
       effect:
-        specifier: 4.0.0
-        version: 4.0.0
+        specifier: 4.1.4
+        version: 4.1.4
       eslint:
         specifier: ^10.11.0
         version: 10.11.0
@@ -220,10 +220,10 @@ packages:
     resolution: {integrity: sha512-g1OmRBZF5chbW9QMNoirPo5Bb4zzU2HfP88tR7/VSZEUxHJ1/qVb8AQ0kUh2ggctLH1I715yCwP4gkw56PTjpQ==}
     hasBin: true
 
-  '@effect/vitest@4.0.0':
-    resolution: {integrity: sha512-kGElCPFGtP+CgMCwV/HjJWqtE3zYo6I1+8MSA54l+EI24lPU9p2Efa+TBp1jfkg9j711KKzEqgSAy3VzTsb76Q==}
+  '@effect/vitest@4.1.4':
+    resolution: {integrity: sha512-AKpZ6zKihCRhY7hDbiQ2yp/krw+afIkxDRjFMwwzMiyhd0iYk0WaHa9J6GGC7TUF/C7HP2dZyMVq5xC0Qm/2/g==}
     peerDependencies:
-      effect: ^4.0.0
+      effect: ^4.1.4
       vitest: '>=5.0.0 <6.0.0'
 
   '@eslint-community/eslint-utils@4.10.1':
@@ -888,8 +888,8 @@ packages:
   ecc-jsbn@0.1.2:
     resolution: {integrity: sha512-eh9O+hwRHNbG4BLTjEl3nw044CkGm5X6LoaCf7LPp7UU8Qrt47JYNi6nPX8xjW97TKGKm1ouctg0QSpZe9qrnw==}
 
-  effect@4.0.0:
-    resolution: {integrity: sha512-ooc1TG5t+FfzgYnFz2ff6BBKyZ7EwBRVXC7c4RhQUAD6/TZ2gTXXMeb4WX7a19ozQo4J73/QW+S00YAIresoMQ==}
+  effect@4.1.4:
+    resolution: {integrity: sha512-Tgrv/9FN+TZYyOn8XSli+fVqAfwDrDAkiX5Uu9vztINb675VTQdhD0gWI5Kzvhlh9QqzjZvw72iugqw5pwoghQ==}
 
   electron-to-chromium@1.5.453:
     resolution: {integrity: sha512-9r/nz9akllr3SZsHUhfK10ktUH6j0Dbo3cKdh91khw0FvR6HhXGnATmOq5X8ena2aq4GXLQ1koh3nvKaQJaNmQ==}
@@ -2429,9 +2429,9 @@ snapshots:
 
   '@effect/language-service@0.87.3': {}
 
-  '@effect/vitest@4.0.0(effect@4.0.0)(vitest@5.0.3)':
+  '@effect/vitest@4.1.4(effect@4.1.4)(vitest@5.0.3)':
     dependencies:
-      effect: 4.0.0
+      effect: 4.1.4
       vitest: 5.0.3(@types/node@24.19.1)(@vitest/coverage-istanbul@5.0.3)(vite@8.3.2(@types/node@24.19.1))
 
   '@eslint-community/eslint-utils@4.10.1(eslint@10.11.0)':
@@ -3027,7 +3027,7 @@ snapshots:
       jsbn: 0.1.1
       safer-buffer: 2.1.2
 
-  effect@4.0.0: {}
+  effect@4.1.4: {}
 
   electron-to-chromium@1.5.453: {}
 
