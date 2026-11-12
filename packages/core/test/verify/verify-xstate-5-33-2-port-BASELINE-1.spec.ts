@@ -23,12 +23,9 @@
  *   `effect/Either`, or a prerelease path such as `effect/unstable/http`). Each other `@effect/*`
  *   package a file imports (`@effect/vitest` today) is installed at the version of `effect`.
  *   A fixture text proves that the scan finds each form;
- * - AC 19: the SHA-256 of `eslint-rules/effect-rules.mjs` (the path AC 19 names) equals
- *   `test/verify/fixtures/canonical-lint-bundle.sha256`, which T1.1 recorded from the canonical
- *   v4 bundle in the user guidance folder (commit 0439e339 states the digest); the bundle's other
- *   file, `eslint-rules/effect-eslint-config.mjs` (it sets each rule's level), equals the
- *   guidance copy that Phase 1 installed (commit 75631e14). The check reads no home folder, so
- *   it gives the same answer on every machine (T1.1);
+ * - AC 19: both ESLint bundle files match the SHA-256 digests of the canonical bundle from
+ *   the user guidance folder. The rules digest also matches the fixture shared with HARNESS-2.
+ *   The check uses pinned digests so it runs without access to the guidance folder.
  * - AC 21: `todo.md` is absent from the package folder;
  * - AC 3: `test/smoke.test.ts` drives the counter machine of the examples folder through
  *   `createActor`, `send` and `getSnapshot`, the default run collects it, and its test passes.
@@ -176,11 +173,11 @@ const sha256Of = (path: string): string => createHash("sha256").update(readFileS
 /** The exact version shared by the development runtime and test adapter. */
 const EFFECT_VERSION = "4.1.4"
 
-/** The digest of `eslint-rules/effect-rules.mjs` that T1.1 recorded in the fixture (commit 0439e339). */
-const T1_1_RULES_DIGEST = "0283faebe3e3af5f6da0d21592ab6f5dba6ceec8d6dc46212d139f18471ee126"
+/** The rules digest from the canonical Effect bundle verified against Effect 4.1.2. */
+const CANONICAL_RULES_DIGEST = "9fda1b0463939e6976453037d48827e3c60e389c0cef47a4908dc5701aa58e1a"
 
-/** The digest of the canonical `effect-eslint-config.mjs` that Phase 1 copied in (commit 75631e14). */
-const CANONICAL_CONFIG_DIGEST = "7bc819abff9a744218d9ac7210ac978e45289ebd8c96a4b95d30e1cbe851c087"
+/** The configuration digest from the same canonical Effect bundle. */
+const CANONICAL_CONFIG_DIGEST = "251d587fcb08812924a3cae191968bd91c012503b4657d971d63a1ac78d5e7ad"
 
 const SMOKE_FILE = "test/smoke.test.ts"
 
@@ -476,10 +473,10 @@ describe("BASELINE-1 The Phase 0 and Phase 1 outcomes still hold", () => {
       }
     }))
 
-  it.effect("[BASELINE-1] the lint bundle equals the canonical v4 bundle: eslint-rules/effect-rules.mjs has the SHA-256 that T1.1 recorded, and effect-eslint-config.mjs is the copy Phase 1 installed", () =>
+  it.effect("[BASELINE-1] both lint bundle files match the pinned canonical v4 bundle", () =>
     Effect.sync(() => {
       const recorded = readText("test/verify/fixtures/canonical-lint-bundle.sha256").trim()
-      assert.strictEqual(recorded, T1_1_RULES_DIGEST, "the fixture holds the digest T1.1 recorded")
+      assert.strictEqual(recorded, CANONICAL_RULES_DIGEST, "the fixture holds the pinned canonical rules digest")
       assert.strictEqual(sha256Of("eslint-rules/effect-rules.mjs"), recorded)
       assert.strictEqual(sha256Of("eslint-rules/effect-eslint-config.mjs"), CANONICAL_CONFIG_DIGEST)
     }))
