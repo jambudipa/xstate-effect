@@ -6,8 +6,8 @@
  * `Effect<Actor, never, Scope | R>` (SD-8): the actor captures the caller's services when it is
  * created and gives them to the Effect it runs at `start`, in the actor's own fiber (D12). For
  * `fromEffectRetry`, the services the schedule needs join `R` too. Code that creates the actor
- * without providing a service does not type-check; the `@ts-expect-error` lines below prove it
- * under `pnpm typecheck` (`tsconfig.test.green.json`).
+ * without providing a service does not type-check. The type assertions below check the exact
+ * requirements under `pnpm typecheck` (`tsconfig.test.green.json`).
  */
 import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Option, Schedule } from "effect"
@@ -82,8 +82,8 @@ describe("C10b An effect actor's requirements flow to createActor", () => {
 
   it.effect("[C10b] code that creates an effect actor without providing its service fails the type-check", () =>
     Effect.sync(() => {
-      // @ts-expect-error the Greeter service is not provided
-      const withoutService: Effect.Effect<unknown, never, Scope.Scope> = createActor(greeting, { input: "Ada" })
+      const withoutService = createActor(greeting, { input: "Ada" })
+      typeHolds<Equals<Effect.Services<typeof withoutService>, Scope.Scope | Greeter>>(true)
 
       const provided: Effect.Effect<unknown, never, Scope.Scope> = createActor(greeting, { input: "Ada" }).pipe(
         Effect.provideService(Greeter, { greet: (name) => name })
@@ -93,8 +93,8 @@ describe("C10b An effect actor's requirements flow to createActor", () => {
         () => Effect.succeed(1),
         Schedule.recurs(1).pipe(Schedule.addDelay(() => Effect.map(RetryDelay, (delay) => delay.millis)))
       )
-      // @ts-expect-error the RetryDelay service the schedule reads is not provided
-      const retryWithoutService: Effect.Effect<unknown, never, Scope.Scope> = createActor(retried)
+      const retryWithoutService = createActor(retried)
+      typeHolds<Equals<Effect.Services<typeof retryWithoutService>, Scope.Scope | RetryDelay>>(true)
 
       assert.isDefined(withoutService)
       assert.isDefined(provided)
@@ -139,11 +139,9 @@ describe("C10b An effect actor's requirements flow to createActor", () => {
         },
       }).createMachine({ entry: "hello" })
 
-      // @ts-expect-error the Greeter service the hello action reads is not provided
-      const withoutService: Effect.Effect<unknown, never, Scope.Scope> = createActor(machine)
-      assert.isDefined(withoutService)
-
-      const actor = yield* createActor(machine).pipe(Effect.provideService(Greeter, { greet: (name) => `Hello, ${name}` }))
+      const create = createActor(machine)
+      typeHolds<Equals<Effect.Services<typeof create>, Scope.Scope | Greeter>>(true)
+      const actor = yield* create.pipe(Effect.provideService(Greeter, { greet: (name) => `Hello, ${name}` }))
       yield* actor.start
       assert.deepStrictEqual(greeted, ["Hello, Ada"])
     })

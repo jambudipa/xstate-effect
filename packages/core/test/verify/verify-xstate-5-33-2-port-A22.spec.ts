@@ -214,9 +214,9 @@ describe("A22 The context factory receives input, spawn and self", () => {
           typeHolds<Equals<typeof self, FactorySelf<{ readonly count: number }, Event>>>(true)
           const base: ActorRefBase = self
           void base
-          self.send({ type: "GO" })
+          assert.isTrue(Effect.isEffect(self.send({ type: "GO" })))
           // @ts-expect-error self takes the machine's events
-          self.send({ type: "STOP" })
+          assert.isTrue(Effect.isEffect(self.send({ type: "STOP" })))
           return { count: input.start }
         },
       })
@@ -276,16 +276,18 @@ describe("A22 The context factory receives input, spawn and self", () => {
       typeHolds<Equals<StateMachine.InputOf<typeof noInput>, NonReducibleUnknown>>(true)
 
       // createActor requires the input a logic declares (upstream `RequiredActorOptionsKeys`)
-      createActor(typed, { input: { start: 1 } })
+      assert.isTrue(Effect.isEffect(createActor(typed, { input: { start: 1 } })))
       // @ts-expect-error the machine declares an input, and none is given
-      createActor(typed)
+      assert.isTrue(Effect.isEffect(createActor(typed)))
       // @ts-expect-error the input does not have the declared type
-      createActor(typed, { input: { start: "1" } })
-      createActor(createMachine({ id: "no-input" }))
+      assert.isTrue(Effect.isEffect(createActor(typed, { input: { start: "1" } })))
+      assert.isTrue(Effect.isEffect(createActor(createMachine({ id: "no-input" }))))
       // An input type that takes `undefined` is optional (upstream types.test "createActor")
-      createActor(fromPromise(({ input }: { readonly input: number | undefined }) => Promise.resolve(input)))
+      const optional = fromPromise(({ input }: { readonly input: number | undefined }) => Promise.resolve(input))
+      assert.isTrue(Effect.isEffect(createActor(optional)))
+      const required = fromPromise(({ input }: { readonly input: number }) => Promise.resolve(input))
       // @ts-expect-error promise logic that declares an input needs it
-      createActor(fromPromise(({ input }: { readonly input: number }) => Promise.resolve(input)))
+      assert.isTrue(Effect.isEffect(createActor(required)))
     })
   )
 })
