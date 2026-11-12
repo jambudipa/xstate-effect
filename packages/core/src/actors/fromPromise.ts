@@ -179,15 +179,12 @@ const runPromise = <TOutput, TInput, TEmitted extends EventObject>(
         emit: (event) => outbox.post(actorScope.emit(event)),
       })
     )
-    yield* Effect.tryPromise({
-      try: () => promise,
-      // The raw rejection is the actor's error (SD-4)
-      catch: (error) => error,
-    }).pipe(
+    yield* Effect.tryPromise(() => promise).pipe(
       Effect.onInterrupt(() => Effect.sync(() => controller.abort())),
       Effect.matchEffect({
         onSuccess: (output) => relayToSelf(actorScope, { type: XSTATE_PROMISE_RESOLVE, data: output }),
-        onFailure: (error) => relayToSelf(actorScope, { type: XSTATE_PROMISE_REJECT, data: error }),
+        // The raw rejection is the actor's error (SD-4)
+        onFailure: ({ cause }) => relayToSelf(actorScope, { type: XSTATE_PROMISE_REJECT, data: cause }),
       }),
       Effect.forkScoped({ startImmediately: true })
     )

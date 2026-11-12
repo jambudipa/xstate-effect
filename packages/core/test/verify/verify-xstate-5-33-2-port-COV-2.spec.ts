@@ -575,6 +575,23 @@ describe("COV-2 actor logic creators (src/actors)", () => {
     })
   )
 
+  it.effect("[COV-2] fromPromise exposes the original rejection in the snapshot and the changes stream", () =>
+    Effect.gen(function* () {
+      const rejection = { code: "E_PROMISE" }
+      const actor = yield* createActor(fromPromise(() => Promise.reject(rejection)))
+      const failure = yield* actor.changes.pipe(
+        Stream.runDrain,
+        Effect.flip,
+        Effect.forkScoped({ startImmediately: true })
+      )
+      yield* actor.start
+      assert.strictEqual(yield* Fiber.join(failure), rejection)
+      const snapshot = yield* actor.getSnapshot
+      assert.strictEqual(snapshot.status, "error")
+      assert.strictEqual(Option.getOrThrow(snapshot.error), rejection)
+    })
+  )
+
   it.effect("[COV-2] fromObservable, fromEventObservable and fromStream: start for a done snapshot creates no source", () =>
     Effect.gen(function* () {
       const created: Array<string> = []
@@ -1427,14 +1444,15 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
     const needsTurn = Effect.map(AgentTurn, (agent) => agent.attempt)
     const inTurn: AgentActorLogic<unknown> = fromAgent({ budget: 1, deadline: 10, tools: hostTools, turn: () => needsTurn })
     const plain = fromEffect(() => needsTurn)
-    // @ts-expect-error a plain fromEffect that needs AgentTurn cannot run: nothing provides it
-    const run: Effect.Effect<unknown, never, Scope.Scope> = createActor(plain)
+    // A plain fromEffect still requires AgentTurn at the caller.
+    const run = createActor(plain)
+    const requiresTurn: AgentTurn extends Effect.Services<typeof run> ? true : false = true
     // @ts-expect-error no value of AgentTurnService is built by hand
     const forged: AgentTurnService = { attempt: 1, transition: () => Effect.die("no"), malformed: () => Effect.void }
     assert.strictEqual(refused.length, 14)
     assert.isFunction(generic)
     assert.isDefined(inTurn)
-    assert.isDefined(run)
+    assert.isTrue(requiresTurn)
     assert.isDefined(forged)
   })
 
@@ -1505,6 +1523,8 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
     ["an object with no prototype", () => Object.create(null)],
     ["an object whose toString throws", () => ({ toString: () => assert.fail("no text") })],
     ["an Error whose message getter throws", () => Object.defineProperty(new Error("x"), "message", { get: () => assert.fail("no text") })],
+    ["an Error whose message cannot be converted to text", () =>
+      Object.defineProperty(new Error("x"), "message", { value: { toString: () => assert.fail("no text") } })],
     ["a proxy that refuses every read", () => new Proxy({}, { get: () => assert.fail("no text"), getPrototypeOf: () => assert.fail("no text") })],
   ] as const)("[COV-2] fromAgent: a defect that is %s still reaches Unsettled with reason crashed", ([_name, defect]) =>
     Effect.gen(function* () {

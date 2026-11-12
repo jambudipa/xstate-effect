@@ -20,7 +20,7 @@
  * delivered, and the decoded event is what the machine receives. Upstream has no counterpart:
  * agent settlement is a port addition.
  */
-import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Function, HashMap, Option, Predicate, Ref, Result, Schema, Scope } from "effect"
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, HashMap, Option, Predicate, Ref, Result, Schema, Scope } from "effect"
 import type { ActorLogic, ActorScopeService } from "../ActorLogic.js"
 import { ActorLogicTypeId, ActorScope } from "../ActorLogic.js"
 import type { ActorRefBase } from "../ActorRef.js"
@@ -493,12 +493,9 @@ const unprintableDefect = "a defect with no text"
  * `String` gives a `detail` that decodes on restore, whatever an Error holds as `message`.
  */
 const describeDefect = (cause: Cause.Cause<unknown>): Effect.Effect<string> =>
-  Effect.try({
-    try: () => {
-      const defect = Cause.squash(cause)
-      return String(Predicate.isError(defect) ? defect.message : defect)
-    },
-    catch: Function.identity,
+  Effect.try(() => {
+    const defect = Cause.squash(cause)
+    return String(Predicate.isError(defect) ? defect.message : defect)
   }).pipe(Effect.orElseSucceed(() => unprintableDefect))
 
 /** The outcome an attempt that the process left unfinished counts as, on restore. */
