@@ -4,18 +4,27 @@
 [![npm version](https://img.shields.io/npm/v/@jambudipa/xstate-effect.svg)](https://www.npmjs.com/package/@jambudipa/xstate-effect)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-The runtime behaviour of [XState](https://github.com/statelyai/xstate) 5.33.2, in Effect-native
-form, tested with [`effect`](https://effect.website) 4.1.4, published as
-[`@jambudipa/xstate-effect`](https://www.npmjs.com/package/@jambudipa/xstate-effect).
+[`@jambudipa/xstate-effect`](https://www.npmjs.com/package/@jambudipa/xstate-effect) ports the
+runtime behaviour of [XState](https://github.com/statelyai/xstate) 5.33.2 to
+[`effect`](https://effect.website). The test suite uses Effect 4.1.4.
+
+- Build statecharts with XState configuration. Run actors as scoped Effects and read their
+  snapshots as Streams.
+- Persist and restore snapshots with Effect Schema. Generate test paths from a machine with
+  the graph API.
+- Check agent machines with the settlement proof and explorer. See the
+  [settlement guide](./packages/core/docs/how-to/prove-an-agent-machine-settles.md) for the limits of each check.
+
+## Install
 
 ```bash
 pnpm add @jambudipa/xstate-effect effect
 ```
 
-The package lives in [`packages/core`](./packages/core). Its
-[README](./packages/core/README.md) covers the quick start, the entry points, the differences
-from XState, the tests and the development commands. Run every command in `packages/core`,
-which holds the package's own lockfile.
+The package uses ESM and declares `effect` as a peer dependency (`^4.0.0`).
+Use Node.js 22.19 or later with Effect 4.1.4.
+See the [quick start](./packages/core/README.md#quick-start) or the
+[release notes](./packages/core/CHANGELOG.md).
 
 ## Documentation
 
@@ -29,6 +38,10 @@ The [documentation](./packages/core/docs/index.md) of the package is in four par
   type.
 - [Explanation](./packages/core/docs/explanation/index.md) — the design: actors and scopes, how
   events are processed, how failures surface, and how the package differs from XState.
+
+See [`llms.txt`](./packages/core/llms.txt) for a compact API guide. See the
+[package README](./packages/core/README.md#development) for contributor commands.
+Run those commands in `packages/core`, which holds the lockfile.
 
 ## License
 

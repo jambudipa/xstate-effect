@@ -1,6 +1,6 @@
 # @jambudipa/xstate-effect
 
-The runtime behaviour of XState 5.33.2 in Effect-native form, on effect 4.0.0. State machines, statecharts and actors run as Effects; the 74 upstream test files of xstate@5.33.2 are rewritten in Effect form and pass.
+An Effect-native port of XState 5.33.2. Version 0.4.2 tests state machines, statecharts and actors with Effect 4.1.4. The suite includes 74 upstream XState test files rewritten in Effect form.
 
 ## What this package does
 
@@ -18,7 +18,7 @@ The runtime behaviour of XState 5.33.2 in Effect-native form, on effect 4.0.0. S
 pnpm add @jambudipa/xstate-effect effect
 ```
 
-`effect` is a peer dependency (`^4.0.0`). ESM only; Node.js 20 or later.
+`effect` is a peer dependency (`^4.0.0`). The package uses ESM and declares Node.js 20 as its engine minimum. Effect 4.1.4 requires Node.js 22.19 or later. Use strict TypeScript. The settlement type tests use TypeScript 6.0.3.
 
 ## Minimal usage
 
@@ -54,11 +54,11 @@ void Effect.runPromise(Effect.scoped(program))
 
 ## Entry points
 
-- `@jambudipa/xstate-effect` — machines, actors, actions, guards, actor logic creators, pure functions, `waitFor`, `toEffect`, `toPromise`, `SimulatedClock`, built-in events, types
+- `@jambudipa/xstate-effect` — machines, actors, actions, guards, actor logic creators, `setupWithSchema`, `waitFor`, `toEffect`, `toPromise`, `SimulatedClock`, `certified`, `finiteDelay`, built-in events and types
 - `@jambudipa/xstate-effect/actions` — `assign`, `sendTo`, `sendParent`, `raise`, `forwardTo`, `emit`, `cancel`, `log`, `spawnChild`, `stopChild`, `enqueueActions`
-- `@jambudipa/xstate-effect/actors` — `fromPromise`, `fromCallback`, `fromObservable`, `fromEventObservable`, `fromTransition`, `fromEffect`, `fromStream`, `fromAgent` (agent logic, with `AgentTurn`), `createEmptyActor`
-- `@jambudipa/xstate-effect/guards` — `stateIn`, `and`, `or`, `not`, `evaluateGuard`
-- `@jambudipa/xstate-effect/graph` — `createTestModel`, `TestModel`, `getShortestPaths`, `getSimplePaths`, `getPathsFromEvents`, `getAdjacencyMap`, `toDirectedGraph`, `explore`, `proveSettlement`, `certify`, `checkCertificate`, `moduleClosure`, `unresolvedImports`
+- `@jambudipa/xstate-effect/actors` — `fromPromise`, `fromCallback`, `fromObservable`, `fromEventObservable`, `fromTransition`, `fromTransitionWithInput`, `fromEffect`, `fromEffectBackground`, `fromEffectRetry`, `fromStream`, `fromAgent`, `AgentTurn`, `createEmptyActor`
+- `@jambudipa/xstate-effect/guards` — `stateIn`, `stateNotIn`, `and`, `or`, `not`, `evaluateGuard`
+- `@jambudipa/xstate-effect/graph` — `createTestModel`, `TestModel`, `getShortestPaths`, `getSimplePaths`, `getPathsFromEvents`, `getAdjacencyMap`, `toDirectedGraph`, `explore`, `timerFirings`, `processRestart`, `proveSettlement`, `certify`, `checkCertificate`, `moduleClosure`, `unresolvedImports`
 - `@jambudipa/xstate-effect/dev` — `devToolsAdapter`, `registerService`, `getGlobal`
 
 ## Key APIs
@@ -79,6 +79,7 @@ void Effect.runPromise(Effect.scoped(program))
 - A machine that holds agents needs a certificate before a parent can use it: `certified(machine, certificate)`. The `xstate-effect-certify <config> [--check]` bin writes or checks the certificate, and a config target's optional `layer` provides the services its guards need. In CI run `xstate-effect-certify-gate <config>`, as an exit code alone proves nothing: it fails unless the bin gives one passing report of that run. A real import that names no file fails with `unresolved-import`. A new package version needs a new certificate.
 - In a machine that holds agents, a named `after` delay that leaves its state must be sure to fire. A plain delay function is refused there. Use `finiteDelay(fn, { max })` (0.4.1): it clamps the result to `[0, max]`, `max` a positive integer literal, gives `max` for `NaN`, and lets a throw error the actor. A cast or copied wrapper is refused at run time.
 - A green compile does not prove a machine. A spread into `states` with an explicit key compiles, and a cast through `unknown` compiles. Run `proveSettlement`, ban the spread in ESLint, and read `docs/reference/setup.md#limits-of-the-compile-time-proof`. Use TypeScript 6.0.3 or later.
+- The graph proof functions accept `AnyStateMachine`. This type excludes machines with Effect service requirements. The explorer can expand distinct raw states within the same abstraction, so an abstraction alone does not bound run time. See the known limits in `src/graph/README.md`.
 
 ## Differences from XState
 
@@ -97,6 +98,9 @@ Pre-1.0. A minor version may change the API. Read the CHANGELOG before upgrading
 
 - Repository: https://github.com/jambudipa/xstate-effect
 - README: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/README.md
+- Documentation: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/docs/index.md
+- Entry points: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/docs/reference/entry-points.md
+- Graph proof limits: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/src/graph/README.md#known-limits-found-by-a-consumer-041
 - Conformance ledger: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/test/upstream/CONFORMANCE.md
 - Decisions: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/docs/decisions.md
 - Changelog: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/CHANGELOG.md

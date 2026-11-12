@@ -31,6 +31,8 @@ suite, and every deliberate difference from upstream is recorded with the decisi
   tags included, and restore decodes through the same codec.
 - **Same entry points as xstate** — `.`, `./actions`, `./actors`, `./guards`, `./graph` and
   `./dev`, with model-based testing in `./graph`.
+- **Agent settlement** — `fromAgent` gives a turn an attempt budget and a deadline.
+  The graph entry point provides the structural proof, explorer and certificate checks.
 
 ## Getting started
 
@@ -40,7 +42,8 @@ suite, and every deliberate difference from upstream is recorded with the decisi
 pnpm add @jambudipa/xstate-effect effect
 ```
 
-`effect` is a peer dependency (`^4.0.0`). The package is ESM only and needs Node.js 20 or later.
+`effect` is a peer dependency (`^4.0.0`). The package uses ESM and declares Node.js 20 as its
+engine minimum. Effect 4.1.4 requires Node.js 22.19 or later.
 
 ### Quick start
 
@@ -100,11 +103,11 @@ XState's examples.
 
 | Import | What it holds |
 |---|---|
-| `@jambudipa/xstate-effect` | `createMachine`, `setup`, `createActor`, the actions, guards and actor logic creators, the pure functions (`transition`, `initialTransition`, `getNextSnapshot`, `getInitialSnapshot`, `getMicrosteps`, `getNextTransitions`), `waitFor`, `toEffect`, `toPromise`, `SimulatedClock`, the built-in events and the types |
+| `@jambudipa/xstate-effect` | `createMachine`, `setup`, `setupWithSchema`, `createActor`, actions, guards, actor logic creators, snapshot helpers, `waitFor`, `toEffect`, `toPromise`, `SimulatedClock`, `certified`, `finiteDelay`, events and types |
 | `@jambudipa/xstate-effect/actions` | `assign`, `sendTo`, `sendParent`, `raise`, `forwardTo`, `emit`, `cancel`, `log`, `spawnChild`, `stopChild`, `enqueueActions` and the port's extras |
-| `@jambudipa/xstate-effect/actors` | `fromPromise`, `fromCallback`, `fromObservable`, `fromEventObservable`, `fromTransition`, `fromTransitionWithInput`, `createEmptyActor`, and the Effect-based `fromEffect`, `fromEffectBackground`, `fromEffectRetry` and `fromStream` |
+| `@jambudipa/xstate-effect/actors` | `fromPromise`, `fromCallback`, `fromObservable`, `fromEventObservable`, `fromTransition`, `fromTransitionWithInput`, `createEmptyActor`, `fromEffect`, `fromEffectBackground`, `fromEffectRetry`, `fromStream`, `fromAgent` and `AgentTurn` |
 | `@jambudipa/xstate-effect/guards` | `stateIn`, `stateNotIn`, `and`, `or`, `not`, `evaluateGuard` |
-| `@jambudipa/xstate-effect/graph` | `createTestModel`, `TestModel`, `getShortestPaths`, `getSimplePaths`, `getPathsFromEvents`, `getAdjacencyMap`, `adjacencyMapToArray`, `toDirectedGraph`, `getStateNodes`, `joinPaths`, `serializeSnapshot`, `createShortestPathsGen`, `createSimplePathsGen` and the traversal errors |
+| `@jambudipa/xstate-effect/graph` | Graph traversal and model-based testing, plus `proveSettlement`, `explore`, `certify` and `checkCertificate` |
 | `@jambudipa/xstate-effect/dev` | `devToolsAdapter`, `registerService`, `getGlobal` |
 
 The [entry points reference](./docs/reference/entry-points.md) lists every name each one exports.
@@ -161,8 +164,8 @@ the gate, the hook and where a new test goes.
 
 ## Documentation
 
-- [`docs/`](./docs/index.md) — tutorials, how-to guides, reference and explanation pages. Every
-  code sample there compiles and lints; `pnpm check-docs` checks them.
+- [`docs/`](./docs/index.md) — tutorials, how-to guides, reference and explanation pages.
+  `pnpm check-docs` compiles and lints the TypeScript samples.
 - [`test/upstream/CONFORMANCE.md`](./test/upstream/CONFORMANCE.md) — the conformance ledger.
 - [`docs/decisions.md`](./docs/decisions.md) — the decisions D1–D20 and SD-1–SD-53.
 - [`llms.txt`](./llms.txt) — a short summary of the package for language models.
@@ -174,7 +177,7 @@ before you rely on a green compile.
 
 ## Development
 
-You need Node.js 22 (22.13 or later) or 24, as Vitest 5 and ESLint 10 require, and pnpm 10.
+Use Node.js 22.19 or later in the 22.x line, or Node.js 24, with pnpm 10.
 The package lives in `packages/core`, which holds its own lockfile, so install and run
 everything there:
 
@@ -184,7 +187,7 @@ cd xstate-effect/packages/core
 pnpm install
 
 pnpm check                                   # lint, type check, build, the settlement gate
-pnpm lint                                    # ESLint over src/ and test/
+pnpm lint                                    # ESLint and strict Effect diagnostics
 pnpm typecheck                               # src/, then src/ and test/ together
 pnpm exec tsc -p tsconfig.test.json --noEmit # the type check of the tests that CI runs
 pnpm test                                    # the whole suite, upstream rewrites included
