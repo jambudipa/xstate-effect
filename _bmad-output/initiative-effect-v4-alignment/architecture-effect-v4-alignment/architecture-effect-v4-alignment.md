@@ -117,8 +117,8 @@ The deliverable is an ESM library package. The manifest declares Node 20 or newe
 | Capability / Area | Lives in | Governed by |
 | --- | --- | --- |
 | Lifecycle and execution: R1–R6, R9–R14, R32, R47–R48 | Actor, spawn, machine and adapters | AD-1–AD-4, AD-8, AD-10 |
-| Delivery and observation: R7–R8, R15–R18, R20–R26 | Actor, ActorRef and outbox | AD-1, AD-3–AD-5, AD-8–AD-10 |
-| Time and native adapters: R27–R31, R36–R38 | ActorSystem, testing clocks and actors | AD-1, AD-4, AD-6–AD-10 |
+| Delivery and observation: R7–R8, R15–R18, R20–R26, R38 | Actor, ActorRef and outbox | AD-1, AD-3–AD-5, AD-8–AD-10 |
+| Time and native adapters: R27–R31, R36–R37 | ActorSystem, testing clocks and actors | AD-1, AD-4, AD-6–AD-10 |
 | Services and data: R19, R33–R35, R39–R40 | setup, persistence and actor services | AD-1, AD-7, AD-8, AD-10 |
 | Diagnostics and verification: R41–R46 | inspection, graph, tests and tooling | AD-3, AD-8–AD-10 |
 

@@ -1,0 +1,84 @@
+---
+type: epic
+title: Delivery and observation
+parent: initiative-effect-v4-alignment
+covers: ["R7", "R8", "R15", "R16", "R17", "R18", "R20", "R21", "R22", "R24", "R25", "R26", "R38"]
+sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md]
+companions: [_bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, _bmad-output/initiative-effect-v4-alignment/requirements.md]
+after: ["epic-time-native-adapters"]
+refined: true
+risk: high
+---
+
+# Delivery and observation
+
+## Description
+
+Measured mailbox and observation choices retain their delivery guarantees after timer and callback race checks.
+
+## Outcome
+
+The package behavior and its checks meet the owned initiative requirements without changing documented compatibility.
+
+## Requirements
+
+- R7 (parent R7): Evaluate a FiberHandle for the mailbox after the startup fix. Verify: Compare interruption, owner closure and ordering against the complete protocol.
+- R8 (parent R8): Evaluate a FiberSet for foreign callback fibers and retain actor metadata in the registry. Verify: Compare burst, re-entry, stop and registry behavior before deciding.
+- R15 (parent R15): Measure stop latency for blocked macrosteps before changing run-to-completion semantics. Verify: Measure a latch-blocked action and record the invoked-actor alternative.
+- R16 (parent R16): Use atomic registry and claim updates and avoid effectful locks across re-entrant user work. Verify: Inspect update paths and test callback and action re-entry.
+- R17 (parent R17): Keep Deferred acknowledgements and use fiber await or join according to the required outcome. Verify: Check acknowledgements, interruption and worker failure paths.
+- R18 (parent R18): Retain single-cell registry and mailbox updates unless a multi-cell transaction is required. Verify: Review shared-state updates and keep observable work outside retrying transactions.
+- R20 (parent R20): Keep an unbounded FIFO mailbox and one consumer without dropping required events while the actor is running. Verify: Test FIFO, recursive sends, actor cycles, lifecycle delivery and termination drops.
+- R21 (parent R21): Running external sends wait for their macrostep or release when termination drops their event; pre-start sends enqueue and return, and internal sends do not wait. Verify: Latch a macrostep and check acknowledgement, stop races and actor-cycle progress.
+- R22 (parent R22): Keep held snapshots separate from published items and preserve each observation contract. Verify: Check deferred work, initial replay and subscription timing.
+- R24 (parent R24): Keep the native stream adapter and prototype Stream.callback before changing callback compatibility. Verify: Compare synchronous bursts, terminal order, errors, re-entry and cleanup.
+- R25 (parent R25): Keep stream inputs ordered and place custom flow control at appropriate boundaries. Verify: Check stream order and back pressure and inspect adapter boundaries.
+- R26 (parent R26): Measure mailbox, waiter, callback and subscriber pressure plus send and macrostep latency before selecting performance changes. Verify: Record reproducible burst, slow-reader and wide-tree results for latency, entries and memory.
+
+- R38 (parent R38): Compare a scoped runner or queue with the callback outbox and reserve ManagedRuntime for application hosts. Verify: Compare nested enqueue, synchronous prefix, ordering and cleanup.
+
+## Constraints
+
+- Preserve the initiative's public API, persistence, XState and Effect peer-range constraints.
+- Follow the adopted architecture decisions and the existing test policy.
+- Check any new Effect API at the peer floor and development pin before closing its story.
+
+## Done when
+
+- Each owned requirement has an applied, retained or evaluated outcome with its source, evidence and verification result below.
+- The package build includes the verified changes and the relevant coverage and XState conformance checks pass.
+- The epic closure review traces each requirement to current implementation or experiment evidence.
+
+## Boundaries
+
+- Own the requirements listed above; neighboring epics own their distinct requirements.
+- Preserve the scope, ordering, failure and compatibility rules in the shared architecture.
+
+## References
+
+- parent — _bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md, Requirements and Constraints.
+- architecture — _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, Invariants & Rules.
+- requirement ledger — _bmad-output/initiative-effect-v4-alignment/requirements.md.
+
+## Requirement outcomes
+
+| Requirement | Outcome | Evidence and verification |
+| --- | --- | --- |
+| R7 | Pending | Pending |
+| R8 | Pending | Pending |
+| R15 | Pending | Pending |
+| R16 | Pending | Pending |
+| R17 | Pending | Pending |
+| R18 | Pending | Pending |
+| R20 | Pending | Pending |
+| R21 | Pending | Pending |
+| R22 | Pending | Pending |
+| R24 | Pending | Pending |
+| R25 | Pending | Pending |
+| R26 | Pending | Pending |
+| R38 | Pending | Pending |
+
+## Notes
+
+- Decision: 2026-11-17 — Measure queue pressure and stop latency is the tracer; the stream prototype precedes fiber collection changes, and both follow measurement.
+- Decision: 2026-11-17 — Compare outbox replacements after pressure measurement; prototype Stream.callback before refactoring compatibility adapters.

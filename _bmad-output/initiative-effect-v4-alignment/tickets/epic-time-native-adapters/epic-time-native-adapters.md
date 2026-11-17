@@ -1,0 +1,71 @@
+---
+type: epic
+title: Time and native adapters
+parent: initiative-effect-v4-alignment
+covers: ["R27", "R28", "R29", "R30", "R31", "R36", "R37"]
+sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md]
+companions: [_bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, _bmad-output/initiative-effect-v4-alignment/requirements.md]
+after: ["epic-emissions"]
+refined: true
+risk: high
+---
+
+# Time and native adapters
+
+## Description
+
+Timers, retries and native adapters preserve ordering and cleanup using the repaired actor and delivery contracts.
+
+## Outcome
+
+The package behavior and its checks meet the owned initiative requirements without changing documented compatibility.
+
+## Requirements
+
+- R27 (parent R27): Keep Effect Clock, scoped sleeping fibers, the XState clock adapter and the simulated delivery barrier. Verify: Test delay order and persisted timers with TestClock and SimulatedClock.
+- R28 (parent R28): Audit timer registration and cancellation races. Verify: Test zero or short delays, dispatch versus cancellation, restore, source stop and duplicate IDs.
+- R29 (parent R29): Preserve duplicate timer ID delivery and latest-ID cancellation semantics; use a unique physical token if a fiber collection tracks timer work. Verify: Run A4 and race tests; record any proposed contract departure first.
+- R30 (parent R30): Keep safe retries and repeats in actor-scoped work; the statechart controls visible retry states, event IDs and delay cancellation. Verify: Check scheduling, cancellation and visible retry states.
+- R31 (parent R31): Preserve waitFor race behavior, timeout text, cancellation and fast path. The agent deadline arbitrates with the delivery claim before interrupting the turn. Verify: Check timeout text, fast path, cancellation and deadline races.
+- R36 (parent R36): Evaluate tryPromise signal simplification without changing factory timing, rejection values or abort behavior. Verify: Test synchronous throw, rejected Promise, factory timing and abort on stop.
+- R37 (parent R37): Preserve native adapter, reducer and synchronous guard boundaries and ordering. Verify: Test callback and reducer re-entry, immediate effects, joins and guard results.
+
+## Constraints
+
+- Preserve the initiative's public API, persistence, XState and Effect peer-range constraints.
+- Follow the adopted architecture decisions and the existing test policy.
+- Check any new Effect API at the peer floor and development pin before closing its story.
+
+## Done when
+
+- Each owned requirement has an applied, retained or evaluated outcome with its source, evidence and verification result below.
+- The package build includes the verified changes and the relevant coverage and XState conformance checks pass.
+- The epic closure review traces each requirement to current implementation or experiment evidence.
+
+## Boundaries
+
+- Own the requirements listed above; neighboring epics own their distinct requirements.
+- Preserve the scope, ordering, failure and compatibility rules in the shared architecture.
+
+## References
+
+- parent — _bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md, Requirements and Constraints.
+- architecture — _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, Invariants & Rules.
+- requirement ledger — _bmad-output/initiative-effect-v4-alignment/requirements.md.
+
+## Requirement outcomes
+
+| Requirement | Outcome | Evidence and verification |
+| --- | --- | --- |
+| R27 | Pending | Pending |
+| R28 | Pending | Pending |
+| R29 | Pending | Pending |
+| R30 | Pending | Pending |
+| R31 | Pending | Pending |
+| R36 | Pending | Pending |
+| R37 | Pending | Pending |
+
+## Notes
+
+- Decision: 2026-11-17 — Verify timer registration and cancellation races is the tracer; retry and native boundary stories follow because they share scheduling and adapter behavior.
+- Decision: 2026-11-17 — Test and compare callback boundaries here. Defer Callback or Observable refactors until the delivery epic prototypes Stream.callback.

@@ -1,0 +1,34 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Verify timer registration and cancellation races"
+description = "Timer dispatch preserves ordering, duplicate IDs and cancellation during races."
+verify = "Use both clocks to test short delays, cancellation, restore and source stop; run A4. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R27", "R28", "R29"]
+after = ["epic-emissions"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Verify retries and deadlines"
+description = "Retries, waitFor and agent deadlines retain their visible state and race rules."
+verify = "Run deterministic retry, cancellation, timeout and delivery-claim tests. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R30", "R31"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Verify native adapter boundaries"
+description = "Promise and callback boundary tests and comparisons preserve synchronous behavior; callback compatibility refactors wait for the Stream.callback prototype."
+verify = "Test synchronous throws, rejection, abort, callback re-entry, joined reducer effects and guard return values. Before closing, record and run the exact package test command and its expected result in the story plan."
+covers = ["R36", "R37"]
+after = [2]
+hitl = false
+risk = "high"
+refine = true

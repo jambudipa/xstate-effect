@@ -1,0 +1,54 @@
+[[epic]]
+id = 1
+slug = "epic-lifecycle-handoffs"
+title = "Actor startup and termination"
+description = "Actor startup and termination signals remain safe when callers interrupt or cleanup defects."
+covers = ["R10", "R11", "R12", "R13"]
+
+[[epic]]
+id = 2
+slug = "epic-emissions"
+title = "Emissions termination"
+description = "Buffered and late emission readers finish after the repaired actor termination signals."
+covers = ["R23"]
+after = [{ epic = 1, needs = "the startup and termination signal contract" }]
+
+[[epic]]
+id = 3
+slug = "epic-time-native-adapters"
+title = "Time and native adapters"
+description = "Timers, retries and native adapters preserve ordering and cleanup using the repaired actor and delivery contracts."
+covers = ["R27", "R28", "R29", "R30", "R31", "R36", "R37"]
+after = [{ epic = 2, needs = "the completed emissions termination contract" }]
+
+[[epic]]
+id = 4
+slug = "epic-delivery-observation"
+title = "Delivery and observation"
+description = "Measured mailbox and observation choices retain their delivery guarantees after timer and callback race checks."
+covers = ["R7", "R8", "R15", "R16", "R17", "R18", "R20", "R21", "R22", "R24", "R25", "R26", "R38"]
+after = [{ epic = 3, needs = "the timer and callback interleaving checks" }]
+
+[[epic]]
+id = 5
+slug = "epic-actor-execution"
+title = "Actor execution and child ownership"
+description = "Spawn, invoke, restoration and actor work retain their scoped ownership and ordered execution after the lifecycle and delivery fixes."
+covers = ["R1", "R2", "R3", "R4", "R5", "R6", "R9", "R14", "R32", "R47", "R48"]
+after = [{ epic = 4, needs = "the measured delivery contract" }]
+
+[[epic]]
+id = 6
+slug = "epic-services-data"
+title = "Services and data"
+description = "Typed services, failure payloads and persisted data retain their documented boundaries across the repaired runtime."
+covers = ["R19", "R33", "R34", "R35", "R39", "R40"]
+after = [{ epic = 5, needs = "the child ownership and execution contract" }]
+
+[[epic]]
+id = 7
+slug = "epic-diagnostics-verification"
+title = "Diagnostics and verification"
+description = "Measured runtime diagnostics and the full compatibility and settlement gates verify all preceding changes."
+covers = ["R41", "R42", "R43", "R44", "R45", "R46"]
+after = [{ epic = 6, needs = "the completed runtime and persistence contracts" }]

@@ -1,0 +1,66 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Measure queue pressure and stop latency"
+description = "Measurements describe mailbox, waiter, callback and subscriber pressure before performance changes."
+verify = "Measure stop latency for a latch-blocked macrostep and record the invoked-actor alternative. Record reproducible send and macrostep latency, retained entries and memory for burst, slow-reader and wide-tree cases. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R15", "R26"]
+after = ["epic-time-native-adapters"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Verify mailbox and snapshot contracts"
+description = "Mailboxes, acknowledgements and snapshot observers retain their order and re-entry rules."
+verify = "Exercise FIFO, pre-start sends, dropped sends, recursive sends, snapshots and acknowledgements with latches. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R16", "R17", "R18", "R20", "R21", "R22"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Verify native stream boundaries"
+description = "Native streams preserve ordering, re-entry and release across callback adapters."
+verify = "Prototype the relevant callback stream and test synchronous bursts, terminal order, back pressure and cleanup. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R24", "R25"]
+after = [2]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Evaluate scoped fiber collections"
+description = "Mailbox and callback collection choices preserve startup, re-entry and termination semantics after measurement."
+verify = "Compare FiberHandle and FiberSet against the measured baseline and record each applied or retained decision. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R7", "R8"]
+after = [1, 2, 3]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Evaluate the callback outbox"
+description = "Compare scoped runners and queues with the callback outbox after measurement and the stream prototype."
+verify = "Compare nested enqueue, synchronous prefixes, ordering and cleanup; implement an alternative only when the evidence supports it. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R38"]
+after = [1, 3, 4]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "Refactor sweep"
+description = "Clean up only issues deferred by the preceding delivery stories."
+verify = "Run the targeted delivery tests after any cleanup and retain all verified behavior. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = []
+after = [1, 2, 3, 4, 5]
+hitl = false
+risk = "medium"

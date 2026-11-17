@@ -1,0 +1,33 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Provide measured optional diagnostics"
+description = "Optional diagnostics expose useful lifecycle and pressure signals without changing disabled behavior."
+verify = "Test enabled and disabled behavior, metric cardinality, payload omission and the chosen activation boundary. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R41", "R42"]
+after = ["epic-services-data"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Verify generated lifecycle and graph behavior"
+description = "Deterministic lifecycle tests and graph settlement preserve reproducible behavior."
+verify = "Run relevant seeded and graph checks; record any generated trace or graph concurrency benchmark. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R43", "R44"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Run peer floor and final package gates"
+description = "Every new Effect API and every changed behavior is verified across the supported peer range."
+verify = "Run isolated peer-floor typecheck and probes, pnpm check, pnpm test:coverage and the epic trace reviews. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R45", "R46"]
+after = [2]
+hitl = false
+risk = "medium"

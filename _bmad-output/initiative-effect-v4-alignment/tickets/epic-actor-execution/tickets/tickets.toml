@@ -1,0 +1,21 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Verify child lifetimes and start order"
+description = "Spawn, invoke, restore and child work preserve their scope and ordering rules."
+verify = "Run scoped child, invoke, restore, ordering and independent-work latch checks. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R1", "R2", "R3", "R4", "R5", "R9", "R14"]
+after = ["epic-delivery-observation"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Verify fork and macrostep ownership"
+description = "Actor work uses the right owner and keeps protected macrostep semantics."
+verify = "Inspect fork choices and test caller interruption, blocked macrosteps and cancelable invoked work. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R6", "R32", "R47", "R48"]
+after = [1]
+hitl = false
+risk = "medium"

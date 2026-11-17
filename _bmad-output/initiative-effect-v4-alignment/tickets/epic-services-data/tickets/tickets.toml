@@ -1,0 +1,32 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Verify service ownership and Effect conventions"
+description = "Actors preserve typed service requirements and scoped root isolation."
+verify = "Run type inference and service inheritance checks and strict Effect diagnostics. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R19", "R33", "R34"]
+after = ["epic-actor-execution"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Verify failure payload and cause boundaries"
+description = "Validation and cleanup reporting preserve the actor error and full cause."
+verify = "Test validation, interruption, aggregate failures and defective finalizers; record the cause-reporting decision. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R35"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Verify persisted data and integration boundaries"
+description = "Restoration preserves the current wire format while application integrations remain outside the core."
+verify = "Run persistence and restore checks; review dependencies and add golden fixtures only if the format changes. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R39", "R40"]
+after = [2]
+hitl = false
+risk = "medium"

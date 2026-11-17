@@ -1,0 +1,10 @@
+[[entry]]
+id = 1
+type = "story"
+title = "End emissions through PubSub"
+description = "Current readers drain emissions and late readers end after each terminal outcome."
+verify = "Check buffered and late readers, later publication and stop, done and error on both supported Effect versions. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+covers = ["R23"]
+after = ["1.2"]
+hitl = false
+risk = "medium"
