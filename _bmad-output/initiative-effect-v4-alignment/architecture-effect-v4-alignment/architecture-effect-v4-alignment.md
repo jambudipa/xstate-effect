@@ -1,0 +1,131 @@
+---
+name: Effect v4 alignment
+type: architecture-spine
+purpose: build-substrate
+altitude: initiative
+paradigm: scoped actor model
+scope: Published core actor lifecycles, delivery, adapters, services and verification
+status: final
+created: 2026-11-17
+updated: 2026-11-17
+binds: [R1-R48]
+sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md, packages/core/docs/reference/effect-v4-feature-alignment.md, packages/core/docs/explanation/differences-from-xstate.md, packages/core/package.json]
+---
+
+# Architecture Spine — Effect v4 alignment
+
+## Design Paradigm
+
+The core implements a scoped actor model. An actor serializes its statechart work through one mailbox. Effect scopes own actors and their resources.
+
+```mermaid
+flowchart TD
+  App[Application services and owner scope] --> Root[Root actor and private system]
+  Root --> Child[Child actor scope]
+  Root --> Mailbox[Ordered mailbox]
+  Child --> Adapter[Scoped adapter work]
+  Subscriber[Subscriber scope] --> Observer[Observation fiber]
+  Observer --> Root
+```
+
+## Invariants & Rules
+
+### AD-1 — Scope ownership [ADOPTED]
+
+- **Binds:** actor lifecycles, invocation, restore, adapters and observation.
+- **Prevents:** actor work escaping its owner or a subscription being owned by the actor.
+- **Rule:** A live parent owns each child scope; otherwise the creating caller scope owns the actor. Each actor owns its mailbox and adapter work. The root system scope owns default timer fibers; the scheduler indexes cancellation by source actor. The subscriber scope owns observation fibers. Preserve the documented closed-parent fallback.
+
+### AD-2 — Startup handoff [ADOPTED]
+
+- **Binds:** actor startup, stop, send, restore and child starts.
+- **Prevents:** a running actor without a mailbox or startup waiters stranded by owner closure.
+- **Rule:** One actor-owned startup operation shares one outcome. Protect claim, installation and cleanup registration; keep user startup and caller waits interruptible. If stop or owner closure claims termination before handoff, cancel startup, release its waiters and prevent later registration, update or mailbox installation. If handoff wins, termination stops the installed worker. Preserve the external startup barrier, pre-start messages and non-waiting re-entrant actor-processing path.
+
+### AD-3 — Termination signals [ADOPTED]
+
+- **Binds:** actor stop, completion, error, scope closure and child stop.
+- **Prevents:** cleanup defects stranding readers, sends or parents, or replacing the original actor error.
+- **Rule:** Claim termination once. Complete cleanup before terminal publication and waiter release, including when cleanup defects. Report the full cleanup cause through the existing Effect error-reporting boundary even when optional diagnostics are disabled. Isolate reporter defects so they cannot prevent signals. Streams and parent notification observe the same terminal outcome. External stop waits for cleanup and termination; finalizer re-entry must not await itself.
+
+### AD-4 — Macrostep and child order [ADOPTED]
+
+- **Binds:** spawn, invoke, action execution and parallel regions.
+- **Prevents:** observable reordering of registration, actions, guards, raised events and snapshots.
+- **Rule:** One consumer protects each macrostep from interruption and applies it in document order. On success, it holds the next snapshot, runs deferred work, publishes and then acknowledges external delivery. On failed computation, it discards deferred work and follows the actor failure path without publishing a success snapshot. Allocate spawn references synchronously; build children and run deferred child starts in request order. Independent actor work may overlap after its ordered start.
+
+### AD-5 — Delivery and observation [ADOPTED]
+
+- **Binds:** mailboxes, acknowledgements, snapshots, subscriptions and emissions.
+- **Prevents:** actor-cycle deadlocks, lost required events and replay drift.
+- **Rule:** Keep an unbounded FIFO for required actor events. An external send to a running actor waits until its macrostep commits or termination drops its event and releases its waiter; an internal send enqueues without waiting. Pre-start sends enqueue and return. A send discarded after termination returns without waiting. Preserve the held-snapshot, changes, subscribe and emissions contracts: changes completes on stop or done and fails with the actor error; emissions drains buffered items and completes on stop, done or error, including for late readers.
+
+### AD-6 — Timer identity [ADOPTED]
+
+- **Binds:** scheduling, cancellation, restoration and clock adapters.
+- **Prevents:** replacement of a logical timer discarding an earlier permitted delivery.
+- **Rule:** The default timer fiber belongs to the root system scope, and scheduler cancellation is indexed by the source actor. Keep logical timer IDs and physical timer handles distinct when necessary. Preserve duplicate-ID delivery, latest-ID cancellation, clock order and the simulated delivery barrier. Change physical ownership only after the timer race checks justify it.
+
+### AD-7 — Core and application boundaries [ADOPTED]
+
+- **Binds:** services, adapters, failures, persistence and application integrations.
+- **Prevents:** lost service requirements, rewritten XState error payloads and persistence drift.
+- **Rule:** Carry typed requirements and captured services through actor work. Preserve raw actor error payloads and existing schema codecs. Keep transport, storage, distributed execution and application runtime ownership outside this local core unless a separate contract defines them.
+
+### AD-8 — Compatibility [ADOPTED]
+
+- **Binds:** all epics and public behavior.
+- **Prevents:** an undocumented API, persistence, XState or Effect peer-range change.
+- **Rule:** Preserve the public API, persisted snapshots and documented XState differences. Record a proposed contract change before implementation. Check each new Effect API against 4.0.0 and 4.1.4; keep the development pin and lockfile unless a separate change is justified.
+
+### AD-9 — Diagnostics and performance [ADOPTED]
+
+- **Binds:** logging, inspection, metrics, queue pressure and latency.
+- **Prevents:** changed execution semantics, high-cardinality metrics and payload disclosure by default.
+- **Rule:** Preserve XState inspection. Make Effect diagnostics optional and behavior-preserving. Use low-cardinality metric labels and omit event, context and agent payloads by default. Optional diagnostics must not add a required Effect service or change behavior when disabled. One diagnostics story chooses the shared activation boundary before optional instrumentation is added; record any proposed public contract change first. Measure queue pressure and stop latency before choosing performance changes.
+
+### AD-10 — Verification [ADOPTED]
+
+- **Binds:** implementation and epic closure.
+- **Prevents:** a focused test standing in for the full compatibility and settlement gates.
+- **Rule:** Put regressions in the existing coverage spec for each changed source folder. Control interleavings with clocks and latches. Run relevant XState conformance checks, isolated peer-floor checks, `pnpm check` and `pnpm test:coverage` before completion.
+
+## Consistency Conventions
+
+| Concern | Convention |
+| --- | --- |
+| Requirements | Keep stable initiative IDs and record the outcome, evidence and check in the owning epic. |
+| Errors | Keep the actor error payload separate from the full cleanup cause. |
+| Time | Use Effect Clock or the XState clock adapter; deterministic tests use TestClock and SimulatedClock. |
+| State | Use the existing atomic claims and registry; do not hold effectful locks across user work or re-entrant sends. |
+
+## Stack
+
+| Name | Version |
+| --- | --- |
+| Effect development dependency | 4.1.4 |
+| Effect peer floor | 4.0.0 |
+| XState behavioral target | 5.33.2 |
+| TypeScript | 6.0.3 |
+
+## Operational Envelope
+
+The deliverable is an ESM library package. The manifest declares Node 20 or newer; documented development and CI checks use Node 22 and 24. Applications own deployment, infrastructure, providers and runtime shutdown outside the library's scope. The package's CI and local checks verify the supported library boundary.
+
+## Capability → Architecture Map
+
+| Capability / Area | Lives in | Governed by |
+| --- | --- | --- |
+| Lifecycle and execution: R1–R6, R9–R14, R32, R47–R48 | Actor, spawn, machine and adapters | AD-1–AD-4, AD-8, AD-10 |
+| Delivery and observation: R7–R8, R15–R18, R20–R26 | Actor, ActorRef and outbox | AD-1, AD-3–AD-5, AD-8–AD-10 |
+| Time and native adapters: R27–R31, R36–R38 | ActorSystem, testing clocks and actors | AD-1, AD-4, AD-6–AD-10 |
+| Services and data: R19, R33–R35, R39–R40 | setup, persistence and actor services | AD-1, AD-7, AD-8, AD-10 |
+| Diagnostics and verification: R41–R46 | inspection, graph, tests and tooling | AD-3, AD-8–AD-10 |
+
+The detailed requirements in the initiative remain binding, including deadline races, native boundaries, persistence and settlement behavior.
+
+## Deferred
+
+- The mailbox handle and callback fiber collection remain implementation decisions until their required experiments prove equivalent semantics.
+- Admission control, timer ownership changes and graph concurrency remain deferred until the relevant measurements or race tests justify them.
+- Application deployment and external integration design remain with the application that owns those resources.
