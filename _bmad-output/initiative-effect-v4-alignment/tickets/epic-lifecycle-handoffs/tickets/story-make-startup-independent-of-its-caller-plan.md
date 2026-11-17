@@ -1,0 +1,91 @@
+---
+title: Make startup independent of its caller
+type: bugfix
+ticket: 1
+created: '2026-11-17'
+status: in-progress
+baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
+route: full
+route_source: auto
+risk: high
+review: ''
+review_source: ''
+lenses_ran: []
+review_loop_iteration: 0
+followup_review_recommended: false
+context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
+warnings: [oversized]
+deferred: []
+---
+
+<intent-contract>
+
+## Intent
+
+**Problem:** A caller can interrupt custom startup after the actor claims running status but before its mailbox starts. Later starts return and sends can wait forever.
+
+**Approach:** Give each actor one scope-owned startup operation and shared outcome. Coordinate termination and installation so interrupted callers cannot strand actor work or waiters.
+
+## Boundaries & Constraints
+
+**Always:** Preserve the scoped actor tree, captured services, one ordered mailbox, startup barrier, pre-start sends, deferred child start order, XState behavior and public API. Keep user startup and caller waits interruptible. A self-interrupting custom start keeps its interruption-only exit. Check any new Effect API against Effect 4.0.0 and 4.1.4.
+
+**Never:** Change cleanup-defect behavior or emissions termination in this story. Do not detach actor work, parallelize child starts, weaken compatibility, add production test hooks or use real sleeps.
+
+## I/O & Edge-Case Matrix
+
+| Scenario | Input / State | Expected Output / Behavior | Error Handling |
+| --- | --- | --- | --- |
+| Interrupted caller | Startup pauses after claim; a message is queued | Caller interrupts; releasing startup gives a working mailbox and the message is processed once | Caller interruption does not cancel actor-owned startup |
+| Concurrent starts | Two external callers overlap startup | Startup runs once; non-interrupted callers wait for its shared outcome and external delivery barrier | Terminal startup releases all callers |
+| Explicit stop | Startup and send are pending | Stop cancels startup, waits for cleanup and releases starts and sends | No registration, update or mailbox installation follows terminal cleanup |
+| Owner closure | The owner closes during installation or custom startup | Startup and child resources end, actor unregisters and waiters return | Even a worker interrupted before its body releases the shared outcome |
+| Actor re-entry | Actor processing starts or addresses a child | Parent macrostep completes; deferred starts and initial updates keep their order | No startup operation waits on itself |
+| Startup failure | Custom startup fails or interrupts itself | Failure reaches the existing error snapshot; interruption-only exit reaches the starting caller | Every waiter resolves without replacing the original error |
+
+</intent-contract>
+
+## Code Map
+
+Use the worktree containing this plan as the project root. Resolve the paths below from that root.
+
+- `packages/core/src/Actor.ts` — `build` owns `processingStatus`, `lifetime`, `pendingSends`, `ended`, `stop`, `finish`, `members.start` and `processLoop`. The current start claim precedes custom `logic.start` and mailbox installation. Preserve the existing `ProcessingActors` re-entry marker, service context, initial update and mailbox barrier.
+- `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — existing root coverage spec; reuse `CountSnapshot`, `Inc`, `counterMembers`, `makeActorLogic` and the self-interrupting-start regression near the existing lifecycle tests.
+- `packages/core/test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts` — existing concurrency patterns and actor-cycle checks; use its deterministic coordination patterns.
+- `packages/core/test/upstream/actor.test.ts`, `spawn.test.ts`, `spawnChild.test.ts`, `invoke.test.ts` — upstream conformance for affected lifecycle and ordering behavior.
+
+## Tasks & Acceptance
+
+**Execution:**
+- [ ] `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — add deterministic failing regressions for the matrix, including claim, custom startup, mailbox handoff, owner closure and interruption-only startup.
+- [ ] `packages/core/src/Actor.ts` — implement the actor-owned startup handoff and coordinate stop, scope closure and every startup outcome without changing public types.
+- [ ] `packages/core/test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts` — extend only if the affected concurrency path needs a distinct regression.
+
+**Acceptance Criteria:**
+- Given a paused actor startup, when its caller is interrupted and startup resumes, then one mailbox consumes the queued message.
+- Given concurrent starts, when one caller stops waiting, then the actor starts at most once and the other caller observes the startup barrier.
+- Given startup races stop or owner closure, when termination wins, then all pending starts and sends return, child resources close and the actor unregisters.
+- Given actor-processing re-entry, when child startup overlaps a macrostep, then the macrostep completes and child start order remains unchanged.
+- Given custom startup fails or interrupts itself, when its outcome reaches callers, then the original error or interruption-only exit is preserved and no waiter is stranded.
+
+## Implementation Notes
+
+- The worktree setup commit adds the ignored root project instructions to future worktrees. It does not change actor behavior.
+
+## Plan Change Log
+
+## Review Triage Log
+
+## Design Notes
+
+Protect only the claim, worker installation and cleanup registration with an interruption mask. Keep the owned startup body and caller waits interruptible. The completion path must cover an owner scope that closes before a forked worker executes. Avoid waiting for startup from its own processing context or waiting on a scope finalizer from itself. An Effect 4.1.4 probe showed that `forkIn` on an already closed scope can skip both the worker body and its `onExit`; register an independent owner-scope fallback for the shared outcome. Effect 4.0.0 can run an immediate worker prefix even when the scope is closed, so guard the worker before its first registration or update. The existing `closed` Deferred can signal completed scope closure. The public init inspection callback and `devTools` adapter provide latch points after the claim and before mailbox installation without production test hooks. A `devTools` callback that calls the same actor's `start` exercises startup re-entry without a private seam. Use distinct event payloads to prove queued-message order. Preserve the separate child startup handoff and external mailbox barrier; `stopAfterQueued` must also handle a child whose mailbox is not installed. Custom startup can stop its actor re-entrantly; check terminal status before a later update or mailbox installation. Complete a self-interruption outcome before a closed-scope fallback can obscure it. Scope closure marks the scope closed before finalizers finish, so do not publish terminal signals before cleanup completes. Preserve the documented `devTools` defect as a defect to the caller; do not convert it into an actor error.
+
+## Verification
+
+**Commands:**
+- From `packages/core`: `pnpm test -- test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — all root coverage regressions pass.
+- From `packages/core`: `pnpm test -- test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts` — concurrency and actor-cycle checks pass.
+- From `packages/core`: `pnpm test:upstream test/upstream/actor.test.ts test/upstream/spawn.test.ts test/upstream/spawnChild.test.ts test/upstream/invoke.test.ts` — affected upstream rewrites pass.
+- From `packages/core`: `pnpm test -- test/verify/verify-xstate-5-33-2-port-P14.spec.ts` — devTools compatibility checks pass.
+- From `packages/core`: `pnpm typecheck` and `pnpm run docs:audit` — source, tests and documentation checks pass.
+- In an isolated Effect 4.0.0 installation: source type check and focused startup runtime probe — the new APIs compile and preserve the handoff.
