@@ -68,3 +68,7 @@ up while you work; the [how-to guides](../how-to/index.md) show how to use them 
 - [State nodes](./state-nodes.md) — the state node tree a machine builds, and its helpers.
 - [XState type names](./upstream-type-names.md) — the XState type names the package exports for porting.
 - [Dev tools entry point](./dev.md) — connect actors to a dev tools extension.
+
+## Maintainer reference
+
+- [Effect v4 feature alignment](./effect-v4-feature-alignment.md) covers the Effect APIs, the actor lifecycle findings, and the order for implementation.
