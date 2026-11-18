@@ -110,6 +110,9 @@ export const hasSettle = (system: object): system is { readonly [SettleKey]: Set
  */
 export const RegistrationAllowedKey: unique symbol = Symbol("@jambudipa/xstate-effect/RegistrationAllowed")
 
+/** Identifies the private registration predicate installed by this runtime. */
+const isRegistrationGuard = (value: unknown): value is () => boolean => typeof value === "function"
+
 /**
  * Allows ordinary references and rejects a runtime actor whose registration was revoked.
  *
@@ -118,5 +121,5 @@ export const RegistrationAllowedKey: unique symbol = Symbol("@jambudipa/xstate-e
  */
 export const canRegister = (target: unknown): boolean =>
   !Predicate.hasProperty(target, RegistrationAllowedKey) ||
-  !Predicate.isFunction(target[RegistrationAllowedKey]) ||
+  !isRegistrationGuard(target[RegistrationAllowedKey]) ||
   target[RegistrationAllowedKey]() !== false
