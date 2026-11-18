@@ -1098,6 +1098,7 @@ describe("COV-1 actor-owned startup", () => {
         const mailbox = yield* Mailbox
         mailbox.sent.push("resource cleanup")
         yield* Deferred.succeed(resourceEntered, undefined)
+        yield* Deferred.await(interruptEntered)
         yield* Deferred.await(resourceRelease)
         observed.resource = true
         yield* Deferred.succeed(resourceClosed, undefined)
@@ -1140,10 +1141,11 @@ describe("COV-1 actor-owned startup", () => {
         { startImmediately: true }
       )
       const reachedResource = yield* eventually(Deferred.isDone(resourceEntered))
-      const interruptedBeforeRelease = yield* Deferred.isDone(interruptEntered)
+      const interruptedBeforeRelease = yield* eventually(Deferred.isDone(interruptEntered))
       const waitedForCleanup = starting.pollUnsafe() === undefined && sending.pollUnsafe() === undefined &&
         stopping.pollUnsafe() === undefined
       yield* Deferred.succeed(resourceRelease, undefined)
+      if (!interruptedBeforeRelease) yield* Deferred.succeed(interruptEntered, undefined)
       if (!reachedResource) {
         // Release the old cycle so a failing assertion does not leave a live fiber.
         yield* Deferred.succeed(resourceClosed, undefined)
@@ -1163,7 +1165,7 @@ describe("COV-1 actor-owned startup", () => {
       assert.isTrue(reachedStartup)
       assert.isTrue(waitedForStartup)
       assert.isTrue(reachedInterrupt)
-      if (termination === "stop") assert.isTrue(interruptedBeforeRelease)
+      assert.isTrue(interruptedBeforeRelease, termination + " requests interruption before resource cleanup waits")
       assert.isTrue(reachedResource, "actor-scope cleanup starts without a manual release")
       assert.isTrue(waitedForCleanup)
       assert.isTrue(returned)
@@ -1421,6 +1423,114 @@ describe("COV-1 actor-owned startup", () => {
       assert.isTrue(waitedForEvent)
       assert.isTrue(returned)
       assert.deepStrictEqual(order, ["event enters", "event exits", "stop transition", "resource finalizer"])
+    })
+  )
+
+  it.effect("[COV-1] [P0] resource-first startup can close its own owner", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const closeOwner = yield* Deferred.make<void>()
+      const resourceEntered = yield* Deferred.make<void>()
+      const resourceRelease = yield* Deferred.make<void>()
+      let continued = false
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.gen(function* () {
+            yield* Deferred.succeed(resourceEntered, undefined)
+            yield* Deferred.await(resourceRelease)
+          }))
+          yield* Deferred.succeed(startupEntered, undefined)
+          yield* Deferred.await(closeOwner)
+          yield* Scope.close(owner, Exit.void)
+          continued = true
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "startup-closes-owner" }), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      yield* Deferred.succeed(closeOwner, undefined)
+      const reachedResource = yield* waitForStartupLatch(resourceEntered)
+      const waitedForCleanup = starting.pollUnsafe() === undefined && sending.pollUnsafe() === undefined
+      yield* Deferred.succeed(resourceRelease, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      const exit = starting.pollUnsafe()
+      const registered = yield* actor.system.get("startup-closes-owner")
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(sending)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(reachedResource)
+      assert.isTrue(waitedForCleanup)
+      assert.isTrue(returned, "the startup worker does not wait for itself")
+      assert.isTrue(exit !== undefined && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+      assert.isFalse(continued)
+      assert.isTrue(Option.isNone(registered))
+    })
+  )
+
+  it.effect("[COV-1] [P0] self-interrupted startup can close its resource child scope", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const interruptNow = yield* Deferred.make<void>()
+      const resourceEntered = yield* Deferred.make<void>()
+      const resourceRelease = yield* Deferred.make<void>()
+      const resourceClosed = yield* Deferred.make<void>()
+      let cleanups = 0
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        start: () => Effect.gen(function* () {
+          const resources = yield* Scope.fork(yield* Effect.scope, "sequential")
+          yield* Scope.addFinalizer(resources, Effect.gen(function* () {
+            cleanups += 1
+            yield* Deferred.succeed(resourceEntered, undefined)
+            yield* Deferred.await(resourceRelease)
+            yield* Deferred.succeed(resourceClosed, undefined)
+          }))
+          yield* Deferred.succeed(startupEntered, undefined)
+          yield* Deferred.await(interruptNow)
+          return yield* Effect.onInterrupt(Effect.interrupt, () => Effect.gen(function* () {
+            yield* Scope.close(resources, Exit.void)
+            yield* Deferred.await(resourceClosed)
+          }))
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "startup-self-resource" }), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      yield* Deferred.succeed(interruptNow, undefined)
+      const reachedResource = yield* waitForStartupLatch(resourceEntered)
+      const waitedForCleanup = starting.pollUnsafe() === undefined && sending.pollUnsafe() === undefined
+      yield* Deferred.succeed(resourceRelease, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      const exit = starting.pollUnsafe()
+      const registered = yield* actor.system.get("startup-self-resource")
+      const ownerOpen = owner.state._tag !== "Closed"
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(sending)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(reachedResource)
+      assert.isTrue(waitedForCleanup)
+      assert.isTrue(returned)
+      assert.isTrue(exit !== undefined && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+      assert.isTrue(Option.isNone(registered))
+      assert.isTrue(ownerOpen, "resource cleanup does not close the owner")
+      assert.strictEqual(cleanups, 1)
     })
   )
 
