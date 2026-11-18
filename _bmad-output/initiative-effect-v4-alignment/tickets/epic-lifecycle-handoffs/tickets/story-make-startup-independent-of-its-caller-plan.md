@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 14
+review_loop_iteration: 15
 review_loop_limit: 15
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -79,6 +79,13 @@ deferred:
       A held send remained pending after explicit stop encountered a defective resource finalizer on both the baseline and the current default path. The resource-first path released it and preserved the defect. Story 1.2 owns cleanup-defect publication.
     location: >-
       packages/core/src/Actor.ts:1653
+    severity: high
+  - summary: >-
+      A macrostep can block stop while it starts a paused actor from another package copy.
+    evidence: |-
+      Two separately owned actors from different package copies left the first actor's send and stop pending until the second startup was released. The existing main build behaved the same with both one and two copies. The current build releases the same-copy case because the target can see the caller's stopping signal. Story 5.2 owns independent actor work and fork ownership; reassess this cross-copy case there unless the current shared-boundary repair also resolves it.
+    location: >-
+      packages/core/src/Actor.ts:2425
     severity: high
 ---
 
@@ -159,6 +166,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Repair scheduler lifetime and cross-copy startup
+
+The user requested an unblocked startup story and full fidelity. The next review found four regressions and one pre-existing cross-copy stop case. Repair the regressions incrementally. Preserve the two cleanup policies, all successful startup and termination checks, captured application services, mailbox order, terminal publication, and the prior re-entry repairs. Do not change the intent contract or add production test hooks.
+
+- A creation scope can provide an actor's longer-lived owner scope while its own scheduler closes. Startup and sends must still complete once after that scheduler closes. A caller's independently scoped scheduler must also remain irrelevant after that caller is interrupted. This supersedes the earlier instruction to rely on the creator's captured scheduler as the actor's owner scheduler; a scope does not establish that scheduler's lifetime. Retain supported scheduler semantics and captured application services.
+- If mailbox-worker installation defects after custom startup, terminate the actor and release pending and later starts and sends after cleanup. Preserve the original scheduler defect and prevent an unowned queued worker. Do not rely on a scheduler that just failed to perform recovery. Keep the earlier worker-installation, stop-first, interruption and cleanup-defect assertions where their fault remains applicable.
+- Actors from two loaded copies of the package can start concurrently and await each other. Detect the combined wait cycle without a module-local blind spot. Keep unrelated independent starts waiting and preserve actor identity across root systems. The separately owned cross-copy stop case is pre-existing and remains tracked for story 5.2 unless this repair also resolves it.
+- Actor closing markers must remain distinct when `globalThis` is non-extensible before actor creation. A finalizer that starts a different actor must start it once. Preserve captured-context re-entry and avoid depending on a successful write to the global object.
+- Add deterministic regressions for each changed behavior. Verify both Effect 4.0.0 and 4.1.4. Re-run checks invalidated by changed source and refresh the settlement certificate when required. Retain the earlier scheduler, accepted-mailbox-event and emissions-order regressions.
 
 ### 2026-11-18 — Repair startup scheduling and child stop ordering
 
@@ -405,6 +422,16 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Scheduler lifetime and cross-copy review
+
+- verdicts: 5 findings — high 5, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` The creator's closed scheduler can strand startup — controlled probes on Effect 4.0.0 and 4.1.4 left the actor registered with start and send pending; the existing main build started once and delivered the event. The new plan requires a scheduler lifetime independent of both creator and caller.
+  - `[high]` `[bad_plan]` A mailbox fork defect leaves a running actor without a consumer — on both Effect versions, the first start observed failure, a later start returned, and a send remained pending until owner closure. Effect schedules the child before `forkIn` registers its finalizer, so a queued task followed by a throw can also escape scope registration. The new plan requires owned recovery and the original defect.
+  - `[high]` `[bad_plan]` Two package copies hide a startup wait cycle — with two copies, both starts remained pending on both Effect versions; one copy completed both, and the main build completed both copies. The new plan requires cross-copy cycle detection.
+  - `[high]` `[defer]` A cross-copy macrostep can block an external stop — the two-copy probe left the send and stop pending until the other startup was released. The existing main build did the same with one or two copies. The deferred list assigns the separate independent-actor case to story 5.2.
+  - `[high]` `[bad_plan]` Non-extensible `globalThis` makes closing keys collide — on both Effect versions, an actor finalizer returned without starting a different actor; the main build started it once. The new plan requires distinct markers without a successful global write.
 
 ### 2026-11-18 — Startup installation repair review
 
