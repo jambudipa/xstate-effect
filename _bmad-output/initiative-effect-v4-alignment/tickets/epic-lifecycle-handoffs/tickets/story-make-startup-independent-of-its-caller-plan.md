@@ -11,8 +11,8 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 15
-review_loop_limit: 15
+review_loop_iteration: 16
+review_loop_limit: 20
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -166,6 +166,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Restore child compatibility and scheduler mode
+
+The user asked to unblock the startup story and delegated the design. Continue the repair beyond the earlier iteration limit. Preserve the existing cleanup policies, startup barriers, interruption outcomes, owned work, captured application services, and passing mailbox and re-entry regressions. Do not change the intent contract or weaken existing assertions.
+
+- An initial action of a child spawned during a parent macrostep can call its own `start`. Ensure that the child sees its own processing identity during its initial update, even when creation captured the parent's context. The child's start and the parent's send must complete once. Keep cross-copy cycle detection, child order, independent waits, and finalizer re-entry intact.
+- Preserve Effect's requested synchronous scheduler mode while keeping the actor's scheduler independent of creator and caller lifetimes. Effect documents this mode as the remedy for request-owned scheduler timers on Cloudflare Workers. Do not let internal installation or recovery silently reintroduce an asynchronous timer dependency. Keep the asynchronous mode where the application requested it, and update the proposed scheduler decision and constructor documentation to match the chosen boundary.
+- Restore the upstream stop transition for an already-started child. When the parent stops normally, a `fromTransition` child must receive `xstate.stop` and retain its active snapshot, including after restoration. The current parent-stopping race can release the parent before the child processes its queued stop. Preserve prompt cancellation for blocked startup, accepted-event ordering, cleanup barriers, and deadlock avoidance.
+- Replace the new variable-based dynamic import in the cross-copy test with a loader form that the existing test walk can follow. The COV-4 fixture already uses `vi.resetModules()` with literal imports. Keep the two-module cycle assertion and do not add scanner exemptions or modify enforcement programs.
+- Re-run the failed C16, P3, HARNESS-2 and CONF-8 checks after their inputs change. Re-run COV-1 and the affected compatibility and peer-floor checks. Run package coverage again after the final source and test changes, and refresh the settlement certificate when required.
 
 ### 2026-11-18 — Repair scheduler lifetime and cross-copy startup
 
@@ -428,6 +438,24 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Actor identity and scheduler mode review
+
+- verdicts: 4 findings — high 4, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A spawned child's initial action can wait on its own startup — on Effect 4.0.0 and 4.1.4, the parent send remained pending after the child entry called its own start. The existing main build completed the entry and send. The plan now requires the target child's processing identity during its initial update.
+  - `[high]` `[defer]` Carried: default startup-first cleanup can deadlock when an interruption handler waits for an actor resource — the existing triage records the same claim and the documented resource-first opt-in. Story 1.2 owns the remaining default termination policy.
+  - `[high]` `[defer]` Carried: a self-stopping startup can remain registered and strand callers — the existing triage records the same claim and the baseline reproduction. Story 1.2 owns this termination policy.
+  - `[high]` `[bad_plan]` Forced asynchronous scheduling defeats Effect's synchronous runtime mode — with request-like timer callbacks discarded, start and send remained pending on both Effect versions; the main build using a synchronous scheduler completed both. The plan now requires the actor-owned scheduler to preserve the requested execution mode.
+
+### 2026-11-18 — Package coverage verification
+
+- verdicts: 2 findings — high 2, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` Parent stop closes a transition child before its queued stop — C16 has two failures and P3 has one. The child snapshot changes to `stopped` without its reducer seeing `xstate.stop`; the main build keeps it `active` after the stop event. An isolated generated-code experiment that waits for the running child restored the expected result, but the repair must also retain blocked-startup cancellation.
+  - `[high]` `[bad_plan]` The cross-copy test adds an unreadable dynamic import to the test walk — HARNESS-2 and two CONF-8 assertions fail on `import(path)`. The plan requires a literal import that remains visible to the scanner.
+
+The package coverage run failed 6 tests in 4 files and passed 3,978 tests. Focused C16 and P3 runs reproduced the three child snapshot failures.
 
 ### 2026-11-18 — Scheduler lifetime and cross-copy review
 
