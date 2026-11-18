@@ -3181,6 +3181,59 @@ describe("COV-1 actor-owned startup", () => {
     }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] an observed startup failure survives later owner closure", () =>
+    Effect.forEach(
+      ["startup-first", "resource-first"] satisfies ReadonlyArray<"startup-first" | "resource-first">,
+      (policy) => Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const observers = yield* Scope.make()
+        const committed = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const error = new Errors.StartError({ message: "failure before owner closure", actorId: "owner-after-failure" })
+        const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+          ...counterMembers,
+          startupCleanupOrder: policy,
+          start: () => Effect.fail(error),
+        })
+        const actor = yield* Scope.provide(createActor(logic), owner)
+        yield* listenForErrors(actor)
+        const unregister = actor.system.unregister
+        Object.defineProperty(actor.system, "unregister", {
+          configurable: true,
+          value: (...args: Parameters<typeof unregister>) => Effect.gen(function* () {
+            yield* unregister(...args)
+            const snapshot = yield* actor.getSnapshot
+            if (snapshot.status === "error") {
+              yield* Deferred.succeed(committed, undefined)
+              yield* Deferred.await(release)
+            }
+          }),
+        })
+        const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+        const reachedError = yield* waitForStartupLatch(committed)
+        const beforeClose = yield* actor.getSnapshot
+        const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+        yield* settle
+        yield* Deferred.succeed(release, undefined)
+        const returned = yield* eventually(Effect.sync(() =>
+          starting.pollUnsafe() !== undefined && closing.pollUnsafe() !== undefined))
+        const snapshot = yield* actor.getSnapshot
+        if (returned) {
+          yield* Scope.close(owner, Exit.void)
+          yield* Scope.close(observers, Exit.void)
+        }
+
+        assert.isTrue(reachedError)
+        assert.strictEqual(beforeClose.status, "error")
+        assert.strictEqual(Option.getOrUndefined(beforeClose.error), error)
+        assert.isTrue(returned)
+        assert.strictEqual(snapshot.status, "error")
+        assert.strictEqual(Option.getOrUndefined(snapshot.error), error)
+      }),
+      { discard: true }
+    )
+  )
+
   it.effect("[COV-1] [P0] owner closure wins over a later startup failure", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
