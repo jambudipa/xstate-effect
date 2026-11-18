@@ -1088,6 +1088,74 @@ describe("COV-1 owner close requests", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] owner-close completion waits for the worker's child cleanup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const supervisor = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const childEntered = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      yield* Scope.addFinalizer(owner, Effect.gen(function* () {
+        yield* Effect.forkChild(Effect.onInterrupt(
+          Effect.andThen(Deferred.done(childEntered, Exit.void), Effect.never),
+          () => Effect.andThen(Deferred.done(cleanupEntered, Exit.void), Deferred.await(release))
+        ), { startImmediately: true })
+        yield* Deferred.await(childEntered)
+      }))
+      const closer = yield* Scope.provide(makeOwnerCloseRequest(owner), supervisor)
+      const acknowledgement = yield* closer.request
+      const completion = yield* Effect.forkIn(closer.completion, observers, { startImmediately: true })
+      const childCleaning = yield* waitForStartupLatch(cleanupEntered)
+      yield* settle
+      const completionPending = completion.pollUnsafe() === undefined
+      yield* Deferred.done(release, Exit.void)
+      const outcome = yield* Fiber.join(completion)
+      yield* Scope.close(supervisor, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.strictEqual(acknowledgement, "accepted")
+      assert.isTrue(childCleaning)
+      assert.isTrue(completionPending)
+      assert.isTrue(outcome.claimed)
+      assert.isTrue(Exit.isSuccess(outcome.exit))
+    })
+  )
+
+  it.effect("[COV-1] [P0] owner-close completion records supervisor interruption", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const supervisor = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      yield* Scope.addFinalizer(owner, Effect.andThen(
+        Deferred.done(cleanupEntered, Exit.void),
+        Deferred.await(release)
+      ))
+      const closer = yield* Scope.provide(makeOwnerCloseRequest(owner), supervisor)
+      const acknowledgement = yield* closer.request
+      const cleaning = yield* waitForStartupLatch(cleanupEntered)
+      const completion = yield* Effect.forkIn(closer.completion, observers, { startImmediately: true })
+      const closing = yield* Effect.forkIn(Scope.close(supervisor, Exit.void), observers, { startImmediately: true })
+      yield* settle
+      const closingPending = closing.pollUnsafe() === undefined
+      const completionPending = completion.pollUnsafe() === undefined
+      yield* Deferred.done(release, Exit.void)
+      const outcome = yield* Fiber.join(completion)
+      yield* Fiber.join(closing)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.strictEqual(acknowledgement, "accepted")
+      assert.isTrue(cleaning)
+      assert.isTrue(closingPending)
+      assert.isTrue(completionPending)
+      assert.isTrue(outcome.claimed)
+      assert.isTrue(Exit.isFailure(outcome.exit))
+      if (Exit.isFailure(outcome.exit)) assert.isTrue(Cause.hasInterrupts(outcome.exit.cause))
+    })
+  )
+
   it.effect("[COV-1] [P0] supervisor closure waits for accepted cleanup and retains defects", () =>
     Effect.forEach([false, true], (defective) => Effect.gen(function* () {
       const owner = yield* Scope.make()
