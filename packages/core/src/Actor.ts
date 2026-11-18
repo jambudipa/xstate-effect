@@ -2359,11 +2359,26 @@ const build = <
               )
               const installed = yield* Deferred.make<void>()
               const installation = yield* Effect.exit(Effect.gen(function* () {
-                // Resource-first startup waits until its handle is recorded.
-                const worker = resourceFirst ? Effect.andThen(Deferred.await(installed), work) : work
-                const fiber = yield* Effect.forkIn(worker, startupLifetime)
+                // The worker cannot run user startup before its scope owns its handle.
+                const fiber = yield* Effect.provideService(
+                  Effect.forkIn(Effect.andThen(Deferred.await(installed), work), startupLifetime, { startImmediately: true }),
+                  Scheduler.Scheduler,
+                  ownerScheduler
+                )
                 yield* Ref.set(startupFiber, Option.some(fiber))
-                yield* Deferred.done(installed, Exit.void)
+                yield* Effect.sync(() => {
+                  let returned = false
+                  let invoked = false
+                  ownerScheduler.makeDispatcher().scheduleTask(() => {
+                    if (returned) {
+                      Deferred.doneUnsafe(installed, Exit.void)
+                    } else {
+                      invoked = true
+                    }
+                  }, 0)
+                  returned = true
+                  if (invoked) Deferred.doneUnsafe(installed, Exit.void)
+                })
               }))
               if (Exit.isFailure(installation)) {
                 const accepted = yield* Ref.modify(startupInstallationFailure, (previous) => {
@@ -2395,7 +2410,7 @@ const build = <
                       yield* Deferred.done(ready, Exit.void)
                     }),
                     Scheduler.Scheduler,
-                    ownerScheduler
+                    new Scheduler.MixedScheduler("async")
                   )
                 } else {
                   // A stop or another completed outcome already won the handoff.
