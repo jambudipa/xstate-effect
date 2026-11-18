@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 3
+review_loop_iteration: 4
 followup_review_recommended: false
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -87,8 +87,20 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the first review repairs, COV-1 and P14 passed 120 tests, CONC-2 passed 8, and the affected upstream files passed 134. Type checks, targeted lint, Effect diagnostics, the docs audit, build and settlement validation passed. All five review probes passed on Effect 4.1.4 and 4.0.0. The second repair changed source after these results.
 - Matrix audit: COV-1 covers interrupted callers, overlapping starts and the initial barrier, explicit stop, owner closure and child cleanup, re-entry and ordered child starts, and startup failure or self-interruption. The claim-to-worker and pre-handle closure cases use controlled schedulers. Each case ran in the passing COV-1 run.
 - After the second repair, COV-1 passed 107 tests; the related actor, CONC-2 and P14 files passed 29; and the affected upstream files passed 134. Typecheck, build, targeted lint, docs audit and the settlement gate passed. All eight review probes passed on Effect 4.1.4 and 4.0.0; two peer-floor scheduler probes used an adapted dispatcher. The three new cases first failed in a run with 104 passes. Effect diagnostics remain for the final `pnpm check`.
+- After the third repair, COV-1 passed 111 tests on the final test file. The related actor, CONC-2 and P14 files passed 29, and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit and the settlement gate passed. All 12 review probes passed on Effect 4.1.4 and 4.0.0; four peer-floor scheduler probes used adapted dispatchers. The three new race tests first failed in a run with 107 passes. The full `pnpm check` remains for the final runtime gate.
 
 ## Plan Change Log
+
+### 2026-11-18 — Re-entry and registration repair
+
+The fourth review exposed four startup handoff failures. Repair the existing implementation incrementally and preserve all earlier passing regressions. Prefer a coherent lifecycle handoff over isolated guards when the same state controls multiple races.
+
+- A finalizer added directly to the actor's scope can call the actor's `start`. Do not let that re-entry wait for the scope closure that is running the finalizer. External waiters must still wait for cleanup.
+- A child startup can stop a parent that is waiting for the child and then remain pending. Release the parent's wait so it can close the child and complete cleanup.
+- Coordinate registration with stop, including when the startup worker runs before its fiber handle is installed. A stopped actor must not register after removal, and neither its session nor system ID may remain registered.
+- An interruption during the initial snapshot of an already-done actor must finish cleanup and release the startup caller with its interruption-only result. Handle any equivalent terminal startup exit, not only the example callback.
+
+Add deterministic regressions for all four interleavings. Preserve the startup outcome and barrier, queued child ordering during normal operation, existing cleanup behavior and both Effect peer versions. Re-run affected checks and peer-floor probes, and refresh settlement certificates when the source change invalidates them.
 
 ### 2026-11-18 — Startup termination race repair
 
@@ -123,6 +135,17 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Fourth review pass
+
+- verdicts: 4 findings — high 4, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A scope finalizer that calls `actor.start` can deadlock termination — a direct `Scope.addFinalizer` probe entered the finalizer but left the finalizer, start, stop and send pending. The repair must distinguish cleanup re-entry from external startup waiters.
+  - `[high]` `[bad_plan]` A child can stop its waiting parent and then strand it — a probe observed the child return from parent stop while the parent send remained pending. The repair must release the parent wait and close the pending child.
+  - `[high]` `[bad_plan]` A worker can register after stop removes the actor — a controlled pre-handle interleaving paused registration and scope closure; the system ID remained registered after stop returned. The repair must coordinate registration and terminal cleanup.
+  - `[high]` `[bad_plan]` Interruption during the initial snapshot of a done actor can strand startup — an inspector interrupted the init snapshot; start remained pending while stop returned. The repair must finish the terminal path and preserve the interruption.
+
+The first finalizer probe used `Effect.addFinalizer` and did not reproduce the failure because it retained the actor context. A direct scope finalizer reproduced it without that context. The registration probe used temporary wrappers to hold the existing registry operations; it did not modify production code. The user requires incremental repair, so no passing implementation commits are reverted.
 
 ### 2026-11-18 — Third review pass
 
