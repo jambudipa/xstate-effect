@@ -2050,7 +2050,7 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
-  it.effect("[COV-1] [P0] a devTools defect releases callers but preserves the actor until stop", () =>
+  it.effect("[COV-1] [P0] a devTools defect leaves sends pending until the active actor stops", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
@@ -2069,7 +2069,8 @@ describe("COV-1 actor-owned startup", () => {
       const sending = yield* Effect.forkChild(actor.send({ type: "GO" }), { startImmediately: true })
       yield* Deferred.succeed(release, undefined)
       const callersReturned = yield* eventually(Effect.sync(() =>
-        first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+        first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined))
+      const sendWaitsForStop = sending.pollUnsafe() === undefined
       const firstExit = yield* Fiber.await(first)
       const secondExit = yield* Fiber.await(second)
       const laterExit = yield* Effect.exit(actor.start)
@@ -2078,6 +2079,7 @@ describe("COV-1 actor-owned startup", () => {
       const emissionsOpen = emissions.pollUnsafe() === undefined
       yield* actor.stop
       const stoppedSnapshot = yield* actor.getSnapshot
+      const sendReturned = yield* eventually(Effect.sync(() => sending.pollUnsafe() !== undefined))
       const emissionsEnded = yield* eventually(Effect.sync(() => emissions.pollUnsafe() !== undefined))
       yield* Fiber.interrupt(first)
       yield* Fiber.interrupt(second)
@@ -2086,6 +2088,8 @@ describe("COV-1 actor-owned startup", () => {
 
       assert.isTrue(reachedAdapter)
       assert.isTrue(callersReturned)
+      assert.isTrue(sendWaitsForStop, "a send stays pending until the active actor stops")
+      assert.isTrue(sendReturned, "stop releases the pending send")
       assert.isTrue(Exit.isFailure(firstExit) && Cause.squash(firstExit.cause) === defect)
       assert.isTrue(Exit.isFailure(secondExit) && Cause.squash(secondExit.cause) === defect)
       assert.isTrue(Exit.isSuccess(laterExit), "a later start does not repeat the defect")
