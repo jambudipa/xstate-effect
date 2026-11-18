@@ -248,7 +248,7 @@ export const counter = makeActorLogic<CounterSnapshot, CounterEvent, { readonly 
 
 ## makeOwnerCloseRequest
 
-`makeOwnerCloseRequest(owner, closeExit?)` creates a worker in the current Effect scope. That
+`makeOwnerCloseRequest(owner, closeExit?, witnesses?)` creates a worker in the current Effect scope. That
 scope owns the worker and interrupts it when the scope closes. The optional exit defaults to
 `Exit.void` and is passed to the owner's finalizers. The worker uses an independent scheduler with
 the current execution mode. Application services remain available to their captured finalizers.
@@ -258,6 +258,19 @@ The constructor fails with `Errors.OwnerCloseSupervisorError` when that path con
 scope. Effect 4.0.0 can otherwise make a parallel scope wait for the worker that is closing it.
 Create the worker in the owner's parent or in another independently owned scope for a parallel
 owner. Keep the supervisor alive until the request is accepted.
+
+The worker preserves a closing actor's context only when that actor's lifetime contains the
+supervisor. Updated package copies share the lifetime with the worker. An older copy can supply a
+closing actor without its lifetime. In that case, the constructor fails with
+`OwnerCloseSupervisorError`; its `unknownActors` field contains the missing actor identities.
+
+Pass an `OwnerCloseScopeWitness` for each missing actor in the optional third argument. Each entry
+contains `{ actor, scope }`. Capture the actor reference and `Effect.scope` inside that actor's
+startup or finalizer, before providing the worker's supervisor. Keep those pairs when nested actors
+can close. The constructor accepts extra pairs, but rejects duplicate actors and pairs that conflict
+with a known lifetime. It trusts the supplied scope. An incorrect pair can make completion return
+early or leave the worker waiting. An older copy's processing-only context keeps its existing
+behavior unless the caller supplies a witness for that actor.
 
 `request` returns `"accepted"` when the worker accepts the request. It returns `"unavailable"`
 if the worker ends before it accepts the request. An accepted request does not wait for cleanup.

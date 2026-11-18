@@ -274,9 +274,11 @@ fails gives the actor status `error` with the value.
 | Field | Type | Description |
 | --- | --- | --- |
 | `message` | `string` | The text of the failure. |
+| `unknownActors` | `ReadonlyArray<ActorRefBase>` (optional) | Closing actors that need scope witnesses. |
 
 **Raised by:** `makeOwnerCloseRequest` when its supervisor is inside the owner and their scope
-path includes a parallel scope. Use `Errors.OwnerCloseSupervisorError` for the class, or import
+path includes a parallel scope, or when its scope witnesses are missing, duplicated or conflicting.
+Use `Errors.OwnerCloseSupervisorError` for the class, or import
 `OwnerCloseSupervisorError` as a root type. This helper error is separate from `XStateError`, so
 existing exhaustive handlers for that union remain valid. See
 [Owner close requests](./actors/custom-logic.md#makeownercloserequest).

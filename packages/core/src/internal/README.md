@@ -39,6 +39,8 @@ does not belong here.
 - `processingActors.ts`: `ProcessingActors`, the fiber-local marker that makes a send from
   inside an actor's processing queue without waiting (SD-23). `Actor.ts` sets it; `fromAgent`
   clears it for the fiber that delivers a transition and waits for the machine's macrostep.
+- `actorOwnership.ts`: the lifetime key and closure context shared by actor and owner-close
+  workers across package copies. The markers do not reproduce an upstream XState detail.
 - `settlement.ts`: `SettlementCheck`, the type walk over a setup machine's config that refuses
   an agent invocation's `onDone` that may stay in its state (`SettlementMustExit`, S15) and an
   `on` key that takes an agent's done event (`AgentDoneOutsideOnDone`): the exact key anywhere, or
@@ -76,10 +78,12 @@ does not belong here.
   `Context.Reference`), so it never leaks from one actor to another.
 - Each helper names the upstream source it reproduces (a file at xstate@5.33.2). Keep that
   reference current when you change the helper. `agentBrand.ts` says instead that it has none.
-- Three facts are exceptions to per-object state in a `WeakMap`. The agent brand marker is an
+- Four facts are exceptions to per-object state in a `WeakMap`. The agent brand marker is an
   own, non-enumerable property on the logic and on its `transition` function, so a spread copy
   of the logic still carries it. An action's stop target and delay are own, non-enumerable
-  properties under registered symbols, so a second copy of the library reads them.
+  properties under registered symbols, so a second copy of the library reads them. An actor's
+  lifetime is also an own, non-enumerable property under a registered symbol. It lets another
+  copy compare scope ownership; it is not a security boundary.
 
 ## Known limits (found by a consumer, 0.4.1)
 
