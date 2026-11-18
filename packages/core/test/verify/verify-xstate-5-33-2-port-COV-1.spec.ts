@@ -1184,6 +1184,33 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] closing the owner from startup cancels later startup work", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const release = yield* Deferred.make<void>()
+      const work = { afterClose: 0 }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Scope.close(owner, Exit.void)
+          work.afterClose += 1
+          yield* Deferred.await(release)
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "startup-self-close-wait" }), owner)
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const returned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const registered = yield* actor.system.get("startup-self-close-wait")
+      yield* Deferred.succeed(release, undefined)
+      const exit = yield* Fiber.await(starting)
+
+      assert.isTrue(returned, "owner closure interrupts startup without waiting for its later work")
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+      assert.strictEqual(work.afterClose, 0)
+      assert.isTrue(Option.isNone(registered))
+    })
+  )
+
   it.effect("[COV-1] [P0] a custom start that stops itself performs no later initial update", () =>
     Effect.gen(function* () {
       const seen = { updates: 0, adapters: 0 }
