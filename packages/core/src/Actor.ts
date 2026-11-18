@@ -746,6 +746,15 @@ interface StartupWait {
  */
 const startupWaits = Ref.makeUnsafe<ReadonlyArray<StartupWait>>([])
 
+/** Shares wait edges between separate copies without sharing a module-local graph. */
+const StartupWaitsKey: unique symbol = Symbol.for("@jambudipa/xstate-effect/Actor/startupWaits")
+
+/** Reads an actor's own wait edges. */
+const startupWaitsOf = (ref: AR.ActorRefBase): Option.Option<Ref.Ref<ReadonlyArray<StartupWait>>> =>
+  Predicate.hasProperty(ref, StartupWaitsKey)
+    ? Option.some(ref[StartupWaitsKey] as Ref.Ref<ReadonlyArray<StartupWait>>)
+    : Option.none()
+
 /** Shares actor-specific context keys across copies of the library. */
 const ClosingActorSequence = Symbol.for("@jambudipa/xstate-effect/Actor/ClosingActorSequence")
 
@@ -778,7 +787,8 @@ const startupWouldCycle = (
       continue
     }
     visited = [...visited, current]
-    remaining = [...remaining, ...waits.filter((wait) => wait.caller === current).map((wait) => wait.target)]
+    const edges = Option.match(startupWaitsOf(current), { onNone: () => waits, onSome: Ref.getUnsafe })
+    remaining = [...remaining, ...edges.filter((wait) => wait.caller === current).map((wait) => wait.target)]
   }
   return false
 }
@@ -1278,6 +1288,8 @@ const build = <
 
     // Stop releases a startup wait so the current macrostep can commit.
     const stopping = yield* Deferred.make<void>()
+    // Keep this actor's wait edges discoverable across copies of the package.
+    const ownedStartupWaits = yield* Ref.make<ReadonlyArray<StartupWait>>([])
 
     // The `on` listeners of each event type ("*" for every type), in the order they were added
     // (upstream: a Set per type). Each registration is its own entry, so a handler added twice
@@ -2042,9 +2054,12 @@ const build = <
           }
           const caller = callers[callers.length - 1]
           const token = {}
+          const callerWaits = caller === undefined
+            ? startupWaits
+            : Option.getOrElse(startupWaitsOf(caller), () => startupWaits)
           let registered = false
           if (caller !== undefined && overlapping) {
-            registered = yield* Ref.modify(startupWaits, (waits) =>
+            registered = yield* Ref.modify(callerWaits, (waits) =>
               startupWouldCycle(waits, callers, actor)
                 ? [false, waits] as const
                 : [true, [...waits, { caller, target: actor, token }]] as const
@@ -2452,7 +2467,7 @@ const build = <
             }
           })
           if (registered) {
-            yield* Effect.ensuring(operation, Ref.update(startupWaits, (waits) => waits.filter((wait) => wait.token !== token)))
+            yield* Effect.ensuring(operation, Ref.update(callerWaits, (waits) => waits.filter((wait) => wait.token !== token)))
           } else {
             yield* operation
           }
@@ -2583,6 +2598,7 @@ const build = <
       })),
     }
     Object.defineProperty(actor, ActorInternalsKey, { value: internals })
+    Object.defineProperty(actor, StartupWaitsKey, { value: ownedStartupWaits })
     Object.defineProperty(actor, RegistrationAllowedKey, { value: () => Ref.getUnsafe(registrationAllowed) })
     // The delivery behind `send`, without its inspection event, for a relay that waits (SD-28)
     const waitingDelivery: WaitingDelivery = (event) => deliver(event as TEvent)

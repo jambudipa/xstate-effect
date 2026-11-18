@@ -3183,6 +3183,51 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] startup cycles span separately loaded actor modules", () =>
+    Effect.gen(function* () {
+      const path = "../../src/Actor.ts?cross-copy-cycle"
+      const copy: typeof import("../../src/Actor.js") = yield* Effect.promise(() => import(path))
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const enteredA = yield* Deferred.make<void>()
+      const enteredB = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let startA: Effect.Effect<void> = Effect.void
+      let startB: Effect.Effect<void> = Effect.void
+      const first = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(
+          Deferred.succeed(enteredA, undefined),
+          Effect.andThen(Deferred.await(release), Effect.suspend(() => startB))
+        ),
+      })
+      const second = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(
+          Deferred.succeed(enteredB, undefined),
+          Effect.andThen(Deferred.await(release), Effect.suspend(() => startA))
+        ),
+      })
+      const actorA = yield* Scope.provide(createActor(first), owner)
+      const actorB = yield* Scope.provide(copy.createActor(second), owner)
+      startA = actorA.start
+      startB = actorB.start
+      const startingA = yield* Effect.forkIn(actorA.start, observers, { startImmediately: true })
+      const startingB = yield* Effect.forkIn(actorB.start, observers, { startImmediately: true })
+      const bothEntered = (yield* waitForStartupLatch(enteredA)) && (yield* waitForStartupLatch(enteredB))
+      yield* Deferred.succeed(release, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        startingA.pollUnsafe() !== undefined && startingB.pollUnsafe() !== undefined))
+      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      const closed = yield* eventually(Effect.sync(() => closing.pollUnsafe() !== undefined))
+      if (closed) yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(bothEntered)
+      assert.isTrue(returned, "both copies resolve the shared startup cycle")
+      assert.isTrue(closed)
+    })
+  )
+
   it.effect("[COV-1] [P0] stopping a parent cancels child startup blocking its macrostep", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
