@@ -1312,6 +1312,28 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] self-interrupted startup releases its caller when cleanup defects", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(
+          Effect.addFinalizer(() => Effect.die("startup cleanup defect")),
+          Effect.interrupt
+        ),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const returned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const exit = starting.pollUnsafe()
+      yield* Fiber.interrupt(starting)
+      yield* Effect.exit(Scope.close(owner, Exit.void))
+
+      assert.isTrue(returned, "cleanup defects do not strand the startup caller")
+      assert.isTrue(exit !== undefined && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+    })
+  )
+
   it.effect("[COV-1] [P0] self-interruption survives closing the owner from startup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
