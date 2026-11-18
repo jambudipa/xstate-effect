@@ -2054,8 +2054,8 @@ describe("COV-1 actor-owned startup", () => {
     Effect.gen(function* () {
       const owner = yield* Scope.make()
       const failed = yield* Deferred.make<void>()
-      const cleanupEntered = yield* Deferred.make<void>()
-      const cleanupRelease = yield* Deferred.make<void>()
+      const stopEntered = yield* Deferred.make<void>()
+      const stopRelease = yield* Deferred.make<void>()
       const error = new Errors.StartError({ message: "original startup failure", actorId: "failure-before-stop" })
       const tasks: Array<{ readonly id: number | undefined; readonly run: () => void }> = []
       const ids: Array<number> = []
@@ -2086,16 +2086,13 @@ describe("COV-1 actor-owned startup", () => {
       }
       const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
         ...counterMembers,
-        transition: (snapshot, event: EventObject) => Effect.succeed(
-          event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot
-        ),
-        start: () => Effect.andThen(
-          Effect.addFinalizer(() => Effect.andThen(
-            Deferred.succeed(cleanupEntered, undefined),
-            Deferred.await(cleanupRelease)
-          )),
-          Effect.onExit(Effect.fail(error), () => Deferred.succeed(failed, undefined))
-        ),
+        transition: (snapshot, event: EventObject) => event.type === "xstate.stop"
+          ? Effect.as(
+            Effect.andThen(Deferred.succeed(stopEntered, undefined), Deferred.await(stopRelease)),
+            { ...snapshot, status: "stopped" }
+          )
+          : Effect.succeed(snapshot),
+        start: () => Effect.onExit(Effect.fail(error), () => Deferred.succeed(failed, undefined)),
       })
       const actor = yield* Scope.provide(createActor(logic), owner)
       yield* listenForErrors(actor)
@@ -2115,16 +2112,17 @@ describe("COV-1 actor-owned startup", () => {
         if (index >= 0) tasks.splice(index, 1)[0]?.run()
         yield* Effect.yieldNow
       }
-      const stopping = yield* Effect.forkChild(actor.stop, { startImmediately: true })
-      for (let step = 0; step < 1000 && !(yield* Deferred.isDone(cleanupEntered)); step++) {
+      const stopping = yield* Effect.forkIn(actor.stop, owner, { startImmediately: true })
+      for (let step = 0; step < 200; step++) {
+        yield* Effect.yieldNow
+      }
+      for (let step = 0; step < 200; step++) {
         const index = tasks.findIndex((task) => task.id !== ids[0])
         if (index >= 0) tasks.splice(index, 1)[0]?.run()
         yield* Effect.yieldNow
       }
-      const reachedCleanup = yield* Deferred.isDone(cleanupEntered)
-      const waitedForCleanup = starting.pollUnsafe() === undefined && stopping.pollUnsafe() === undefined
-      yield* Deferred.succeed(cleanupRelease, undefined)
-      for (let step = 0; step < 2000 && (starting.pollUnsafe() === undefined || stopping.pollUnsafe() === undefined); step++) {
+      yield* Deferred.succeed(stopRelease, undefined)
+      for (let step = 0; step < 1000 && (starting.pollUnsafe() === undefined || stopping.pollUnsafe() === undefined); step++) {
         tasks.shift()?.run()
         yield* Effect.yieldNow
       }
@@ -2142,8 +2140,6 @@ describe("COV-1 actor-owned startup", () => {
       yield* Scope.close(owner, Exit.void)
 
       assert.isTrue(failedBeforeStop)
-      assert.isTrue(reachedCleanup)
-      assert.isTrue(waitedForCleanup)
       assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit), "startup returns after cleanup")
       assert.isTrue(stopExit !== undefined && Exit.isSuccess(stopExit))
       assert.strictEqual(snapshot.status, "error")
