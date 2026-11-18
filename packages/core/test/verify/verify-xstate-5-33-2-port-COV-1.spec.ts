@@ -1232,6 +1232,24 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a devTools callback can stop its own actor without stranding startup", () =>
+    Effect.gen(function* () {
+      const actor = yield* createActor(createMachine({ id: "startup-devtools-stop" }), {
+        systemId: "startup-devtools-stop",
+        devTools: (self) => self.stop,
+      })
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const returned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const registered = yield* actor.system.get("startup-devtools-stop")
+      const snapshot = yield* actor.getSnapshot
+      yield* Fiber.interrupt(starting)
+
+      assert.isTrue(returned, "the start returns after the callback stops the actor")
+      assert.isTrue(Option.isNone(registered), "the stopped actor unregisters")
+      assert.strictEqual(snapshot.status, "stopped")
+    })
+  )
+
   it.effect("[COV-1] [P0] self-interruption survives closing the owner from startup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
