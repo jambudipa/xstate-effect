@@ -4061,6 +4061,73 @@ describe("COV-1 actor-owned startup", () => {
     }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] a surviving parent receives a committed child error once", () =>
+    Effect.forEach(["inspection", "delivery", "normal"] as const, (stopAt) => Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const inspectionEntered = yield* Deferred.make<void>()
+      const inspectionRelease = yield* Deferred.make<void>()
+      const error = new Errors.StartError({ message: "child startup failure", actorId: "failing" })
+      const received: unknown[] = []
+      let interrupted = false
+      let child: ActorRefModule.ActorRefBase | undefined
+      type ParentEvent = { readonly type: "STOP_CHILD" } |
+        { readonly type: "xstate.error.actor.failing"; readonly error: unknown }
+      const parentLogic = makeActorLogic<CountSnapshot, ParentEvent, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        transition: (snapshot, event) => Effect.gen(function* () {
+          if (event.type === "STOP_CHILD" || (event.type === "xstate.error.actor.failing" && stopAt === "delivery")) {
+            if (child === undefined) return yield* Effect.die("the child was not created")
+            const actorScope = yield* ActorScope
+            yield* actorScope.stopChild(child)
+          }
+          if (event.type === "xstate.error.actor.failing") received.push(event.error)
+          return snapshot
+        }),
+      })
+      const parent = yield* Scope.provide(createActor(parentLogic, {
+        inspect: (event) => event.type === "@xstate.event" && event.event.type === "xstate.error.actor.failing"
+          ? Effect.onInterrupt(
+            Effect.andThen(Deferred.succeed(inspectionEntered, undefined), Deferred.await(inspectionRelease)),
+            () => Effect.sync(() => { interrupted = true })
+          )
+          : Effect.void,
+      }), owner)
+      yield* parent.start
+      const failing = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.fail(error),
+      })
+      const failingChild = yield* Scope.provide(createActor(failing, { parent, id: "failing" }), owner)
+      child = failingChild
+      const starting = yield* Effect.forkIn(failingChild.start, observers, { startImmediately: true })
+      const inspected = yield* waitForStartupLatch(inspectionEntered)
+      let sent = true
+      if (stopAt === "inspection") {
+        const stop = yield* Effect.forkIn(parent.send({ type: "STOP_CHILD" }), observers, { startImmediately: true })
+        sent = yield* eventually(Effect.sync(() => stop.pollUnsafe() !== undefined))
+      } else {
+        yield* Deferred.done(inspectionRelease, Exit.void)
+      }
+      const delivered = yield* eventually(Effect.sync(() => received.length === 1))
+      const started = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const parentSnapshot = yield* parent.getSnapshot
+      const childSnapshot = yield* failingChild.getSnapshot
+      yield* Deferred.done(inspectionRelease, Exit.void)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(inspected)
+      assert.isTrue(sent)
+      assert.isTrue(started)
+      assert.isTrue(delivered, stopAt + " delivers the child error")
+      assert.deepStrictEqual(received, [error])
+      assert.strictEqual(interrupted, stopAt === "inspection")
+      assert.strictEqual(parentSnapshot.status, "active")
+      assert.strictEqual(childSnapshot.status, "error")
+    }), { discard: true })
+  )
+
   it.effect("[COV-1] [P0] parent emissions end before owner closure waits for child cleanup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()

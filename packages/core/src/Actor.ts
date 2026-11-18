@@ -2024,12 +2024,22 @@ const build = <
         yield* Ref.set(deferredEffects, Chunk.empty())
         yield* system.unregister(actor)
         yield* reportError(error)
-        const relay = Option.match(parent, {
+        yield* Option.match(parent, {
           onNone: () => Effect.void,
-          onSome: (parentRef) => system.relay(actor, parentRef, new ErrorActorEvent({ actorId: id, error })),
+          onSome: (parentRef) => {
+            const event = new ErrorActorEvent({ actorId: id, error })
+            if (!interruptInspection) return system.relay(actor, parentRef, event)
+            const delivery = parentRef.sendUntyped(event)
+            // A committed child error must survive cancellation of its inspection.
+            const inspection = system._sendInspectionEvent({
+              type: "@xstate.event", sourceRef: Option.some(actor), actorRef: parentRef, event,
+            })
+            return Effect.uninterruptible(Effect.andThen(
+              Effect.onInterrupt(Effect.interruptible(inspection), () => delivery),
+              delivery
+            ))
+          },
         })
-        // Startup termination may cancel user inspection after the actor error is published.
-        yield* interruptInspection ? Effect.interruptible(relay) : relay
       })
 
     /**
