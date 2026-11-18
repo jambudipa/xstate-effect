@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 13
+review_loop_iteration: 14
 review_loop_limit: 15
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -159,6 +159,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Repair startup scheduling and child stop ordering
+
+The user requested an unblocked startup story and full fidelity. Repair the three verified findings incrementally. Preserve the two cleanup policies, scope ownership, interruption and defect outcomes, captured services, terminal barriers, earlier re-entry repairs and all unaffected passing tests.
+
+- Schedule the actor-owned startup worker on the actor owner's captured scheduler, not the first caller's scheduler. If interruption closes a caller-owned scheduler after it queues work, actor startup must still run once and deliver the pending send. Check both cleanup policies and both Effect versions.
+- Protect startup installation when a scheduler runs the queued task and then throws. The worker must not run user startup before its handle and ownership are installed. Preserve the scheduling defect for overlapping callers and clean up once. Check a scheduler captured by the actor owner as well as a caller-specific scheduler. Do not rely on a failing scheduler to execute its own recovery.
+- Update the earlier scheduler-defect regression to fault the scheduler actually used for actor-owned startup. A faulty caller-only scheduler must no longer fault an actor-owned worker whose owner scheduler is healthy. Keep the original cleanup, interruption, stop-first and defect assertions rather than dropping them.
+- Preserve the baseline child mailbox order when a send is accepted after the empty check but before deferred stop claims termination. The accepted event must not be dropped by that check-to-stop race. Also retain immediate cancellation when no earlier queued event needs processing. Do not hold a lock across user work.
+- Add deterministic regressions for the scheduler and mailbox interleavings. Verify the stop and owner paths on Effect 4.0.0 and 4.1.4. Refresh settlement certificates when source changes invalidate them.
 
 ### 2026-11-18 — Repair startup installation and terminal publication
 
@@ -392,6 +402,14 @@ Add deterministic regressions for each finding. Re-run only the affected checks,
 
 ## Review Triage Log
 
+### 2026-11-18 — Startup installation repair review
+
+- verdicts: 3 findings — high 3, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A scheduler can run the startup task and then throw, losing its defect — on Effect 4.0.0 and 4.1.4, the default policy ran user startup and returned success after a synchronous scheduler threw. Resource-first retained the defect because its worker waits for installation. Protect ownership and the scheduling outcome under both policies.
+  - `[high]` `[bad_plan]` Startup can remain queued on the first caller's scheduler after that caller is interrupted — on both Effect versions, closing the caller-owned scheduler discarded the queued worker. Later start and send calls remained pending while the actor stayed registered. Schedule actor work on its owner's captured scheduler.
+  - `[high]` `[bad_plan]` An accepted child event can be dropped between an empty-mailbox check and deferred stop — a controlled isolated build accepted `PING` before the stop claim, then processed only `xstate.stop`. The baseline processed `PING` before `xstate.stop` under the same ordering. Preserve the mailbox handoff without waiting across user work.
+
 ### 2026-11-18 — Startup termination repair review
 
 - verdicts: 5 findings — high 5, medium 0, low 0, false 0, maybe-false 0
@@ -603,7 +621,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The termination races and resource-first cleanup repairs pass their focused checks. The current repair addresses a startup fork defect and an early owner-close return. The startup-first cleanup cycle, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork remains assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The startup fork-defect and owner-publication repairs pass their focused checks. The current repair addresses caller-scheduler ownership, synchronous scheduler failure and child mailbox ordering. The startup-first cleanup cycle, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork remains assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
