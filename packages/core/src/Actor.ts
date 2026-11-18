@@ -1683,7 +1683,9 @@ const build = <
      * A not-started actor keeps its snapshot and never runs its initial actions.
      */
     const stopActor = (fromFinalizer: boolean): Effect.Effect<void> => Effect.gen(function* () {
-      const inside = (yield* ProcessingActors).includes(actor)
+      const callers = yield* ProcessingActors
+      // A startup awaited by this actor must not wait for this actor's stop.
+      const inside = callers.includes(actor) || startupWouldCycle(yield* Ref.get(startupWaits), callers, actor)
       const previous = yield* Ref.getAndSet(processingStatus, Types.ProcessingStatus.Stopped)
       if (previous === Types.ProcessingStatus.Stopped) {
         if (fromFinalizer && inside) {
