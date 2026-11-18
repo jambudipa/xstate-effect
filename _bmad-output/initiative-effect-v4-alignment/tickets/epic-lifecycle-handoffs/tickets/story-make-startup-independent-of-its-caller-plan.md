@@ -527,6 +527,21 @@ Add deterministic regressions for each finding. Re-run only the affected checks,
 
 ## Review Triage Log
 
+### 2026-11-18 — Opted-in owner-close review
+
+- verdicts: 4 findings — high 2, medium 1, low 1, false 0, maybe-false 0
+- findings:
+  - `[high]` `[defer]` Carried: default startup-first cleanup can deadlock when its interruption handler waits for an actor resource — the prior triage records the same dependency and the user's chosen resource-first opt-in. Story 1.2 retains the default termination-policy review.
+  - `[high]` `[patch]` Owner-close completion was published before the worker and its children finished — a held-child probe returned completion while supervisor closure still waited, and a pending supervisor interruption was missing from the published exit on both Effect peers. Commit `f40e02fd` publishes from the fiber observer; `49a0fe99` adds both regressions. The probe is `/tmp/effect-alignment-review-probes/owner-close-completion-review.mjs` (SHA-256 `f291e511a82ab111035d0c9d36961b4dc9bb5a1164787057e9335240bc6f662a`).
+  - `[low]` `[patch]` The new public function, interfaces and setup error lacked required JSDoc tags — commit `f40e02fd` adds `@since` and `@category`.
+  - `[medium]` `[patch]` The entry-point reference omitted the new function, types and error — commit `6d0cb962` lists them and links the owner-close reference.
+
+### 2026-11-18 — Owner-close compatibility audit
+
+- verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[patch]` Adding the setup error to `XStateError` broke an existing exhaustive TypeScript caller — the same isolated type check passed on the prior build and failed on the changed build. Commit `c53ecae1` restores the old union, `3eb83e1d` adds a compile-time regression, and `a889931f` documents the separate helper error. The isolated check passed after the fix.
+
 ### 2026-11-18 — Owner interruption and child-stop review
 
 - verdicts: 2 findings — high 2, medium 0, low 0, false 0, maybe-false 0
@@ -790,7 +805,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The default-owner and child-stop repairs pass their focused and peer checks. A raced self-close still strands startup and sends, and the default repair also strands resource cleanup in that case. Keep the story in progress until that regression has an accepted design. The startup-first cleanup cycle, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork and cross-copy stop remain assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
+**In review:** The opted-in owner-close request implements the user-selected boundary. An unmarked raced `Scope.close` remains unsupported. The startup-first resource dependency, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork and cross-copy stop remain assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
