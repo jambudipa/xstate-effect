@@ -2045,8 +2045,10 @@ const build = <
       stopAfterQueued: Effect.gen(function* () {
         const status = yield* Ref.get(processingStatus)
         if (status === Types.ProcessingStatus.NotStarted ||
-          (status === Types.ProcessingStatus.Running && Option.isNone(yield* Ref.get(processingFiber)))) {
-          // Startup has no mailbox to consume a queued stop.
+          (status === Types.ProcessingStatus.Running &&
+            Option.isNone(yield* Ref.get(processingFiber)) &&
+            (yield* Queue.size(mailbox)) === 0)) {
+          // Startup has no queued work to preserve before stopping.
           return yield* stop
         }
         if (status === Types.ProcessingStatus.Running) {
