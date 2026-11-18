@@ -14,6 +14,7 @@ import {
   Option,
   Queue,
   Ref,
+  Scheduler,
   SubscriptionRef,
   Scope,
   HashMap,
@@ -1142,6 +1143,7 @@ const build = <
       "sequential"
     )
     const lifetime = yield* Scope.fork(enclosing, "sequential")
+    const ownerScheduler = yield* Scheduler.Scheduler
     const resourceFirst = logic.startupCleanupOrder === "resource-first"
     // The finish claim also records the stop-transition outcome for scope closure.
     const finished = yield* Ref.make<Option.Option<{
@@ -1161,6 +1163,8 @@ const build = <
     const startupBarrier = yield* Deferred.make<void>()
     // A startup that closes its own scope completes its result after its final cleanup.
     const startupFinishing = yield* Ref.make(false)
+    // A failed installation has one outcome, claimed before a competing stop.
+    const startupInstallationFailure = yield* Ref.make<Option.Option<Exit.Exit<void>>>(Option.none())
     // A terminal adapter runs after actor cleanup while the enclosing scope still owns it.
     const terminalAdapterPending = yield* Ref.make(false)
     // An earlier self-interruption survives a concurrent stop until scope cleanup ends.
@@ -1188,7 +1192,7 @@ const build = <
         yield* Ref.set(startupFinishing, true)
         return yield* Effect.interrupt
       }
-      const outcome = yield* Ref.get(startupExitAfterClose)
+      const outcome = Option.orElse(yield* Ref.get(startupExitAfterClose), () => Ref.getUnsafe(startupInstallationFailure))
       if (Option.isSome(outcome)) {
         yield* Deferred.done(startup, outcome.value)
       } else if (!finishing || (enclosing.state._tag === "Closed" && !closingStartup)) {
@@ -1654,7 +1658,7 @@ const build = <
           yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
           yield* Deferred.done(ended, Exit.void)
         })
-        const closeExit = yield* (resourceFirst
+        const closeExit = yield* (resourceFirst || Option.isSome(yield* Ref.get(startupInstallationFailure))
           ? Effect.exit(closeLifetime(Exit.void))
           : Effect.as(closeLifetime(Exit.void), Exit.void))
         if (overlap) {
@@ -2353,15 +2357,50 @@ const build = <
                 })),
                 Effect.updateService(ProcessingActors, () => [actor])
               )
-              if (resourceFirst) {
-                // Register the worker before user startup can add resource finalizers.
-                const installed = yield* Deferred.make<void>()
-                const fiber = yield* Effect.forkIn(Effect.andThen(Deferred.await(installed), work), startupLifetime)
+              const installed = yield* Deferred.make<void>()
+              const installation = yield* Effect.exit(Effect.gen(function* () {
+                // Resource-first startup waits until its handle is recorded.
+                const worker = resourceFirst ? Effect.andThen(Deferred.await(installed), work) : work
+                const fiber = yield* Effect.forkIn(worker, startupLifetime)
                 yield* Ref.set(startupFiber, Option.some(fiber))
                 yield* Deferred.done(installed, Exit.void)
-              } else {
-                const fiber = yield* Effect.forkIn(work, startupLifetime)
-                yield* Ref.set(startupFiber, Option.some(fiber))
+              }))
+              if (Exit.isFailure(installation)) {
+                const accepted = yield* Ref.modify(startupInstallationFailure, (previous) => {
+                  const running = Ref.getUnsafe(processingStatus) === Types.ProcessingStatus.Running
+                  const open = lifetime.state._tag !== "Closed" && !Deferred.isDoneUnsafe(startup)
+                  const unclaimed = Option.isNone(previous) && Option.isNone(Ref.getUnsafe(startupExitAfterClose))
+                  return running && open && unclaimed
+                    ? [true, Option.some(installation)] as const
+                    : [false, previous] as const
+                })
+                if (accepted) {
+                  // The caller's scheduler may be defective, so the owner runs cleanup.
+                  const recover = Effect.gen(function* () {
+                    const cleanup = yield* Effect.exit(stopActor(false))
+                    yield* Deferred.done(installed, Exit.void)
+                    if (Exit.isFailure(cleanup)) {
+                      yield* Effect.catchCause(reportUnhandledError(cleanup.cause), () => Effect.void)
+                    }
+                  }).pipe(Effect.updateService(ProcessingActors, () => []))
+                  yield* Effect.provideService(
+                    Effect.gen(function* () {
+                      const ready = yield* Deferred.make<void>()
+                      // Attach recovery to the actor before it can close the lifetime.
+                      yield* Effect.forkIn(
+                        Effect.andThen(Deferred.await(ready), recover),
+                        enclosing,
+                        { startImmediately: true, uninterruptible: true }
+                      )
+                      yield* Deferred.done(ready, Exit.void)
+                    }),
+                    Scheduler.Scheduler,
+                    ownerScheduler
+                  )
+                } else {
+                  // A stop or another completed outcome already won the handoff.
+                  yield* Deferred.done(installed, Exit.void)
+                }
               }
             }
             if (caller !== undefined) {
