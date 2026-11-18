@@ -2047,6 +2047,21 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a completed devTools defect still reaches a terminal startup caller", () =>
+    Effect.gen(function* () {
+      const defect = new Error("terminal adapter defect")
+      const actor = yield* createActor(createMachine({
+        entry: () => { throw new Error("initial entry failure") },
+      }), { devTools: () => Effect.die(defect) })
+      yield* listenForErrors(actor)
+      const exit = yield* Effect.exit(actor.start)
+      const snapshot = yield* actor.getSnapshot
+
+      assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) === defect)
+      assert.strictEqual(snapshot.status, "error")
+    })
+  )
+
   it.effect("[COV-1] [P0] a pending devTools callback cannot outlive failed initial startup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
