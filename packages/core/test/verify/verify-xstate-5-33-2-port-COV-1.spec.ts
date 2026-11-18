@@ -2323,8 +2323,9 @@ describe("COV-1 actor-owned startup", () => {
       const inspecting = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
       const adapterEntered = yield* Deferred.make<void>()
+      const initialError = new Error("initial entry failure")
       const actor = yield* Scope.provide(createActor(createMachine({
-        entry: () => { throw new Error("initial entry failure") },
+        entry: () => { throw initialError },
       }), {
         inspect: (event) => event.type === "@xstate.snapshot" && event.event.type === "xstate.init"
           ? Effect.andThen(Deferred.succeed(inspecting, undefined), Deferred.await(release))
@@ -2349,6 +2350,7 @@ describe("COV-1 actor-owned startup", () => {
       assert.isTrue(bothReturned, "stop and startup both return")
       assert.isFalse(callbackRan, "the stopped actor does not start its adapter")
       assert.strictEqual(snapshot.status, "error")
+      assert.strictEqual(Option.getOrUndefined(snapshot.error), initialError)
     })
   )
 
@@ -2358,8 +2360,9 @@ describe("COV-1 actor-owned startup", () => {
       const entered = yield* Deferred.make<void>()
       const rescue = yield* Deferred.make<void>()
       const activity = { afterClose: false }
+      const initialError = new Error("initial entry failure")
       const actor = yield* Scope.provide(createActor(createMachine({
-        entry: () => { throw new Error("initial entry failure") },
+        entry: () => { throw initialError },
       }), {
         devTools: () => Effect.gen(function* () {
           yield* Deferred.succeed(entered, undefined)
@@ -2385,6 +2388,7 @@ describe("COV-1 actor-owned startup", () => {
       assert.isFalse(afterClose, "the callback cannot continue after it closes the owner")
       assert.isTrue(returned, "owner closure releases startup")
       assert.strictEqual(snapshot.status, "error")
+      assert.strictEqual(Option.getOrUndefined(snapshot.error), initialError)
     })
   )
 
