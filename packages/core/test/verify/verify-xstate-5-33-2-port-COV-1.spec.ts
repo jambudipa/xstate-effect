@@ -3137,6 +3137,66 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a finalizer can stop its actor while an external stop waits", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const finalizerEntered = yield* Deferred.make<void>()
+      const stopReturned = yield* Deferred.make<void>()
+      const cleanupRelease = yield* Deferred.make<void>()
+      let selfStop: Effect.Effect<void> = Effect.void
+      let cleanups = 0
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) =>
+          Effect.succeed(event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot),
+        start: () => Effect.gen(function* () {
+          const lifetime = yield* Scope.Scope
+          yield* Scope.addFinalizer(lifetime, Effect.gen(function* () {
+            yield* Deferred.succeed(finalizerEntered, undefined)
+            yield* selfStop
+            yield* Deferred.succeed(stopReturned, undefined)
+            yield* Deferred.await(cleanupRelease)
+            cleanups += 1
+          }))
+          yield* Deferred.succeed(entered, undefined)
+          return yield* Effect.never
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      selfStop = actor.stop
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(entered)
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      const reachedFinalizer = yield* waitForStartupLatch(finalizerEntered)
+      const reentered = yield* eventually(Deferred.isDone(stopReturned))
+      const external = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+      yield* settle
+      const waitedForCleanup = external.pollUnsafe() === undefined && closing.pollUnsafe() === undefined &&
+        starting.pollUnsafe() === undefined && sending.pollUnsafe() === undefined
+      yield* Deferred.succeed(cleanupRelease, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        external.pollUnsafe() !== undefined && closing.pollUnsafe() !== undefined &&
+        starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      const snapshot = yield* actor.getSnapshot
+      yield* Fiber.interrupt(external)
+      yield* Fiber.interrupt(closing)
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(sending)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(reachedFinalizer)
+      assert.isTrue(reentered, "the finalizer does not await its own closure")
+      assert.isTrue(waitedForCleanup, "the external stop and startup waiters await cleanup")
+      assert.isTrue(returned, "all callers return after cleanup")
+      assert.strictEqual(cleanups, 1)
+      assert.strictEqual(snapshot.status, "stopped")
+    })
+  )
+
   it.effect("[COV-1] [P0] a captured finalizer re-enters its own actor during cleanup", () =>
     Effect.forEach([
       { mode: "direct", termination: "owner" },
