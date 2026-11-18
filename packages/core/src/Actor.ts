@@ -1733,9 +1733,19 @@ const build = <
       const previous = yield* Ref.getAndSet(processingStatus, Types.ProcessingStatus.Stopped)
       yield* Ref.set(registrationAllowed, false)
       if (previous === Types.ProcessingStatus.Stopped) {
-        if (!fromFinalizer && !inside && (yield* Ref.get(terminalAdapterPending))) {
-          // A terminal adapter remains owned until it completes or the actor is stopped.
-          yield* Scope.close(enclosing, Exit.void)
+        if (!fromFinalizer && !inside && !(yield* Deferred.isDone(startup))) {
+          yield* Deferred.done(stopping, Exit.void)
+          if (yield* Ref.get(terminalAdapterPending)) {
+            // A terminal adapter remains owned until it completes or the actor is stopped.
+            yield* Scope.close(enclosing, Exit.void)
+          } else {
+            // Error and done states can precede the terminal startup handoff.
+            yield* Effect.flatMap(
+              Ref.get(startupFiber),
+              Option.match({ onNone: () => Effect.void, onSome: Fiber.interrupt })
+            )
+            yield* finish(true)
+          }
         }
         if (fromFinalizer && inside) {
           const currentFiber = yield* Effect.fiberId
