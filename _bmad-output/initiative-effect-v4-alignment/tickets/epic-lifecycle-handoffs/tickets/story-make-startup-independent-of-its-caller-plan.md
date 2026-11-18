@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: built
+status: in-progress
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 5
+review_loop_iteration: 1
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -29,6 +29,13 @@ deferred:
       A controlled pre-start event left the parent send, child start and child cleanup pending. The main checkout's existing build showed the same behavior. Story 1.2 owns child termination and R13.
     location: >-
       packages/core/src/Actor.ts:2229
+    severity: high
+  - summary: >-
+      A startup can stop its own actor and then wait forever, leaving it registered.
+    evidence: |-
+      A custom start called its actor's stop and then waited indefinitely. Start remained pending, a later stop returned and the actor remained registered. The main checkout's existing build showed the same behavior. Story 1.2 owns stop and scope termination.
+    location: >-
+      packages/core/src/Actor.ts:1743
     severity: high
 ---
 
@@ -100,6 +107,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 
 ## Plan Change Log
 
+### 2026-11-18 — Terminal devTools compatibility repair
+
+The follow-up review exposed three regressions in terminal devTools handling. Repair the current implementation incrementally and preserve all passing startup and peer-floor checks.
+
+- After an initial action fails, run a completed devTools callback after actor cleanup, as before. A pending callback must not escape its owner or strand startup. Preserve a completed callback defect even when it occurs while callback cancellation or scope closure is in progress.
+- If an active actor's devTools callback defects, keep the mailbox and pending sends until the actor stops. This is the existing DEV-52 and DEV-23 contract; do not warn that the active actor has stopped.
+- Correct the regression test that required a pending send to return after an active devTools defect. Its expectation conflicts with the existing conformance record and the main build.
+
+Add deterministic tests for cleanup order, defects across closure, pending callback cancellation and the documented send behavior. Preserve the recorded startup outcome and child ordering. Re-run affected checks and peer-floor probes; refresh settlement certificates when source changes invalidate them. The pre-existing self-stop wait remains an explicit input to the termination story.
+
 ### 2026-11-18 — Terminal and mailbox handoff repair
 
 The fifth review exposed four startup and mailbox races. Repair the current implementation incrementally. Preserve the earlier fixes and their regression tests; do not revert passing work.
@@ -155,6 +172,17 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Follow-up review pass
+
+- verdicts: 4 findings — high 4, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[defer]` A self-stopping startup can leave its actor registered and start pending — the controlled probe and the existing main build both reproduced it. Story 1.2 owns stop and scope termination.
+  - `[high]` `[bad_plan]` A terminal devTools callback can defect during closure without its defect reaching start — an uninterruptible callback failed after the scope entered closure, but start returned success. The repair must preserve completed callback defects across closure.
+  - `[high]` `[bad_plan]` An initial action failure now calls devTools before cleanup — probes showed `devTools, cleanup` here and `cleanup, devTools` in the main build; a defective cleanup also prevented the callback in the main build. The repair must restore the existing order.
+  - `[high]` `[patch]` An active devTools defect releases sends before stop — the current build returned a pending send and warned, while the main build kept it waiting until stop. DEV-52 requires the latter. The re-derivation must preserve that contract and correct the contradictory new test.
+
+The user requires incremental repair of passing work, so no implementation commits are reverted. The patch finding remains part of the re-derived compatibility behavior.
 
 ### 2026-11-18 — Sixth review pass
 
