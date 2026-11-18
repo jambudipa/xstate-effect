@@ -1218,9 +1218,9 @@ describe("COV-1 actor-owned startup", () => {
         yield* Deferred.succeed(releaseInterruption, undefined)
         const returned = yield* eventually(Effect.sync(() =>
           closing.pollUnsafe() !== undefined && starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
-        yield* Fiber.await(closing)
-        yield* Fiber.await(starting)
-        yield* Fiber.await(sending)
+        yield* Fiber.join(closing)
+        yield* Fiber.join(starting)
+        yield* Fiber.join(sending)
         const registered = yield* actor.system.get("owner-interrupt-order")
         yield* Scope.close(observers, Exit.void)
 
@@ -1296,9 +1296,9 @@ describe("COV-1 actor-owned startup", () => {
       yield* Deferred.succeed(releaseInterruption, undefined)
       const returned = yield* eventually(Effect.sync(() =>
         closing.pollUnsafe() !== undefined && starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
-      yield* Fiber.await(closing)
-      yield* Fiber.await(starting)
-      yield* Fiber.await(sending)
+      yield* Fiber.join(closing)
+      yield* Fiber.join(starting)
+      yield* Fiber.join(sending)
       const registered = yield* actor.system.get("independent-owner-close")
       yield* Scope.close(independent, Exit.void)
       yield* Scope.close(observers, Exit.void)
@@ -4238,10 +4238,10 @@ describe("COV-1 actor-owned startup", () => {
       const returned = yield* eventually(Effect.sync(() =>
         externalStarting.pollUnsafe() !== undefined && parentSending.pollUnsafe() !== undefined &&
         childSending.pollUnsafe() !== undefined && (stopping === undefined || stopping.pollUnsafe() !== undefined)))
-      yield* Fiber.await(externalStarting)
-      yield* Fiber.await(parentSending)
-      yield* Fiber.await(childSending)
-      if (stopping !== undefined) yield* Fiber.await(stopping)
+      yield* Fiber.join(externalStarting)
+      yield* Fiber.join(parentSending)
+      yield* Fiber.join(childSending)
+      if (stopping !== undefined) yield* Fiber.join(stopping)
       const externalStatus = (yield* external.getSnapshot).status
       yield* Scope.close(owner, Exit.void)
       yield* Scope.close(otherOwner, Exit.void)
