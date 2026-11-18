@@ -1976,6 +1976,114 @@ describe("COV-1 owner close requests", () => {
   )
 })
 
+describe("COV-1 actor construction registration", () => {
+  it.effect("[COV-1] [P0] owner closure revokes construction registration before held work resumes", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (policy) =>
+      Effect.forEach(["inspection", "snapshot"] as const, (phase) => Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const observers = yield* Scope.make()
+        const replacementOwner = yield* Scope.make()
+        const inspected = yield* Deferred.make<ActorRefModule.ActorRefBase>()
+        const inspectionRelease = yield* Deferred.make<void>()
+        const snapshotEntered = yield* Deferred.make<void>()
+        const snapshotRelease = yield* Deferred.make<void>()
+        const key = "construction-registration"
+        const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+          ...counterMembers,
+          startupCleanupOrder: policy,
+          getInitialSnapshot: () => Effect.andThen(
+            Deferred.succeed(snapshotEntered, undefined),
+            Effect.andThen(Deferred.await(snapshotRelease), counterMembers.getInitialSnapshot(undefined))
+          ),
+        })
+        const creating = yield* Effect.forkIn(Scope.provide(createActor(logic, {
+          systemId: key,
+          inspect: (event) => event.type === "@xstate.actor"
+            ? Effect.andThen(
+              Deferred.succeed(inspected, event.actorRef),
+              phase === "inspection" ? Deferred.await(inspectionRelease) : Effect.void
+            )
+            : Effect.void,
+        }), owner), observers, { startImmediately: true })
+        const original = yield* Deferred.await(inspected)
+        if (!ActorClass.isActor(original)) return yield* Effect.die("inspection did not receive an actor")
+        if (phase === "snapshot") yield* Deferred.await(snapshotEntered)
+        const beforeClose = yield* original.system.get(key)
+        yield* Scope.close(owner, Exit.void)
+        const afterClose = yield* original.system.get(key)
+        const replacementExit = yield* Effect.exit(Scope.provide(createActor(makeActorLogic(counterMembers), {
+          parent: original,
+          systemId: key,
+        }), replacementOwner))
+        if (phase === "inspection") {
+          yield* Deferred.succeed(inspectionRelease, undefined)
+        }
+        const reachedSnapshot = yield* waitForStartupLatch(snapshotEntered)
+        const whileHeld = yield* original.system.get(key)
+        yield* Deferred.succeed(snapshotRelease, undefined)
+        const originalExit = yield* Fiber.await(creating)
+        const afterResumption = yield* original.system.get(key)
+        yield* Scope.close(replacementOwner, Exit.void)
+        yield* Scope.close(observers, Exit.void)
+
+        assert.strictEqual(Option.isSome(beforeClose), phase === "snapshot", `${policy} ${phase}: initial registration`)
+        assert.isTrue(reachedSnapshot, `${policy} ${phase}: snapshot resumes`)
+        assert.isTrue(Option.isNone(afterClose), `${policy} ${phase}: revoked at closure`)
+        assert.isTrue(Exit.isSuccess(replacementExit), `${policy} ${phase}: replacement can reuse ID`)
+        if (Exit.isSuccess(replacementExit)) {
+          assert.isTrue(Option.exists(whileHeld, (ref) => ref === replacementExit.value))
+          assert.isTrue(Option.exists(afterResumption, (ref) => ref === replacementExit.value))
+        }
+        assert.isTrue(Exit.isSuccess(originalExit), `${policy} ${phase}: creation retains its closed-owner outcome`)
+      }), { discard: true }), { discard: true }))
+
+  it.effect("[COV-1] [P0] interrupting creation removes its registration while the owner stays open", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (policy) => Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const inspected = yield* Deferred.make<ActorRefModule.ActorRefBase>()
+      const snapshotEntered = yield* Deferred.make<void>()
+      const snapshotRelease = yield* Deferred.make<void>()
+      const key = "interrupted-construction"
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: policy,
+        getInitialSnapshot: () => Effect.andThen(
+          Deferred.succeed(snapshotEntered, undefined),
+          Effect.andThen(Deferred.await(snapshotRelease), counterMembers.getInitialSnapshot(undefined))
+        ),
+      })
+      const creating = yield* Effect.forkIn(Scope.provide(createActor(logic, {
+        systemId: key,
+        inspect: (event) => event.type === "@xstate.actor"
+          ? Effect.asVoid(Deferred.succeed(inspected, event.actorRef))
+          : Effect.void,
+      }), owner), observers, { startImmediately: true })
+      const original = yield* Deferred.await(inspected)
+      if (!ActorClass.isActor(original)) return yield* Effect.die("inspection did not receive an actor")
+      yield* Deferred.await(snapshotEntered)
+      const beforeInterruption = yield* original.system.get(key)
+      yield* Fiber.interrupt(creating)
+      const interrupted = yield* Fiber.await(creating)
+      const afterInterruption = yield* original.system.get(key)
+      const replacementExit = yield* Effect.exit(Scope.provide(createActor(makeActorLogic(counterMembers), {
+        parent: original,
+        systemId: key,
+      }), observers))
+      const afterReplacement = yield* original.system.get(key)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(Option.exists(beforeInterruption, (ref) => ref === original))
+      assert.isTrue(Exit.isFailure(interrupted) && Cause.hasInterruptsOnly(interrupted.cause))
+      assert.isTrue(Option.isNone(afterInterruption), policy)
+      assert.isTrue(Exit.isSuccess(replacementExit), `${policy}: replacement can reuse ID`)
+      if (Exit.isSuccess(replacementExit)) {
+        assert.isTrue(Option.exists(afterReplacement, (ref) => ref === replacementExit.value))
+      }
+    }), { discard: true }))
+})
+
 describe("COV-1 actor-owned startup", () => {
   it.effect("[COV-1] [P0] a supervised owner close preserves the selected cleanup order", () =>
     Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
