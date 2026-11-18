@@ -145,6 +145,8 @@ After the cleanup-order conflict was explained, the user directed, "Full fidelit
 
 Add an optional startup-stop cleanup policy to custom actor logic. The default preserves the existing startup-finalizer, stop-transition and resource-finalizer order. The resource-first opt-in lets actor-scope resources close while interrupted startup cleanup waits for them. Put the policy on the logic rather than only on root actor creation, so spawned and invoked actors can use it. Document that callers must opt in when startup cleanup depends on an actor-scope resource; without it, that dependency can deadlock.
 
+The opt-in can also close resources while uninterruptible startup work is still running. Its documentation must state this consequence and require the logic to tolerate it. Check that termination and external waiters still wait until both startup and resource cleanup finish.
+
 Update the existing resource-only regression to opt in, and keep the external-release and self-interruption order regressions on the default. Add coverage for root and child use, owner closure and explicit stop, cleanup defects and interruption causes. Verify that terminal signals and external callers wait for both resource and startup cleanup. Preserve macrostep order, captured services, actor ownership, emissions behavior and the Effect 4.0.0 peer floor. Do not detach actor work or use scheduler timeouts.
 
 ### 2026-11-18 — Preserve both startup cleanup rules
