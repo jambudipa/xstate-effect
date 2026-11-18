@@ -3053,7 +3053,12 @@ describe("COV-1 actor-owned startup", () => {
   )
 
   it.effect("[COV-1] [P0] a captured finalizer re-enters its own actor during cleanup", () =>
-    Effect.forEach(["owner", "stop"], (termination) => Effect.gen(function* () {
+    Effect.forEach([
+      { mode: "direct", termination: "owner" },
+      { mode: "direct", termination: "stop" },
+      { mode: "race", termination: "owner" },
+      { mode: "race", termination: "stop" },
+    ], ({ mode, termination }) => Effect.gen(function* () {
       const owner = yield* Scope.make()
       const observers = yield* Scope.make()
       const unrelatedOwner = yield* Scope.make()
@@ -3063,6 +3068,12 @@ describe("COV-1 actor-owned startup", () => {
       const nestedStarted = yield* Deferred.make<void>()
       const finalizerEntered = yield* Deferred.make<void>()
       const reentered = yield* Deferred.make<void>()
+      const outerReentered = yield* Deferred.make<void>()
+      const outerRestartReady = yield* Deferred.make<Effect.Effect<void>>()
+      const raceRescue = yield* Deferred.make<void>()
+      const independentStart = yield* Deferred.make<void>()
+      const independentReady = yield* Deferred.make<Fiber.Fiber<void>>()
+      const sameSessionIds = yield* Deferred.make<boolean>()
       const cleanupRelease = yield* Deferred.make<void>()
       const nestedClosed = yield* Deferred.make<void>()
       const nestedStartReady = yield* Deferred.make<Fiber.Fiber<void>>()
@@ -3091,13 +3102,39 @@ describe("COV-1 actor-owned startup", () => {
                   const mailbox = yield* Mailbox
                   mailbox.sent.push("captured service")
                   yield* Deferred.succeed(finalizerEntered, undefined)
+                  const restartOuter = yield* Deferred.await(outerRestartReady)
+                  const outerReturned = mode === "race"
+                    ? yield* Effect.raceFirst(
+                      Effect.as(Effect.interruptible(restartOuter), true),
+                      Effect.as(Effect.interruptible(Deferred.await(raceRescue)), false)
+                    )
+                    : yield* Effect.as(Effect.interruptible(restartOuter), true)
+                  if (outerReturned) {
+                    yield* Deferred.succeed(outerReentered, undefined)
+                  }
                   yield* unrelated.start
                   yield* Deferred.succeed(unrelatedContinued, undefined)
                   const restart = yield* Deferred.await(restartReady)
-                  yield* Effect.interruptible(restart)
-                  yield* Deferred.succeed(reentered, undefined)
+                  const returned = mode === "race"
+                    ? yield* Effect.raceFirst(
+                      Effect.as(Effect.interruptible(restart), true),
+                      Effect.as(Effect.interruptible(Deferred.await(raceRescue)), false)
+                    )
+                    : yield* Effect.as(Effect.interruptible(restart), true)
+                  if (returned) {
+                    yield* Deferred.succeed(reentered, undefined)
+                  }
                   yield* Deferred.await(cleanupRelease)
                 }))
+                const independent = yield* Effect.forkIn(
+                  Effect.andThen(
+                    Deferred.await(independentStart),
+                    Effect.flatMap(Deferred.await(restartReady), (restart) => Effect.interruptible(restart))
+                  ),
+                  observers,
+                  { startImmediately: true }
+                )
+                yield* Deferred.succeed(independentReady, independent)
                 return yield* counterMembers.getInitialSnapshot(undefined)
               }),
               start: () => Effect.andThen(Deferred.succeed(nestedStarted, undefined), Effect.never),
@@ -3106,6 +3143,7 @@ describe("COV-1 actor-owned startup", () => {
               Effect.provideService(createActor(nestedLogic), Mailbox, { sent: messages }),
               nestedOwner
             )
+            yield* Deferred.succeed(sameSessionIds, nested.sessionId === unrelated.sessionId)
             yield* Deferred.succeed(restartReady, nested.start)
             const starting = yield* Effect.forkIn(nested.start, observers, { startImmediately: true })
             yield* Deferred.succeed(nestedStartReady, starting)
@@ -3119,38 +3157,45 @@ describe("COV-1 actor-owned startup", () => {
         }),
       })
       const outer = yield* Scope.provide(createActor(outerLogic), owner)
+      yield* Deferred.succeed(outerRestartReady, outer.start)
       yield* outer.start
       const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
       const reachedFinalizer = yield* waitForStartupLatch(finalizerEntered)
       yield* settle
       const unrelatedWaited = !(yield* Deferred.isDone(unrelatedContinued)) && unrelatedStarting.pollUnsafe() === undefined
       yield* Deferred.succeed(unrelatedRelease, undefined)
+      yield* Deferred.succeed(independentStart, undefined)
       const restarted = yield* eventually(Deferred.isDone(reentered))
+      const independent = yield* Deferred.await(independentReady)
       const restart = yield* Deferred.await(restartReady)
       const external = yield* Effect.forkIn(restart, observers, { startImmediately: true })
       yield* settle
       const starting = yield* Deferred.await(nestedStartReady)
       const sending = yield* Deferred.await(nestedSendReady)
       const waitedForCleanup = closing.pollUnsafe() === undefined && starting.pollUnsafe() === undefined &&
-        sending.pollUnsafe() === undefined && external.pollUnsafe() === undefined
+        sending.pollUnsafe() === undefined && external.pollUnsafe() === undefined && independent.pollUnsafe() === undefined
+      yield* Deferred.succeed(raceRescue, undefined)
       yield* Deferred.succeed(cleanupRelease, undefined)
-      if (!restarted) {
+      if (!restarted && mode === "direct") {
         yield* Fiber.interrupt(closing)
       }
       const allReturned = yield* eventually(Effect.sync(() =>
         closing.pollUnsafe() !== undefined && starting.pollUnsafe() !== undefined &&
-        sending.pollUnsafe() !== undefined && external.pollUnsafe() !== undefined))
+        sending.pollUnsafe() !== undefined && external.pollUnsafe() !== undefined && independent.pollUnsafe() !== undefined))
       const nestedOwnerClosed = yield* Deferred.isDone(nestedClosed)
       yield* Fiber.interrupt(closing)
       yield* Fiber.interrupt(starting)
       yield* Fiber.interrupt(sending)
       yield* Fiber.interrupt(external)
+      yield* Fiber.interrupt(independent)
       yield* Fiber.interrupt(unrelatedStarting)
       yield* Scope.close(unrelatedOwner, Exit.void)
       yield* Scope.close(observers, Exit.void)
 
       assert.isTrue(unrelatedReached)
       assert.isTrue(reachedFinalizer)
+      assert.isTrue(yield* Deferred.isDone(outerReentered), "the outer actor's closing marker survives")
+      assert.isTrue(yield* Deferred.await(sameSessionIds), "separate root systems reuse the session ID")
       assert.isTrue(unrelatedWaited, "an unrelated actor still waits for startup")
       assert.isTrue(restarted, "the captured finalizer re-enters its actor")
       assert.isTrue(waitedForCleanup, "external callers wait for the held cleanup")
