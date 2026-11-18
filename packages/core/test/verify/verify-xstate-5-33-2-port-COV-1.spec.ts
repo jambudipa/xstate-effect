@@ -1124,6 +1124,45 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] stopping a parent cancels child startup blocking its macrostep", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const cleanup = { count: 0 }
+      const order: Array<string> = []
+      const child = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.sync(() => {
+            cleanup.count += 1
+            order.push("cleanup")
+          }))
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+        }),
+      })
+      const parent = yield* createActor(createMachine({
+        id: "startup-parent-stop",
+        on: { GO: { actions: [() => { order.push("first") }, spawnChild(child), () => { order.push("last") }] } },
+      }))
+      yield* parent.start
+      const sending = yield* Effect.forkChild(parent.send({ type: "GO" }), { startImmediately: true })
+      const reachedChild = yield* waitForStartupLatch(entered)
+      const stopping = yield* Effect.forkChild(parent.stop, { startImmediately: true })
+      const returned = yield* eventually(Effect.sync(() =>
+        stopping.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      const cleanupBeforeRelease = cleanup.count
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.await(stopping)
+      yield* Fiber.await(sending)
+
+      assert.isTrue(reachedChild)
+      assert.isTrue(returned, "parent stop and send return before child startup is released")
+      assert.strictEqual(cleanupBeforeRelease, 1, "child cleanup runs before stop returns")
+      assert.deepStrictEqual(order, ["first", "last", "cleanup"])
+    })
+  )
+
   it.effect("[COV-1] [P0] an independently starting child keeps the parent's child start order", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
