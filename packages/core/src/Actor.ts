@@ -2068,12 +2068,6 @@ const build = <
                         Effect.andThen(stop, finish(true)),
                         (cleanupExit) => Exit.isFailure(cleanupExit) ? Deferred.done(startup, exit) : Effect.void
                       )
-                    } else if (running && !Cause.hasInterruptsOnly(exit.cause)) {
-                      // A devTools defect leaves the actor active until an explicit stop.
-                      // Its mailbox cannot start, so release the deliveries it cannot process.
-                      yield* Queue.shutdown(mailbox)
-                      const waiting = yield* Ref.getAndSet(pendingSends, [])
-                      yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
                     }
                   }
                   const finishing = yield* Ref.get(startupFinishing)
