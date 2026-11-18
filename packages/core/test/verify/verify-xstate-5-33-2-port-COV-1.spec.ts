@@ -2317,6 +2317,41 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] stop during terminal inspection prevents a later devTools callback", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const inspecting = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const adapterEntered = yield* Deferred.make<void>()
+      const actor = yield* Scope.provide(createActor(createMachine({
+        entry: () => { throw new Error("initial entry failure") },
+      }), {
+        inspect: (event) => event.type === "@xstate.snapshot" && event.event.type === "xstate.init"
+          ? Effect.andThen(Deferred.succeed(inspecting, undefined), Deferred.await(release))
+          : Effect.void,
+        devTools: () => Effect.andThen(Deferred.succeed(adapterEntered, undefined), Effect.never),
+      }), owner)
+      yield* listenForErrors(actor)
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const reachedInspection = yield* waitForStartupLatch(inspecting)
+      const stopping = yield* Effect.forkChild(actor.stop, { startImmediately: true })
+      yield* settle
+      yield* Deferred.succeed(release, undefined)
+      const bothReturned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && stopping.pollUnsafe() !== undefined))
+      const callbackRan = yield* Deferred.isDone(adapterEntered)
+      const snapshot = yield* actor.getSnapshot
+      yield* Scope.close(owner, Exit.void)
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(stopping)
+
+      assert.isTrue(reachedInspection)
+      assert.isTrue(bothReturned, "stop and startup both return")
+      assert.isFalse(callbackRan, "the stopped actor does not start its adapter")
+      assert.strictEqual(snapshot.status, "error")
+    })
+  )
+
   it.effect("[COV-1] [P0] a delayed terminal devTools callback completes while its owner is open", () =>
     Effect.gen(function* () {
       for (const defective of [false, true]) {
