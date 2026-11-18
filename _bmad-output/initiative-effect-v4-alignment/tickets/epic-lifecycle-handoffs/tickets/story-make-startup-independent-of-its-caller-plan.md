@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: blocked
+status: in-progress
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -52,9 +52,6 @@ deferred:
     location: >-
       packages/core/src/Actor.ts:1527
     severity: medium
-blocked_at: "2026-11-18"
-blocked_reason: "implementation verification failed: a raced finalizer start and an independent fork share the same observable Effect context; no safe distinction was found"
-blocking_condition: "implementation verification failed"
 ---
 
 <intent-contract>
@@ -134,6 +131,10 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Resume the startup repair
+
+The user requested, "Unblock the startup story." Resume iteration 9 from the independent-fork conflict below. Seek a design that preserves both cleanup guarantees. Keep the completed repairs and their valid verification results.
 
 ### 2026-11-18 — Error waiters and finalizer re-entry repair
 
@@ -441,7 +442,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**Blocked:** The independent-fork probe still returns before cleanup ends. The direct and raced finalizer re-entry cases must also remain non-blocking. No safe way to distinguish those cases was found with the public Effect fiber API. Iteration 9 remains incomplete, and iteration 10 has not started. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The user requested another attempt to unblock the startup story. The independent-fork probe still returns before cleanup ends. The direct and raced finalizer re-entry cases must also remain non-blocking. Iteration 9 remains incomplete, and iteration 10 has not started. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
