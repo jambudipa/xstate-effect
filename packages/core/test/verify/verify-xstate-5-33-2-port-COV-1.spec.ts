@@ -3499,6 +3499,86 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a deferred stop preserves every accepted startup event", () =>
+    Effect.gen(function* () {
+      let acceptedCases = 0
+      let stoppedCases = 0
+      const isStopInternals = (value: unknown): value is { readonly stopAfterQueued: Effect.Effect<void> } =>
+        Predicate.hasProperty(value, "stopAfterQueued") && Effect.isEffect(value.stopAfterQueued)
+      for (let offset = 0; offset < 80; offset++) {
+        const owner = yield* Scope.make()
+        const observers = yield* Scope.make()
+        const entered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const order: Array<string> = []
+        const tasks: Array<() => void> = []
+        const scheduler: Scheduler.Scheduler = {
+          executionMode: "async",
+          shouldYield: () => true,
+          makeDispatcher: () => ({
+            scheduleTask: (task) => { tasks.push(task) },
+            flush: () => { while (tasks.length > 0) tasks.shift()?.() },
+          }),
+        }
+        const logic = makeActorLogic<CountSnapshot, { readonly type: "PING" }, unknown>({
+          ...counterMembers,
+          start: () => Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)),
+          transition: (snapshot, event: EventObject) => Effect.sync(() => {
+            if (event.type === "PING") order.push("ping")
+            if (event.type === "xstate.stop") {
+              order.push("stop")
+              return { ...snapshot, status: "stopped" }
+            }
+            return snapshot
+          }),
+        })
+        const actor = yield* Scope.provide(createActor(logic), owner)
+        const key = Object.getOwnPropertySymbols(actor).find((symbol) =>
+          symbol.description === "@jambudipa/xstate-effect/Actor/internals")
+        if (key === undefined) return yield* Effect.die("actor internals are unavailable")
+        const internals: unknown = Reflect.get(actor, key)
+        if (!isStopInternals(internals)) return yield* Effect.die("actor stop is unavailable")
+        const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+        const reachedStartup = yield* waitForStartupLatch(entered)
+        const stopping = yield* Effect.forkIn(
+          Effect.provideService(internals.stopAfterQueued, Scheduler.Scheduler, scheduler),
+          observers,
+          { startImmediately: true }
+        )
+        for (let step = 0; step < offset; step++) {
+          tasks.shift()?.()
+          yield* Effect.yieldNow
+        }
+        const sending = yield* Effect.forkIn(actor.send({ type: "PING" }), observers, { startImmediately: true })
+        const accepted = sending.pollUnsafe() === undefined
+        if (accepted) acceptedCases += 1
+        else stoppedCases += 1
+        for (let step = 0; step < 200 && tasks.length > 0; step++) {
+          tasks.shift()?.()
+          yield* Effect.yieldNow
+        }
+        yield* Deferred.succeed(release, undefined)
+        for (let step = 0; step < 1000 && (
+          starting.pollUnsafe() === undefined || stopping.pollUnsafe() === undefined || sending.pollUnsafe() === undefined
+        ); step++) {
+          tasks.shift()?.()
+          yield* Effect.yieldNow
+        }
+        const returned = starting.pollUnsafe() !== undefined && stopping.pollUnsafe() !== undefined &&
+          sending.pollUnsafe() !== undefined
+        if (returned) {
+          yield* Scope.close(owner, Exit.void)
+          yield* Scope.close(observers, Exit.void)
+        }
+        assert.isTrue(reachedStartup)
+        assert.isTrue(returned, "the stop, start and send all complete")
+        if (accepted) assert.deepStrictEqual(order, ["ping", "stop"], "an accepted event precedes stop")
+      }
+      assert.isAbove(acceptedCases, 0)
+      assert.isAbove(stoppedCases, 0)
+    })
+  )
+
   it.effect("[COV-1] [P0] an event taken before mailbox handle installation commits before child stop", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
@@ -3508,10 +3588,12 @@ describe("COV-1 actor-owned startup", () => {
       const ids: Array<number> = []
       const seen: Array<string> = []
       const childRef = allocateChild()
+      const creatorId = yield* Effect.fiberId
       let lastId: number | undefined
       const scheduler: Scheduler.Scheduler = {
         executionMode: "async",
         shouldYield: (fiber) => {
+          if (fiber.id === creatorId) return false
           lastId = fiber.id
           let index = ids.indexOf(fiber.id)
           if (index < 0) {
@@ -3561,14 +3643,14 @@ describe("COV-1 actor-owned startup", () => {
       })
       const parent = yield* Scope.provide(createActor(parentLogic), owner)
       yield* parent.start
-      const child = yield* Scope.provide(buildChild(childRef, {
+      const child = yield* Scope.provide(Effect.provideService(buildChild(childRef, {
         logic: childLogic,
         src: childLogic,
         id: Option.some("mailbox-before-handle"),
         systemId: Option.none(),
         input: undefined,
         syncSnapshot: false,
-      }, parent), owner)
+      }, parent), Scheduler.Scheduler, scheduler), owner)
       yield* child.send({ type: "GO" })
       const starting = yield* Effect.forkIn(
         Effect.provideService(child.start, Scheduler.Scheduler, scheduler),
