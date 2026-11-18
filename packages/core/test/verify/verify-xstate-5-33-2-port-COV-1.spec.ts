@@ -2225,6 +2225,49 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a delayed terminal devTools callback completes while its owner is open", () =>
+    Effect.gen(function* () {
+      for (const defective of [false, true]) {
+        const owner = yield* Scope.make()
+        const entered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const defect = new Error("delayed terminal adapter defect")
+        const cancelled = { value: false }
+        const actor = yield* Scope.provide(createActor(createMachine({
+          entry: () => { throw new Error("initial entry failure") },
+        }), {
+          devTools: () => Effect.onInterrupt(
+            Effect.andThen(
+              Deferred.succeed(entered, undefined),
+              Effect.andThen(Deferred.await(release), defective ? Effect.die(defect) : Effect.void)
+            ),
+            () => Effect.sync(() => { cancelled.value = true })
+          ),
+        }), owner)
+        yield* listenForErrors(actor)
+        const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+        const reachedAdapter = yield* waitForStartupLatch(entered)
+        const returnedBeforeRelease = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+        const cancelledBeforeRelease = cancelled.value
+        yield* Deferred.succeed(release, undefined)
+        const exit = yield* Fiber.await(starting)
+        const snapshot = yield* actor.getSnapshot
+        yield* Scope.close(owner, Exit.void)
+
+        assert.isTrue(reachedAdapter)
+        assert.isFalse(returnedBeforeRelease)
+        assert.isFalse(cancelledBeforeRelease)
+        assert.isFalse(cancelled.value)
+        assert.strictEqual(snapshot.status, "error")
+        if (defective) {
+          assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) === defect)
+        } else {
+          assert.isTrue(Exit.isSuccess(exit))
+        }
+      }
+    })
+  )
+
   it.effect("[COV-1] [P0] stop or owner closure interrupts a pending terminal devTools callback", () =>
     Effect.gen(function* () {
       for (const termination of ["stop", "owner"] as const) {
