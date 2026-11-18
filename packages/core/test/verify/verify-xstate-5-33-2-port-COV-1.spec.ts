@@ -2137,15 +2137,21 @@ describe("COV-1 actor-owned startup", () => {
       yield* listenForErrors(actor)
       const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
       const reachedAdapter = yield* waitForStartupLatch(adapterEntered)
+      const stopping = yield* Effect.forkChild(actor.stop, { startImmediately: true })
       const reachedCancellation = yield* waitForStartupLatch(cancelling)
       const waitingForAdapter = starting.pollUnsafe() === undefined
       yield* Deferred.succeed(release, undefined)
+      if (!reachedCancellation) {
+        yield* Scope.close(owner, Exit.void)
+      }
       const startExit = yield* Fiber.await(starting)
+      const stopExit = yield* Fiber.await(stopping)
       yield* Scope.close(owner, Exit.void)
 
       assert.isTrue(reachedAdapter)
       assert.isTrue(reachedCancellation)
       assert.isTrue(waitingForAdapter)
+      assert.isTrue(Exit.isSuccess(stopExit))
       assert.isTrue(Exit.isFailure(startExit) && Cause.squash(startExit.cause) === defect)
     })
   )
