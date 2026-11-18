@@ -168,6 +168,10 @@ The user requested an unblocked startup story and full fidelity. Continue the ve
 - When a separate owner closes an already-claimed resource-first lifetime, do not return from owner closure before startup and terminal waiter signals are completed. Keep self-close and finalizer re-entry non-waiting, and preserve the previously tested transition and resource cleanup order.
 - Add deterministic regressions for both cases. Verify Effect 4.0.0 and 4.1.4, the held-cleanup barrier, interruption-only results and cleanup defects. Refresh settlement certificates when source changes invalidate them.
 
+**Implementation status:** A failed startup fork now starts actor-scoped recovery and retains the scheduler defect for overlapping callers. Recovery waits for held resources, releases pending sends, unregisters the actor and reports a cleanup defect. A stop claimed first keeps its outcome. A separate resource-first owner close waits for both startup and terminal publication; re-entrant closure remains non-waiting.
+
+COV-1 passed 162 tests. Typecheck, build, targeted lint and the regenerated settlement gate passed. Effect 4.0.0 and 4.1.4 passed the held-resource, caller-interruption and cleanup-defect probes under both policies. The adapted Effect 4.0.0 owner-publication probe reproduced the early return on the prior source and passed with the repair. The existing termination and finalizer-context deferrals remain unchanged.
+
 ### 2026-11-18 — Repair startup termination races and cleanup reporting
 
 The user requested full fidelity and authorized the cleanest architecture. Repair the verified findings incrementally. Preserve the startup-first default, the explicit resource-first policy, completed scope and re-entry repairs, captured services, interruption identity, cleanup-defect behavior, peer-floor support and all unaffected passing tests.
