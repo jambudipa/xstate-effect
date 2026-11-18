@@ -788,17 +788,23 @@ const internalsOf = (ref: unknown): Option.Option<ActorInternals> =>
  * Unregisters `ref` and every actor below it from the system, the children first (upstream
  * `unregisterRecursively` in `stopChild`), so their systemIds are free at once.
  */
-const unregisterRecursively = (system: ActorSystemService, ref: AR.ActorRefBase): Effect.Effect<void> =>
+const unregisterRecursively = (
+  system: ActorSystemService,
+  ref: AR.ActorRefBase,
+  revokeRegistration: boolean
+): Effect.Effect<void> =>
   Effect.gen(function* () {
-    yield* Option.match(internalsOf(ref), {
-      onNone: () => Effect.void,
-      onSome: (internals) => internals.revokeRegistration,
-    })
+    if (revokeRegistration) {
+      yield* Option.match(internalsOf(ref), {
+        onNone: () => Effect.void,
+        onSome: (internals) => internals.revokeRegistration,
+      })
+    }
     const snapshot = yield* ref.getSnapshotUntyped
     const children: Readonly<Record<string, AR.ActorRefBase>> = Predicate.hasProperty(snapshot, "children")
       ? (snapshot.children as Readonly<Record<string, AR.ActorRefBase>>)
       : {}
-    yield* Effect.forEach(Object.values(children), (child) => unregisterRecursively(system, child), { discard: true })
+    yield* Effect.forEach(Object.values(children), (child) => unregisterRecursively(system, child, revokeRegistration), { discard: true })
     yield* system.unregister(ref)
   })
 
@@ -2299,14 +2305,15 @@ const build = <
           // macrostep may register another actor under them. Upstream does it before it checks
           // that the actor is a child; its session ids are global, so an actor of another
           // system is not in this one. Here they are per system (SD-9): only an actor of this
-          // system is unregistered
+          // system is unregistered.
+          const isChild = Option.exists(child._parent, (childParent) => childParent === actor)
           if (child._system === system) {
-            yield* unregisterRecursively(system, child)
+            yield* unregisterRecursively(system, child, isChild)
           }
           // Only a child may be stopped: stopping another actor is this actor's error (SD-4),
           // raised where upstream's `actorScope.stopChild` throws
           const asChild = (stopIt: Effect.Effect<void>): Effect.Effect<void> =>
-            Option.exists(child._parent, (childParent) => childParent === actor)
+            isChild
               ? stopIt
               : Effect.die(
                   new Errors.ActorError({
