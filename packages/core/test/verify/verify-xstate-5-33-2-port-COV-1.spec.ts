@@ -756,6 +756,72 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a claimed overlapping start preserves the startup interruption", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const tasks: Array<() => void> = []
+      let secondEntered = false
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => true,
+        makeDispatcher: () => ({
+          scheduleTask: (task) => { tasks.push(task) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) {
+                return
+              }
+              task()
+            }
+          },
+        }),
+      }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+          return yield* Effect.interrupt
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const first = yield* Effect.forkIn(actor.start, owner)
+      const reachedStartup = yield* waitForStartupLatch(entered)
+      const second = yield* Effect.forkIn(
+        Effect.provideService(
+          Effect.andThen(Effect.sync(() => { secondEntered = true }), actor.start),
+          Scheduler.Scheduler,
+          scheduler
+        ),
+        owner
+      )
+      for (let step = 0; step < 12; step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const enteredBeforeRelease = secondEntered
+      yield* Deferred.succeed(release, undefined)
+      const firstExit = yield* Fiber.await(first)
+      for (let step = 0; step < 1000 && second.pollUnsafe() === undefined; step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const secondExit = second.pollUnsafe()
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(enteredBeforeRelease, "the second caller enters while startup is pending")
+      assert.isTrue(Exit.isFailure(firstExit) && Cause.hasInterruptsOnly(firstExit.cause))
+      assert.isTrue(
+        secondExit !== undefined && Exit.isFailure(secondExit) && Cause.hasInterruptsOnly(secondExit.cause),
+        "the overlapping caller receives the original interruption"
+      )
+    })
+  )
+
   it.effect("[COV-1] [P0] a repeated start returns while a later macrostep is blocked", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
