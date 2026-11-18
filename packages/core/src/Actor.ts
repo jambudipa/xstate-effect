@@ -43,6 +43,7 @@ import * as Errors from "./Errors.js"
 import { isolateCallback, reportUnhandledError } from "./internal/reportError.js"
 import { eventString } from "./internal/eventString.js"
 import { type Drain, DrainKey, RegistrationAllowedKey, type WaitingDelivery, WaitingDeliveryKey } from "./internal/delivery.js"
+import { ActorLifetimeKey, CapturedClosingActors, ClosingActors, OwnerCloseSupervisor } from "./internal/actorOwnership.js"
 import { ProcessingActors } from "./internal/processingActors.js"
 import { hasAgentBrand, type NotAgentLogic, type NotInlineChild } from "./internal/agentBrand.js"
 import { capabilityFor, isLogicCapability } from "./internal/logicCapability.js"
@@ -843,18 +844,6 @@ const startupWaitsOf = (ref: AR.ActorRefBase): Option.Option<Ref.Ref<ReadonlyArr
   Predicate.hasProperty(ref, StartupWaitsKey)
     ? Option.some(ref[StartupWaitsKey] as Ref.Ref<ReadonlyArray<StartupWait>>)
     : Option.none()
-
-/** Active closures use actor identities rather than global mutable keys. */
-const ClosingActors = Context.Reference<ReadonlyArray<AR.ActorRefBase>>(
-  "@jambudipa/xstate-effect/Actor/ClosingActors",
-  { defaultValue: () => [] }
-)
-
-/** Closing ancestry retained by user effects that capture their context. */
-const CapturedClosingActors = Context.Reference<ReadonlyArray<AR.ActorRefBase>>(
-  "@jambudipa/xstate-effect/Actor/CapturedClosingActors",
-  { defaultValue: () => [] }
-)
 
 /** Keeps captured ancestry without shadowing a later actor's active close. */
 const preserveClosingAncestry = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
@@ -1748,8 +1737,18 @@ const build = <
     const closeLifetime = (exit: Exit.Exit<unknown, unknown>, waitForPublication = true): Effect.Effect<void> =>
       Effect.gen(function* () {
         const fiber = yield* Effect.fiberId
+        const closer = yield* OwnerCloseSupervisor
+        const workerOwned = Option.match(closer, {
+          onNone: () => false,
+          onSome: (worker) => {
+            if (worker.fiber !== fiber) return false
+            let scope = worker.scope
+            while (scope !== lifetime && scope.parent !== undefined) scope = scope.parent
+            return scope === lifetime
+          },
+        })
         const reentrant = resourceFirst && (
-          (yield* ClosingActors).includes(actor) || (yield* CapturedClosingActors).includes(actor) ||
+          workerOwned || (yield* ClosingActors).includes(actor) || (yield* CapturedClosingActors).includes(actor) ||
           (yield* Ref.get(closingFibers)).includes(fiber) ||
           Option.exists(yield* Ref.get(startupFiberId), (id) => id === fiber) ||
           Option.exists(yield* Ref.get(stopTransitionFiberId), (id) => id === fiber)
@@ -2869,6 +2868,7 @@ const build = <
     }
     Object.defineProperty(actor, ActorInternalsKey, { value: internals })
     Object.defineProperty(actor, StartupWaitsKey, { value: ownedStartupWaits })
+    Object.defineProperty(actor, ActorLifetimeKey, { value: lifetime })
     Object.defineProperty(actor, RegistrationAllowedKey, { value: () => Ref.getUnsafe(registrationAllowed) })
     // The delivery behind `send`, without its inspection event, for a relay that waits (SD-28)
     const waitingDelivery: WaitingDelivery = (event) => deliver(event as TEvent)

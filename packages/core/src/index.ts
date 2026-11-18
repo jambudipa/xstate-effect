@@ -27,7 +27,7 @@ import * as StateValueModule from "./StateValue.js"
  */
 export * as Errors from "./Errors.js"
 export { makeOwnerCloseRequest } from "./OwnerClose.js"
-export type { OwnerCloseCompletion, OwnerCloseRequest } from "./OwnerClose.js"
+export type { OwnerCloseCompletion, OwnerCloseRequest, OwnerCloseScopeWitness } from "./OwnerClose.js"
 export type {
   TransitionError,
   InitializationError,

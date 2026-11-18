@@ -5,6 +5,7 @@
  * All error types for xstate-effect using Data.TaggedError for type-safe error handling.
  */
 import { Data } from "effect"
+import type { ActorRefBase } from "./ActorRef.js"
 
 /**
  * Error that occurs during state machine transitions.
@@ -180,6 +181,8 @@ export class StartError extends Data.TaggedError("StartError")<{
  */
 export class OwnerCloseSupervisorError extends Data.TaggedError("OwnerCloseSupervisorError")<{
   readonly message: string
+  /** Inherited closing actors whose lifetime needs a witness. */
+  readonly unknownActors?: ReadonlyArray<ActorRefBase>
 }> {}
 
 /**

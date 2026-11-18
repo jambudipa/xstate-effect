@@ -4,8 +4,19 @@
  * @since 0.4.2
  * @module OwnerClose
  */
-import { Deferred, Effect, Exit, Fiber, Scheduler, Scope } from "effect"
+import { Deferred, Effect, Exit, Fiber, Option, Scheduler, Scope } from "effect"
+import type { ActorRefBase } from "./ActorRef.js"
 import * as Errors from "./Errors.js"
+import { ActorLifetimeKey, CapturedClosingActors, ClosingActors, OwnerCloseSupervisor } from "./internal/actorOwnership.js"
+import { ProcessingActors } from "./internal/processingActors.js"
+
+/** Gets the lifetime supplied by an updated actor copy. */
+const actorLifetime = (actor: ActorRefBase): Option.Option<Scope.Scope> => {
+  const descriptor = Object.getOwnPropertyDescriptor(actor, ActorLifetimeKey)
+  return descriptor !== undefined && "value" in descriptor
+    ? Option.fromNullishOr(descriptor.value as Scope.Scope)
+    : Option.none()
+}
 
 /**
  * The result of this request worker's own close attempt.
@@ -34,19 +45,35 @@ export interface OwnerCloseRequest {
 }
 
 /**
+ * Pairs an actor from an older package copy with its captured lifetime scope.
+ *
+ * @since 0.4.2
+ * @category Actors
+ */
+export interface OwnerCloseScopeWitness {
+  /** The actor identity present in the inherited context. */
+  readonly actor: ActorRefBase
+  /** The scope captured from that actor's startup or finalizer. */
+  readonly scope: Scope.Scope
+}
+
+/**
  * Creates a close worker owned by the current scope.
  *
  * The request acknowledges the worker without waiting for owner cleanup. The
  * completion describes only this worker's attempt. If another close claimed
  * the owner first, `claimed` is false and its cleanup may still be running.
  * A supervisor inside the owner cannot use parallel closure along that path.
+ * Scope witnesses identify closing actors from older copies. Supply each actor's
+ * actual lifetime; a wrong scope can cause an early result or a wait cycle.
  *
  * @since 0.4.2
  * @category Actors
  */
 export const makeOwnerCloseRequest = (
   owner: Scope.Closeable,
-  closeExit: Exit.Exit<unknown, unknown> = Exit.void
+  closeExit: Exit.Exit<unknown, unknown> = Exit.void,
+  witnesses: ReadonlyArray<OwnerCloseScopeWitness> = []
 ): Effect.Effect<OwnerCloseRequest, Errors.OwnerCloseSupervisorError, Scope.Scope> =>
   Effect.uninterruptible(Effect.gen(function* () {
     const supervisor = yield* Effect.scope
@@ -64,13 +91,51 @@ export const makeOwnerCloseRequest = (
       }
       ancestor = ancestor.parent
     }
+
+    for (const witness of witnesses) {
+      if (witnesses.filter((entry) => entry.actor === witness.actor).length > 1) {
+        return yield* Effect.fail(new Errors.OwnerCloseSupervisorError({
+          message: "An actor has more than one owner-close scope witness",
+        }))
+      }
+      if (Option.exists(actorLifetime(witness.actor), (known) => known !== witness.scope)) {
+        return yield* Effect.fail(new Errors.OwnerCloseSupervisorError({
+          message: "An owner-close scope witness conflicts with the actor's lifetime",
+        }))
+      }
+    }
+
+    const closing = [...yield* ClosingActors, ...yield* CapturedClosingActors]
+    const unknownActors = closing.filter((actor, index) =>
+      closing.indexOf(actor) === index && Option.isNone(actorLifetime(actor)) &&
+      !witnesses.some((witness) => witness.actor === actor)
+    )
+    if (unknownActors.length > 0) {
+      return yield* Effect.fail(new Errors.OwnerCloseSupervisorError({
+        message: "An inherited closing actor needs an owner-close scope witness",
+        unknownActors,
+      }))
+    }
+    const ownsSupervisor = (actor: ActorRefBase): boolean => {
+      const known = actorLifetime(actor)
+      const witness = witnesses.find((entry) => entry.actor === actor)
+      // A legacy processing-only marker keeps its previous behavior.
+      if (Option.isNone(known) && witness === undefined) return true
+      let scope: Scope.Scope | undefined = supervisor
+      while (scope !== undefined) {
+        if (Option.exists(known, (lifetime) => lifetime === scope) || witness?.scope === scope) return true
+        scope = scope.parent
+      }
+      return false
+    }
+
     const mode = (yield* Scheduler.Scheduler).executionMode
     const requested = yield* Deferred.make<void>()
     const acknowledged = yield* Deferred.make<"accepted" | "unavailable">()
     const completed = yield* Deferred.make<OwnerCloseCompletion>()
     let claimed = false
 
-    const worker = Effect.uninterruptibleMask((restore) => Effect.onExit(
+    const worker = Effect.flatMap(Effect.fiberId, (fiber) => Effect.uninterruptibleMask((restore) => Effect.onExit(
       Effect.gen(function* () {
         yield* restore(Deferred.await(requested))
         yield* Deferred.succeed(acknowledged, "accepted")
@@ -82,6 +147,11 @@ export const makeOwnerCloseRequest = (
         if (finalizers !== undefined) yield* finalizers
       }),
       () => Effect.asVoid(Deferred.succeed(acknowledged, "unavailable"))
+    )).pipe(
+      Effect.provideService(OwnerCloseSupervisor, Option.some({ scope: supervisor, fiber })),
+      Effect.updateService(ProcessingActors, (actors) => actors.filter(ownsSupervisor)),
+      Effect.updateService(ClosingActors, (actors) => actors.filter(ownsSupervisor)),
+      Effect.updateService(CapturedClosingActors, (actors) => actors.filter(ownsSupervisor))
     ))
 
     const fiber = yield* Effect.provideService(
