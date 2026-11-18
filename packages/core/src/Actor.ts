@@ -731,6 +731,88 @@ interface ActorInternals {
   readonly stopAfterQueued: Effect.Effect<void>
 }
 
+/**
+ * A scoped request to stop an actor and the exit of its worker.
+ *
+ * @since 0.4.2
+ * @category Actors
+ */
+export interface StopRequest {
+  /** Reports whether the supervisor accepted the request. */
+  readonly request: Effect.Effect<"accepted" | "unavailable">
+  /** Observes the worker's own final exit, including defects and interruption. */
+  readonly completion: Effect.Effect<Exit.Exit<void>>
+}
+
+/**
+ * Creates a supervised, one-shot stop request for an actor from this package copy.
+ *
+ * The current scope owns the worker and must outlive the finalizer that requests the stop.
+ * A finalizer in the stop's cleanup cycle can await `request`, but must not await
+ * `completion`. The completion is this worker's exit, not a competing stop's outcome.
+ *
+ * The constructor rejects a supervisor inside the actor's enclosing scope and actors
+ * from another package copy. The application must avoid other scope dependencies.
+ *
+ * @since 0.4.2
+ * @category Actors
+ */
+export const makeStopRequest = (
+  actor: AnyActor
+): Effect.Effect<StopRequest, Errors.StopRequestSupervisorError, Scope.Scope> =>
+  Effect.uninterruptible(Effect.gen(function* () {
+    const supervisor = yield* Effect.scope
+    const internals = internalsOf(actor)
+    if (Option.isNone(internals)) {
+      return yield* Effect.fail(new Errors.StopRequestSupervisorError({
+        message: "The actor's scope is not available in this package copy",
+      }))
+    }
+    const enclosing = internals.value.lifetime.parent ?? internals.value.lifetime
+    let ancestor: Scope.Scope | undefined = supervisor
+    while (ancestor !== undefined) {
+      if (ancestor === enclosing) {
+        return yield* Effect.fail(new Errors.StopRequestSupervisorError({
+          message: "The actor cannot supervise its own stop-request worker",
+        }))
+      }
+      ancestor = ancestor.parent
+    }
+    const mode = (yield* Scheduler.Scheduler).executionMode
+    const requested = yield* Deferred.make<void>()
+    const acknowledged = yield* Deferred.make<"accepted" | "unavailable">()
+    const completed = yield* Deferred.make<Exit.Exit<void>>()
+    const worker = Effect.uninterruptibleMask((restore) => Effect.onExit(
+      Effect.gen(function* () {
+        yield* restore(Deferred.await(requested))
+        yield* Deferred.succeed(acknowledged, "accepted")
+        yield* restore(actor.stop)
+      }),
+      () => Effect.asVoid(Deferred.succeed(acknowledged, "unavailable"))
+    )).pipe(
+      Effect.provideService(ProcessingActors, []),
+      Effect.provideService(ClosingActors, []),
+      Effect.provideService(CapturedClosingActors, [])
+    )
+    const fiber = yield* Effect.provideService(
+      Effect.forkIn(worker, supervisor, { startImmediately: true, uninterruptible: false }),
+      Scheduler.Scheduler,
+      new Scheduler.MixedScheduler(mode)
+    )
+    // Observe the actual exit after child cleanup, even when the body never starts.
+    yield* Effect.sync(() => fiber.addObserver((exit) => {
+      Deferred.doneUnsafe(acknowledged, Exit.succeed("unavailable"))
+      Deferred.doneUnsafe(completed, Exit.succeed(exit))
+    }))
+    // Effect 4.0 can miss a supervisor close during fiber installation.
+    if (supervisor.state._tag === "Closed") yield* Fiber.interrupt(fiber)
+
+    return {
+      request: Effect.andThen(Deferred.done(requested, Exit.void), Deferred.await(acknowledged)),
+      completion: Deferred.await(completed),
+    }
+  }))
+
 /** One actor's active wait for another actor's startup. */
 interface StartupWait {
   /** The actor whose processing waits. */

@@ -40,6 +40,7 @@ export type {
   InvalidPersistedSnapshotError,
   StartError,
   OwnerCloseSupervisorError,
+  StopRequestSupervisorError,
   InvokeError,
   DelayError,
   AgentSpawnError,
@@ -701,6 +702,7 @@ export type {
   Actor as ActorType,
   AnyActor,
   Readable,
+  StopRequest,
 } from "./Actor.js"
 export type {
   ActorSystemService,
@@ -711,6 +713,7 @@ export {
   isActor,
   make as makeActor,
   createActor,
+  makeStopRequest,
 } from "./Actor.js"
 
 /**

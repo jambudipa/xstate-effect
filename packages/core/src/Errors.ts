@@ -183,6 +183,18 @@ export class OwnerCloseSupervisorError extends Data.TaggedError("OwnerCloseSuper
 }> {}
 
 /**
+ * A stop-request worker cannot be supervised safely by the supplied scope.
+ *
+ * This helper error is not part of the existing `XStateError` union.
+ *
+ * @since 0.4.2
+ * @category Errors
+ */
+export class StopRequestSupervisorError extends Data.TaggedError("StopRequestSupervisorError")<{
+  readonly message: string
+}> {}
+
+/**
  * Error that occurs when an invoke configuration is invalid.
  *
  * @since 0.1.0
