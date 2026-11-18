@@ -26,6 +26,8 @@ import * as StateValueModule from "./StateValue.js"
  * @since 0.1.0
  */
 export * as Errors from "./Errors.js"
+export { makeOwnerCloseRequest } from "./OwnerClose.js"
+export type { OwnerCloseCompletion, OwnerCloseRequest } from "./OwnerClose.js"
 export type {
   TransitionError,
   InitializationError,
@@ -37,6 +39,7 @@ export type {
   RestoreError,
   InvalidPersistedSnapshotError,
   StartError,
+  OwnerCloseSupervisorError,
   InvokeError,
   DelayError,
   AgentSpawnError,

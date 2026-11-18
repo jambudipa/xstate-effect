@@ -172,6 +172,11 @@ export class StartError extends Data.TaggedError("StartError")<{
   readonly cause?: unknown
 }> {}
 
+/** The owner close worker cannot use a supervisor inside a parallel owner close. */
+export class OwnerCloseSupervisorError extends Data.TaggedError("OwnerCloseSupervisorError")<{
+  readonly message: string
+}> {}
+
 /**
  * Error that occurs when an invoke configuration is invalid.
  *
@@ -321,6 +326,7 @@ export type XStateError =
   | RestoreError
   | InvalidPersistedSnapshotError
   | StartError
+  | OwnerCloseSupervisorError
   | InvokeError
   | DelayError
   | AgentSpawnError
