@@ -4102,6 +4102,92 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] parent stop releases an installed child waiting for independent startup", () =>
+    Effect.forEach([false, true], (stopParent) => Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const otherOwner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const externalEntered = yield* Deferred.make<void>()
+      const releaseExternal = yield* Deferred.make<void>()
+      const childEntered = yield* Deferred.make<void>()
+      const parentEntered = yield* Deferred.make<void>()
+      const order: Array<string> = []
+      let starts = 0
+      const external = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          starts += 1
+          yield* Deferred.succeed(externalEntered, undefined)
+          yield* Deferred.await(releaseExternal)
+        }),
+      }), { systemId: "independent-startup" }), otherOwner)
+      const childLogic = makeActorLogic<CountSnapshot, { readonly type: "WAIT" }, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        start: () => Effect.addFinalizer(() => Effect.sync(() => { order.push("cleanup") })),
+        transition: (snapshot, event: EventObject) => Effect.gen(function* () {
+          if (event.type === "WAIT") {
+            order.push("wait-enter")
+            yield* Deferred.succeed(childEntered, undefined)
+            yield* external.start
+            order.push("wait-exit")
+            return snapshot
+          }
+          if (event.type === "xstate.stop") {
+            order.push("stop")
+            return { ...snapshot, status: "stopped" }
+          }
+          return snapshot
+        }),
+      })
+      const parent = yield* Scope.provide(createActor(createMachine({
+        entry: spawnChild(childLogic, { id: "blocked-child" }),
+        on: { REMOVE: { actions: [() => Effect.asVoid(Deferred.succeed(parentEntered, undefined)), stopChild("blocked-child")] } },
+      })), owner)
+      yield* parent.start
+      const child = (yield* parent.getSnapshot).children["blocked-child"]
+      if (child === undefined) return yield* Effect.die("the child was not installed")
+      const externalStarting = yield* Effect.forkIn(external.start, observers, { startImmediately: true })
+      assert.isTrue(yield* waitForStartupLatch(externalEntered))
+      const childSending = yield* Effect.forkIn(child.send({ type: "WAIT" }), observers, { startImmediately: true })
+      assert.isTrue(yield* waitForStartupLatch(childEntered))
+      const parentSending = yield* Effect.forkIn(parent.send({ type: "REMOVE" }), observers, { startImmediately: true })
+      assert.isTrue(yield* waitForStartupLatch(parentEntered))
+      yield* settle
+      const waitedBeforeStop = parentSending.pollUnsafe() === undefined && childSending.pollUnsafe() === undefined
+      const stopping = stopParent
+        ? yield* Effect.forkIn(parent.stop, observers, { startImmediately: true })
+        : undefined
+      const returnedBeforeRelease = yield* eventually(Effect.sync(() =>
+        parentSending.pollUnsafe() !== undefined && childSending.pollUnsafe() !== undefined &&
+        (stopping === undefined || stopping.pollUnsafe() !== undefined)))
+      const externalStillPending = externalStarting.pollUnsafe() === undefined
+      const cleanedBeforeRelease = order.includes("cleanup")
+      const registeredBeforeRelease = yield* external.system.get("independent-startup")
+      yield* Deferred.succeed(releaseExternal, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        externalStarting.pollUnsafe() !== undefined && parentSending.pollUnsafe() !== undefined &&
+        childSending.pollUnsafe() !== undefined && (stopping === undefined || stopping.pollUnsafe() !== undefined)))
+      yield* Fiber.await(externalStarting)
+      yield* Fiber.await(parentSending)
+      yield* Fiber.await(childSending)
+      if (stopping !== undefined) yield* Fiber.await(stopping)
+      const externalStatus = (yield* external.getSnapshot).status
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(otherOwner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(waitedBeforeStop)
+      assert.strictEqual(returnedBeforeRelease, stopParent)
+      assert.strictEqual(cleanedBeforeRelease, stopParent)
+      assert.isTrue(externalStillPending)
+      assert.isTrue(Option.isSome(registeredBeforeRelease))
+      assert.isTrue(returned)
+      assert.strictEqual(starts, 1)
+      assert.strictEqual(externalStatus, "active")
+      assert.deepStrictEqual(order, ["wait-enter", "wait-exit", "stop", "cleanup"])
+    }), { discard: true })
+  )
+
   it.effect("[COV-1] [P0] child startup can stop a parent waiting for that startup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()

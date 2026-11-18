@@ -2745,10 +2745,17 @@ const build = <
           if (!registered) return
           const installed = Option.isSome(yield* Ref.get(processingFiber))
           const started = yield* Deferred.isDone(startup)
-          // An installed worker must process its queued stop. A still-starting child must
-          // instead release the parent's macrostep when that parent begins termination.
+          // An installed worker must process its queued stop. If its parent stops, release
+          // the child's startup waits first, then keep waiting for the child's queued stop.
+          // A still-starting child instead releases the parent's macrostep on termination.
           const waiting = installed && started
-            ? Deferred.await(ended)
+            ? Effect.raceFirst(
+              Effect.interruptible(Deferred.await(ended)),
+              Effect.interruptible(Effect.andThen(
+                Deferred.await(callerInternals.value.stopping),
+                Effect.andThen(Deferred.done(stopping, Exit.void), Deferred.await(ended))
+              ))
+            )
             : Effect.raceFirst(
               Effect.interruptible(Deferred.await(ended)),
               Effect.interruptible(Deferred.await(callerInternals.value.stopping))
