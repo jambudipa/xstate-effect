@@ -1242,6 +1242,77 @@ describe("COV-1 actor-owned startup", () => {
       }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] an independent owner close preserves default interruption order", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const independent = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const closingReady = yield* Deferred.make<Fiber.Fiber<void>>()
+      const beginClose = yield* Deferred.make<void>()
+      const interrupted = yield* Deferred.make<void>()
+      const releaseInterruption = yield* Deferred.make<void>()
+      const order: Array<string> = []
+      const interruptors = new Set<number>()
+      let earlyReturn = false
+      const recordReturn = Effect.sync(() => {
+        if (!order.includes("interrupt-exit") || !order.includes("resource")) earlyReturn = true
+      })
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.sync(() => { order.push("resource") }))
+          return yield* Effect.onInterrupt(
+            Effect.gen(function* () {
+              const closing = yield* Effect.forkIn(
+                Effect.andThen(Deferred.await(beginClose), Scope.close(owner, Exit.void)),
+                independent,
+                { startImmediately: true }
+              )
+              yield* Deferred.succeed(closingReady, closing)
+              return yield* Effect.never
+            }),
+            (ids) => Effect.gen(function* () {
+              for (const id of ids) interruptors.add(id)
+              order.push("interrupt-enter")
+              yield* Deferred.succeed(interrupted, undefined)
+              yield* Deferred.await(releaseInterruption)
+              order.push("interrupt-exit")
+            })
+          )
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "independent-owner-close" }), owner)
+      const starting = yield* Effect.forkIn(Effect.ensuring(actor.start, recordReturn), observers, { startImmediately: true })
+      const closing = yield* Deferred.await(closingReady)
+      const sending = yield* Effect.forkIn(Effect.ensuring(actor.send({ type: "INC" }), recordReturn), observers, {
+        startImmediately: true,
+      })
+      yield* settle
+      yield* Deferred.succeed(beginClose, undefined)
+      assert.isTrue(yield* waitForStartupLatch(interrupted))
+      const waitedForCleanup = closing.pollUnsafe() === undefined && starting.pollUnsafe() === undefined &&
+        sending.pollUnsafe() === undefined
+      const heldOrder = [...order]
+      yield* Deferred.succeed(releaseInterruption, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        closing.pollUnsafe() !== undefined && starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      yield* Fiber.await(closing)
+      yield* Fiber.await(starting)
+      yield* Fiber.await(sending)
+      const registered = yield* actor.system.get("independent-owner-close")
+      yield* Scope.close(independent, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(waitedForCleanup)
+      assert.deepStrictEqual(heldOrder, ["interrupt-enter"])
+      assert.isTrue(returned)
+      assert.deepStrictEqual(order, ["interrupt-enter", "interrupt-exit", "resource"])
+      assert.isFalse(earlyReturn)
+      assert.isTrue(interruptors.has(closing.id))
+      assert.isTrue(Option.isNone(registered))
+    })
+  )
+
   it.effect("[COV-1] [P0] owner-first resource cleanup releases a concurrent stop", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
