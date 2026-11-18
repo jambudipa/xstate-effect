@@ -3333,6 +3333,37 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a spawned child's initial action can start itself", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const seen: Array<string> = []
+      const child = createMachine({
+        entry: ({ self }) => {
+          seen.push("entry")
+          return ActorClass.isActor(self)
+            ? Effect.andThen(self.start, Effect.sync(() => { seen.push("after-start") }))
+            : Effect.void
+        },
+      })
+      const parent = yield* Scope.provide(createActor(createMachine({
+        on: { GO: { actions: spawnChild(child, { id: "self-starting-child" }) } },
+      })), owner)
+      yield* parent.start
+      const sending = yield* Effect.forkIn(parent.send({ type: "GO" }), observers, { startImmediately: true })
+      const returned = yield* eventually(Effect.sync(() => sending.pollUnsafe() !== undefined))
+      const sendExit = sending.pollUnsafe()
+      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      const closed = yield* eventually(Effect.sync(() => closing.pollUnsafe() !== undefined))
+      if (closed) yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(returned, "the parent send completes without a startup cycle")
+      assert.isTrue(sendExit !== undefined && Exit.isSuccess(sendExit))
+      assert.deepStrictEqual(seen, ["entry", "after-start"])
+      assert.isTrue(closed)
+    })
+  )
+
   it.effect("[COV-1] [P0] child starts preserve their order and can address the parent macrostep", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()

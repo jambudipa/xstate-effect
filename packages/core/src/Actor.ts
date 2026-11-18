@@ -1255,8 +1255,8 @@ const build = <
     }))
     // Resource-first startup owns a child scope registered before user resources.
     const startupLifetime = resourceFirst ? yield* Scope.fork(lifetime, "sequential") : lifetime
-    // The caller's services: the logic's work after creation reads them too (SD-8)
-    const services = Context.omit(ClosingActors, Scheduler.Scheduler)(yield* Effect.context<R>())
+    // Capture application services without restoring another actor's processing context.
+    const services = Context.omit(ClosingActors, ProcessingActors, Scheduler.Scheduler)(yield* Effect.context<R>())
 
     // A root actor owns its system, on its clock and with its logger; a child joins its
     // parent's (upstream `createSystem`). A root's `inspect` option is the system's first
