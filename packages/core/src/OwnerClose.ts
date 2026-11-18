@@ -63,10 +63,7 @@ export const makeOwnerCloseRequest = (
         })
         if (finalizers !== undefined) yield* finalizers
       }),
-      (exit) => Effect.asVoid(Effect.andThen(
-        Deferred.succeed(acknowledged, "unavailable"),
-        Deferred.succeed(completed, { claimed, exit })
-      ))
+      () => Effect.asVoid(Deferred.succeed(acknowledged, "unavailable"))
     ))
 
     const fiber = yield* Effect.provideService(
