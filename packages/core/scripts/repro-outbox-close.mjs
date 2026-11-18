@@ -87,6 +87,7 @@ const closeFromCallback = Effect.gen(function* () {
   return result
 })
 
+/** Results from each controlled owner-closure case. */
 const results = await Effect.runPromise(Effect.gen(function* () {
   return {
     closeBeforeHandle: yield* closeBeforeHandle,
@@ -94,6 +95,7 @@ const results = await Effect.runPromise(Effect.gen(function* () {
     closeFromCallback: yield* closeFromCallback,
   }
 }))
+/** Whether the observations reproduce the documented closure behavior. */
 const reproduced = results.closeBeforeHandle.closed && results.closeBeforeHandle.ownerFinalizer &&
   results.closeBeforeHandle.continued && results.closeAfterHandle.closing && !results.closeAfterHandle.closed &&
   !results.closeAfterHandle.ownerFinalizer && results.closeAfterHandle.deliveryExit === "pending" &&
