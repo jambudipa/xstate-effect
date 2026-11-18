@@ -1252,34 +1252,60 @@ describe("COV-1 actor-owned startup", () => {
 
   it.effect("[COV-1] [P0] startup identity exists when a worker closes its owner before fork returns", () =>
     Effect.gen(function* () {
+      const tasks: Array<() => void> = []
+      let callerId: number | undefined
       const scheduler: Scheduler.Scheduler = {
         executionMode: "async",
-        shouldYield: () => false,
+        shouldYield: (fiber) => {
+          callerId ??= fiber.id
+          return fiber.id === callerId
+        },
         makeDispatcher: () => ({
-          scheduleTask: (task) => { task() },
-          flush: () => {},
+          scheduleTask: (task) => { tasks.push(task) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) {
+                return
+              }
+              task()
+            }
+          },
         }),
       }
       const owner = yield* Scope.make()
-      const work = { afterClose: 0 }
+      const release = yield* Deferred.make<void>()
+      const work = { entered: 0, afterClose: 0 }
       const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
         ...counterMembers,
-        start: () => Effect.andThen(
-          Scope.close(owner, Exit.void),
-          Effect.sync(() => { work.afterClose += 1 })
-        ),
+        start: () => Effect.gen(function* () {
+          work.entered += 1
+          yield* Scope.close(owner, Exit.void)
+          work.afterClose += 1
+          yield* Deferred.await(release)
+        }),
       })
       const actor = yield* Scope.provide(createActor(logic, { systemId: "startup-inline-owner" }), owner)
       const starting = yield* Effect.forkChild(
         Effect.provideService(actor.start, Scheduler.Scheduler, scheduler),
         { startImmediately: true }
       )
-      const returned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      for (let step = 0; step < 1000; step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const returned = starting.pollUnsafe() !== undefined
       const snapshot = yield* actor.getSnapshot
       const registered = yield* actor.system.get("startup-inline-owner")
-      yield* Fiber.interrupt(starting)
+      yield* Deferred.succeed(release, undefined)
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(starting), { startImmediately: true })
+      for (let step = 0; step < 1000 && interrupting.pollUnsafe() === undefined; step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
 
       assert.isTrue(returned)
+      assert.strictEqual(work.entered, 1)
       assert.strictEqual(work.afterClose, 0, "startup cannot continue after owner closure")
       assert.strictEqual(snapshot.status, "stopped")
       assert.isTrue(Option.isNone(registered))
