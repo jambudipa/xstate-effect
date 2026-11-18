@@ -1345,6 +1345,7 @@ describe("COV-1 actor-owned startup", () => {
       const actor = yield* createActor(logic)
       const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
       const startExit = yield* Fiber.await(starting)
+      const laterStart = yield* Effect.exit(actor.start)
       const sending = yield* Effect.forkChild(actor.send({ type: "INC" }), { startImmediately: true })
       const sendReturned = yield* eventually(Effect.sync(() => sending.pollUnsafe() !== undefined))
       yield* actor.stop
@@ -1352,6 +1353,7 @@ describe("COV-1 actor-owned startup", () => {
 
       assert.isTrue(sendReturned, "a later send is released when startup interrupts itself")
       assert.isTrue(Exit.isFailure(startExit) && Cause.hasInterruptsOnly(startExit.cause))
+      assert.isTrue(Exit.isSuccess(laterStart), "a later start does not repeat the interruption")
     })
   )
 
