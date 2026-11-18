@@ -139,6 +139,10 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 
 ## Plan Change Log
 
+### 2026-11-18 — Preserve both startup cleanup rules
+
+The user chose, "Keep both rules and continue the design." Preserve the existing cleanup order for ordinary startup interruption while allowing a finalizer that depends on actor-resource cleanup to finish. Reuse the committed red regression, the passing subscriber repair and all unaffected verification results. Do not weaken either behavior silently or use a scheduler timeout as a dependency signal.
+
 ### 2026-11-18 — Repair subscriber closure and startup cleanup cycles
 
 The fourth extended review found two reproducible startup and cleanup races. Repair the existing implementation incrementally. Preserve all earlier passing startup, cleanup-defect, emissions-order, finalizer re-entry, captured-service and peer-floor checks. Keep the documented finalizer-context compatibility boundary below.
