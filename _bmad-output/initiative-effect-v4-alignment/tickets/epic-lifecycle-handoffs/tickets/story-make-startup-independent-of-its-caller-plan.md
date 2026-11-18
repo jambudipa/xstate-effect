@@ -139,6 +139,14 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 
 ## Plan Change Log
 
+### 2026-11-18 — Add an opt-in startup cleanup policy
+
+After the cleanup-order conflict was explained, the user directed, "Full fidelity. do whatever is best for the cleanest architecture." Choose an explicit opt-in policy rather than guessing a finalizer's dependencies. This records the proposed additive public contract change before implementation.
+
+Add an optional startup-stop cleanup policy to custom actor logic. The default preserves the existing startup-finalizer, stop-transition and resource-finalizer order. The resource-first opt-in lets actor-scope resources close while interrupted startup cleanup waits for them. Put the policy on the logic rather than only on root actor creation, so spawned and invoked actors can use it. Document that callers must opt in when startup cleanup depends on an actor-scope resource; without it, that dependency can deadlock.
+
+Update the existing resource-only regression to opt in, and keep the external-release and self-interruption order regressions on the default. Add coverage for root and child use, owner closure and explicit stop, cleanup defects and interruption causes. Verify that terminal signals and external callers wait for both resource and startup cleanup. Preserve macrostep order, captured services, actor ownership, emissions behavior and the Effect 4.0.0 peer floor. Do not detach actor work or use scheduler timeouts.
+
 ### 2026-11-18 — Preserve both startup cleanup rules
 
 The user chose, "Keep both rules and continue the design." Preserve the existing cleanup order for ordinary startup interruption while allowing a finalizer that depends on actor-resource cleanup to finish. Reuse the committed red regression, the passing subscriber repair and all unaffected verification results. Do not weaken either behavior silently or use a scheduler timeout as a dependency signal.
@@ -490,7 +498,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** Iteration 10 repairs a subscriber-initiated owner closure and a startup cleanup cycle. The independent finalizer fork keeps its baseline timing and is deferred to story 5.2. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The subscriber owner-close repair passes. The resource-only startup cleanup regression still fails; COV-1 reports 142 passes and one failure. An explicit opt-in policy is planned for the dependency cycle. The independent finalizer fork keeps its baseline timing and is deferred to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
