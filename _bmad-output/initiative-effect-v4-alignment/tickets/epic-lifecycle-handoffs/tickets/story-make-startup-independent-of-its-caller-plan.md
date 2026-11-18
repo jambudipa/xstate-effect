@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-review
+status: in-progress
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 18
+review_loop_iteration: 19
 review_loop_limit: 20
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -166,6 +166,15 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Wait for the overlapping terminal callback
+
+The follow-up review found a terminal startup handoff that still returns too early. If an owner close has already claimed the enclosing scope while an uninterruptible terminal devTools callback is held, a concurrent external stop calls `Scope.close` on the closed scope and returns while the callback and startup caller are still pending. The existing main build also returned from stop early, but the current startup contract owns this callback and requires stop to wait for the terminal handoff. On Effect 4.0.0 and 4.1.4, the controlled probe returned stop success before release; after release, it preserved the callback defect on the startup caller. The probe is `/tmp/effect-alignment-review-probes/terminal-adapter-owner-stop-overlap.mjs` (SHA-256 `d2925a1b05f6df70fb0c743c412d962f5378f9eab3ef0596339295a4b6e7ddda`).
+
+- Keep an external stop pending until the already-closing terminal callback and its startup handoff finish. Preserve the callback's defect for the startup caller and the existing stop and owner-close outcomes. Cover both a successful callback and a defective callback.
+- Preserve direct callback and finalizer re-entry without a self-wait, independent closer behavior, synchronous operation, scope ownership, both cleanup orders, and all opted-in owner-close request tests. Do not weaken an existing cleanup assertion or detach work.
+- Add deterministic held-callback regressions. Verify both Effect peers, the affected actor and devTools checks, and the package gates after the source change. Refresh the settlement certificate when required.
+
 
 ### 2026-11-18 — Implement the opted-in owner-close request
 
@@ -527,6 +536,14 @@ Add deterministic regressions for each finding. Re-run only the affected checks,
 
 ## Review Triage Log
 
+### 2026-11-18 — Opted-in owner-close follow-up review
+
+- verdicts: 3 findings — high 3, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A concurrent stop can return while an owner close still waits for a terminal devTools callback — both Effect peers reproduced the early stop while startup and owner close remained pending. The main build also returned stop early, but the new owned terminal handoff must satisfy this story's cleanup barrier. The plan now requires the overlapping close order.
+  - `[high]` `[defer]` Carried: startup-first cleanup can deadlock when its interruption handler waits for an actor resource — the existing triage records the same dependency and the resource-first opt-in. Story 1.2 owns the remaining termination-policy review.
+  - `[high]` `[reject]` An unmarked raced owner close can still deadlock — the user explicitly chose an opt-in close marker after the conflict was explained. The documented unmarked case remains outside that selected boundary; the marker has its own direct and raced regressions.
+
 ### 2026-11-18 — Opted-in owner-close review
 
 - verdicts: 4 findings — high 2, medium 1, low 1, false 0, maybe-false 0
@@ -805,7 +822,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In review:** The opted-in owner-close request implements the user-selected boundary. An unmarked raced `Scope.close` remains unsupported. The startup-first resource dependency, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork and cross-copy stop remain assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The follow-up review requires the terminal callback overlap repair. The opted-in owner-close request implements the user-selected boundary. An unmarked raced `Scope.close` remains unsupported. The startup-first resource dependency, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork and cross-copy stop remain assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
