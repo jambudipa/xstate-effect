@@ -11,11 +11,18 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 2
+review_loop_iteration: 3
 followup_review_recommended: false
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
-deferred: []
+deferred:
+  - summary: >-
+      A concurrent external stop can return before the first stop finishes cleanup.
+    evidence: |-
+      A cleanup latch held the first stop while a second stop returned. The main checkout's existing build showed the same behavior. Story 1.2 owns termination cleanup and R13.
+    location: >-
+      packages/core/src/Actor.ts:1695
+    severity: high
 ---
 
 <intent-contract>
@@ -77,10 +84,21 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 
 - The worktree setup commit adds the ignored root project instructions to future worktrees. It does not change actor behavior.
 
-- After the review repairs, COV-1 and P14 passed 120 tests, CONC-2 passed 8, and the affected upstream files passed 134. Type checks, targeted lint, Effect diagnostics, the docs audit, build and settlement validation passed. All five review probes passed on Effect 4.1.4 and 4.0.0.
+- After the first review repairs, COV-1 and P14 passed 120 tests, CONC-2 passed 8, and the affected upstream files passed 134. Type checks, targeted lint, Effect diagnostics, the docs audit, build and settlement validation passed. All five review probes passed on Effect 4.1.4 and 4.0.0. The second repair changed source after these results.
 - Matrix audit: COV-1 covers interrupted callers, overlapping starts and the initial barrier, explicit stop, owner closure and child cleanup, re-entry and ordered child starts, and startup failure or self-interruption. The claim-to-worker and pre-handle closure cases use controlled schedulers. Each case ran in the passing COV-1 run.
+- After the second repair, COV-1 passed 107 tests; the related actor, CONC-2 and P14 files passed 29; and the affected upstream files passed 134. Typecheck, build, targeted lint, docs audit and the settlement gate passed. All eight review probes passed on Effect 4.1.4 and 4.0.0; two peer-floor scheduler probes used an adapted dispatcher. The three new cases first failed in a run with 104 passes. Effect diagnostics remain for the final `pnpm check`.
 
 ## Plan Change Log
+
+### 2026-11-18 — Startup termination race repair
+
+The third review exposed three startup handoff failures. Repair the current implementation incrementally; preserve the prior repairs and their passing regressions.
+
+- When an external parent stop reaches a macrostep that waits for a child stop during paused startup, release the wait and complete child cleanup. Keep queued child delivery before a normal child stop when startup proceeds.
+- A start that already waits for the initial mailbox barrier must not return before an intervening stop completes its macrostep and cleanup.
+- Preserve a startup's interruption-only result when its own interruption occurs before a concurrent stop. Publish that result after the required termination cleanup.
+
+Add deterministic regressions for these three interleavings. Re-run the affected suites and peer-floor probes. Refresh the settlement certificates if the source change invalidates them. Keep the pre-existing concurrent-stop cleanup defect in the immediately following termination story, which owns R13.
 
 ### 2026-11-18 — Parent-stop and shared-outcome repair
 
@@ -105,6 +123,17 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Third review pass
+
+- verdicts: 4 findings — high 4, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` Parent stop can hang while a queued child event precedes a child stop during startup — a latch probe left parent stop, parent send and child startup pending until release. The repair must release this wait on external parent termination while preserving normal queued delivery.
+  - `[high]` `[bad_plan]` A start can return before a stopped actor finishes its macrostep and cleanup — a controlled scheduler observed the start return while stop remained pending and cleanup had not begun. The repair must retain the termination barrier.
+  - `[high]` `[bad_plan]` A concurrent stop can hide an earlier self-interruption — a controlled scheduler observed the startup's interruption before stop, then the start returned success. The repair must preserve the interruption-only exit through cleanup.
+  - `[high]` `[defer]` A second external stop returns before cleanup — the first stop waited on a cleanup latch while the second returned. The main checkout's existing build showed the same behavior. Story 1.2 owns R13 and will fix and verify this pre-existing termination defect.
+
+The user requires incremental repair of passing work, so no implementation commits are reverted. The deferred termination defect remains an explicit input to the next story.
 
 ### 2026-11-18 — Second review pass
 
