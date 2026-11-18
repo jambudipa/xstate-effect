@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 9
+review_loop_iteration: 10
 review_loop_limit: 10
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -138,6 +138,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Repair subscriber closure and startup cleanup cycles
+
+The fourth extended review found two reproducible startup and cleanup races. Repair the existing implementation incrementally. Preserve all earlier passing startup, cleanup-defect, emissions-order, finalizer re-entry, captured-service and peer-floor checks. Keep the documented finalizer-context compatibility boundary below.
+
+- When an initial snapshot subscriber closes the actor owner from its callback, complete the actor's terminal handoff. Unregister the actor and release pending sends and starts after cleanup. The subscriber runs in its own scope while retaining the actor-processing marker; do not require it to be the startup fiber.
+- When explicit stop interrupts custom startup, let a startup interruption finalizer wait for a resource finalizer registered in the actor's lifetime without deadlock. Complete both finalizers before releasing external waiters. Preserve the existing cleanup-cause behavior, external startup barrier, interruptibility and mailbox ordering.
+- Add deterministic COV-1 regressions for both cases. Verify the owner-close and explicit-stop paths on Effect 4.0.0 and 4.1.4. Re-run affected checks and refresh settlement certificates only when source changes invalidate them.
+
+The user authorized five extended iterations; this is iteration 10. The previous implementation results remain valid until their inputs change. Do not revert unaffected commits or edit the intent contract.
 
 ### 2026-11-18 — Retain the finalizer-context compatibility boundary
 
@@ -297,6 +307,13 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Fourth extended review pass
+
+- verdicts: 2 findings — high 2, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` An initial snapshot subscriber can close the owner and leave a send pending and the actor registered — a controlled subscriber probe closed its owner while the send remained pending and the actor remained registered. The baseline also stranded them, but the startup intent explicitly requires owner closure to release waiters and unregister the actor. The repair must finish that terminal handoff.
+  - `[high]` `[bad_plan]` Explicit stop can deadlock when a startup interruption finalizer waits for an actor-scope resource finalizer — the current build left stop, startup and send pending until the resource latch was released manually. The baseline closed the resource and returned stop and send. The repair must allow both finalizers to complete before releasing waiters.
 
 ### 2026-11-18 — Correction for the independent finalizer fork
 
@@ -463,7 +480,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The independent finalizer fork keeps its documented baseline timing and is deferred to story 5.2. The two iteration 9 repairs passed their focused checks. A fresh review remains. The earlier built result below describes the first pass and is not the current status.
+**In progress:** Iteration 10 repairs a subscriber-initiated owner closure and a startup cleanup cycle. The independent finalizer fork keeps its baseline timing and is deferred to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
