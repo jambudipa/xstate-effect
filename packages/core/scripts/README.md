@@ -46,6 +46,11 @@ code belongs in `src/`, and the package's tests belong in `test/`.
   the report explicitly marks acceptance **failed**. An unexpected result exits nonzero and
   establishes no acceptance result. `--source-root` selects another package; `--keep-temp`
   retains generated files. This tool does not run machine code or join the acceptance suite.
+- **`repro-outbox-close.mjs`** reproduces two outbox scope-close failures and the callback
+  listener that can strand its owner. Run `npx tsx scripts/repro-outbox-close.mjs`.
+  Exit zero and `reproduced: true` mean the failures reproduced; they do not mean cleanup passed.
+  An unexpected result exits nonzero. To check another Effect version, copy the script into that
+  fixture's `scripts/` folder and run it there with the matching `node_modules/` and `src/`.
 - **`check-wide-config-gate.mjs`** compiles the committed settlement fixtures with the installed
   TypeScript and an external tsgo executable. It requires every manifest diagnostic, rejects
   every unexpected diagnostic, and compares the two compilers' codes and source lines. Run
