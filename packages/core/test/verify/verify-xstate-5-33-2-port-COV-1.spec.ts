@@ -2050,6 +2050,88 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a stop claim wins over a later startup failure", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const error = new Errors.StartError({ message: "failure after stop claim", actorId: "stop-first" })
+      const tasks: Array<() => void> = []
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => true,
+        makeDispatcher: () => ({
+          scheduleTask: (task) => { tasks.push(task) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) return
+              task()
+            }
+          },
+        }),
+      }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => Effect.succeed(
+          event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot
+        ),
+        start: () => Effect.andThen(
+          Deferred.succeed(entered, undefined),
+          Effect.andThen(Deferred.await(release), Effect.fail(error))
+        ),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      yield* listenForErrors(actor)
+      const starting = yield* Effect.forkIn(actor.start, owner, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(entered)
+      const stopping = yield* Effect.forkIn(
+        Effect.provideService(actor.stop, Scheduler.Scheduler, scheduler),
+        owner,
+        { startImmediately: true }
+      )
+      let claimed = false
+      for (let step = 0; step < 1000 && !claimed; step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+        // A send to a running actor waits. A send after the stop claim returns.
+        const sensing = yield* Effect.forkChild(actor.send({ type: "INC" }), { startImmediately: true })
+        for (let turn = 0; turn < 10 && sensing.pollUnsafe() === undefined; turn++) {
+          yield* Effect.yieldNow
+        }
+        claimed = sensing.pollUnsafe() !== undefined
+        yield* Fiber.interrupt(sensing)
+      }
+      yield* Deferred.succeed(release, undefined)
+      yield* settle
+      const beforeStopContinues = yield* actor.getSnapshot
+      for (let step = 0; step < 2000 && (starting.pollUnsafe() === undefined || stopping.pollUnsafe() === undefined); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const startExit = starting.pollUnsafe()
+      const stopExit = stopping.pollUnsafe()
+      const snapshot = yield* actor.getSnapshot
+      const rescue = yield* Effect.forkChild(
+        Effect.andThen(Fiber.interrupt(starting), Fiber.interrupt(stopping)),
+        { startImmediately: true }
+      )
+      for (let step = 0; step < 1000 && rescue.pollUnsafe() === undefined; step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(claimed, "stop claims termination before startup fails")
+      assert.notStrictEqual(beforeStopContinues.status, "error")
+      assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit))
+      assert.isTrue(stopExit !== undefined && Exit.isSuccess(stopExit))
+      assert.strictEqual(snapshot.status, "stopped")
+      assert.isTrue(Option.isNone(snapshot.error), "the later startup failure is not reported")
+    })
+  )
+
   it.effect("[COV-1] [P0] a startup failure before stop survives cleanup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
