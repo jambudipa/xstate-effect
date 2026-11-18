@@ -2107,11 +2107,6 @@ describe("COV-1 actor-owned startup", () => {
         yield* Effect.yieldNow
       }
       const failedBeforeStop = yield* Deferred.isDone(failed)
-      for (let step = 0; step < 18; step++) {
-        const index = tasks.findIndex((task) => task.id !== ids[0])
-        if (index >= 0) tasks.splice(index, 1)[0]?.run()
-        yield* Effect.yieldNow
-      }
       const stopping = yield* Effect.forkIn(actor.stop, owner, { startImmediately: true })
       for (let step = 0; step < 200; step++) {
         yield* Effect.yieldNow
