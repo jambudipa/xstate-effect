@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-progress
+status: built
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -12,7 +12,7 @@ review: quick
 review_source: pinned
 lenses_ran: [quick]
 review_loop_iteration: 5
-followup_review_recommended: false
+followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
 deferred:
@@ -22,6 +22,13 @@ deferred:
       A cleanup latch held the first stop while a second stop returned. The main checkout's existing build showed the same behavior. Story 1.2 owns termination cleanup and R13.
     location: >-
       packages/core/src/Actor.ts:1695
+    severity: high
+  - summary: >-
+      A child can deadlock when it stops a parent that waits for the child's termination.
+    evidence: |-
+      A controlled pre-start event left the parent send, child start and child cleanup pending. The main checkout's existing build showed the same behavior. Story 1.2 owns child termination and R13.
+    location: >-
+      packages/core/src/Actor.ts:2229
     severity: high
 ---
 
@@ -89,6 +96,7 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the second repair, COV-1 passed 107 tests; the related actor, CONC-2 and P14 files passed 29; and the affected upstream files passed 134. Typecheck, build, targeted lint, docs audit and the settlement gate passed. All eight review probes passed on Effect 4.1.4 and 4.0.0; two peer-floor scheduler probes used an adapted dispatcher. The three new cases first failed in a run with 104 passes. Effect diagnostics remain for the final `pnpm check`.
 - After the third repair, COV-1 passed 111 tests on the final test file. The related actor, CONC-2 and P14 files passed 29, and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit and the settlement gate passed. All 12 review probes passed on Effect 4.1.4 and 4.0.0; four peer-floor scheduler probes used adapted dispatchers. The three new race tests first failed in a run with 107 passes. The full `pnpm check` remains for the final runtime gate.
 - After the fourth repair, COV-1 passed 115 tests; the related actor, CONC-2 and P14 files passed 29; and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes passed on Effect 4.1.4 and 4.0.0. The 16 startup probes were also run on the final Effect 4.0.0 build; scheduler-controlled probes used their peer-floor dispatchers. A child continuation can be interrupted when its owning scope closes; the separate re-entry test verifies that parent stop does not wait for the child.
+- After the fifth repair, COV-1, COV-4 and P14 passed 152 tests; actor and CONC-2 passed 13; and the affected upstream files passed 156. Typecheck, build, targeted lint, Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes and 16 earlier probes passed on Effect 4.1.4 and 4.0.0; two new peer-floor probes used adapted dispatchers. The terminal devTools check preserves completed callback defects and cancels a callback still pending at actor closure.
 
 ## Plan Change Log
 
@@ -147,6 +155,14 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Sixth review pass
+
+- verdicts: 3 findings — high 3, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[defer]` A child can deadlock when its parent waits for the child's termination — the controlled probe left the parent send, child start and cleanup pending. The main checkout's existing build showed the same behavior. Story 1.2 owns child termination and R13.
+  - `[high]` `[patch]` A terminal devTools defect can finish after its first poll and be discarded — a controlled probe produced a successful start after the callback had died. The patch records exits before scope closure; the regression and peer-floor probe now preserve the defect.
+  - `[high]` `[patch]` An invalid sibling stop can permanently revoke a live sibling's registration — the sibling remained absent after it started, while the existing main build registered it again. The patch retains the immediate unregister without revoking a non-child; the regression and peer-floor probe pass.
 
 ### 2026-11-18 — Fifth review pass
 
@@ -216,3 +232,23 @@ Protect only the claim, worker installation and cleanup registration with an int
 - From `packages/core`: `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-P14.spec.ts` — devTools compatibility checks pass.
 - From `packages/core`: `pnpm typecheck` and `pnpm run docs:audit` — source, tests and documentation checks pass.
 - In an isolated Effect 4.0.0 installation: source type check and focused startup runtime probe — the new APIs compile and preserve the handoff.
+
+## Auto Run Result
+
+The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
+
+Changed files:
+- `packages/core/src/Actor.ts` — startup, scope and mailbox handoffs.
+- `packages/core/src/ActorSystem.ts` and `packages/core/src/internal/delivery.ts` — private registration guard and safe removal.
+- `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` and `packages/core/test/verify/verify-xstate-5-33-2-port-COV-4.spec.ts` — deterministic lifecycle and guard regressions.
+- `packages/core/test/settlement/certificate.ts` — regenerated settlement certificates.
+- The startup ATDD checklist and this plan — test and review records.
+- `.worktreeinclude` — copies the root project instructions into future worktrees.
+
+The sixth review patched two high findings and deferred one high pre-existing finding. The plan also carries one earlier high pre-existing finding. No finding in this pass was rejected. Both deferred findings are inputs to story 1.2.
+
+Follow-up review is recommended: true. This pass patched two high findings, zero medium findings and zero low findings. A fresh review should check terminal adapter completion during scope closure and registration after invalid sibling stops. The lifecycle epic review will also check both deferred termination defects after story 1.2.
+
+Verification after the final patches: COV-1 passed 122 tests; the affected actor, CONC-2, COV-4 and P14 files passed 45; and the affected upstream files passed 156. Typecheck, build, targeted lint, docs audit and the settlement gate passed. An isolated Effect 4.0.0 source build and six affected runtime probes passed. The full `pnpm check` and `pnpm test:coverage` remain the final gates after the runtime stories.
+
+Residual risks: the two deferred termination defects remain until story 1.2, and the final two patches have not received a fresh independent review.
