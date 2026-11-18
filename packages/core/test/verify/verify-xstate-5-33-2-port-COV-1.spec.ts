@@ -1163,6 +1163,46 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] child startup can stop a parent waiting for that startup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const rescue = yield* Deferred.make<void>()
+      let parentStop: Effect.Effect<void> = Effect.void
+      let childReturnedFromStop = false
+      const child = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          const stopping = yield* Effect.forkIn(parentStop, owner, { startImmediately: true })
+          yield* Deferred.succeed(entered, undefined)
+          childReturnedFromStop = yield* Effect.raceFirst(
+            Effect.as(Fiber.await(stopping), true),
+            Effect.as(Deferred.await(rescue), false)
+          )
+        }),
+      })
+      const parent = yield* Scope.provide(createActor(createMachine({
+        id: "startup-child-stops-parent",
+        on: { GO: { actions: spawnChild(child) } },
+      })), owner)
+      parentStop = parent.stop
+      yield* parent.start
+      const sending = yield* Effect.forkIn(parent.send({ type: "GO" }), owner, { startImmediately: true })
+      const reachedChild = yield* waitForStartupLatch(entered)
+      const returnedBeforeRescue = yield* eventually(Effect.sync(() =>
+        childReturnedFromStop && sending.pollUnsafe() !== undefined))
+      yield* Deferred.succeed(rescue, undefined)
+      yield* Fiber.await(sending)
+      const stopped = yield* eventually(Effect.map(parent.getSnapshot, (snapshot) => snapshot.status === "stopped"))
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(reachedChild)
+      assert.isTrue(returnedBeforeRescue, "the child and parent return without a rescue")
+      assert.isTrue(childReturnedFromStop)
+      assert.isTrue(stopped, "the parent reaches its stopped snapshot")
+    })
+  )
+
   it.effect("[COV-1] [P0] an independently starting child keeps the parent's child start order", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
