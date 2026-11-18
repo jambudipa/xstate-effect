@@ -2686,6 +2686,98 @@ describe("COV-1 actor-owned startup", () => {
       }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] synchronous actor work and recovery do not need asynchronous timers", () =>
+    Effect.provideService(
+      Effect.scoped(Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const observers = yield* Scope.make()
+        const original: unknown = Reflect.get(globalThis, "setImmediate")
+        let discarded = 0
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            Reflect.set(globalThis, "setImmediate", () => { discarded += 1 })
+          }),
+          () => Effect.sync(() => { Reflect.set(globalThis, "setImmediate", original) })
+        )
+        let starts = 0
+        let events = 0
+        let cleanups = 0
+        const modes: Array<string> = []
+        const logic = makeActorLogic<CountSnapshot, { readonly type: "PING" }, unknown>({
+          ...counterMembers,
+          start: () => Effect.gen(function* () {
+            modes.push((yield* Scheduler.Scheduler).executionMode)
+            starts += 1
+          }),
+          transition: (snapshot, event: EventObject) => event.type === "PING"
+            ? Effect.gen(function* () {
+              modes.push((yield* Scheduler.Scheduler).executionMode)
+              events += 1
+              return snapshot
+            })
+            : Effect.succeed(snapshot),
+        })
+        const actor = yield* Scope.provide(createActor(logic), owner)
+        const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+        const sending = yield* Effect.forkIn(actor.send({ type: "PING" }), observers, { startImmediately: true })
+        const returned = yield* eventually(Effect.sync(() =>
+          starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+
+        const defect = new Error("synchronous scheduler defect")
+        const fallback = new Scheduler.MixedScheduler("sync")
+        let reject = false
+        const scheduler: Scheduler.Scheduler = {
+          executionMode: "sync",
+          shouldYield: () => false,
+          makeDispatcher: () => {
+            const normal = fallback.makeDispatcher()
+            return {
+              scheduleTask: (task, priority) => {
+                if (reject) {
+                  reject = false
+                  throw defect
+                }
+                normal.scheduleTask(task, priority)
+              },
+              flush: () => normal.flush(),
+            }
+          },
+        }
+        const failingLogic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+          ...counterMembers,
+          getInitialSnapshot: () => Effect.as(
+            Effect.addFinalizer(() => Effect.sync(() => { cleanups += 1 })),
+            { ...active(), count: 0 }
+          ),
+        })
+        const failing = yield* Scope.provide(createActor(failingLogic), owner)
+        yield* controlActorScheduler(scheduler)
+        reject = true
+        const failingStart = yield* Effect.forkIn(Effect.exit(failing.start), observers, { startImmediately: true })
+        const recoveryReturned = yield* eventually(Effect.sync(() => failingStart.pollUnsafe() !== undefined))
+        const failure = failingStart.pollUnsafe()
+        const rejectedTimers = discarded
+        yield* Effect.sync(() => { Reflect.set(globalThis, "setImmediate", original) })
+        const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+        const closed = yield* eventually(Effect.sync(() => closing.pollUnsafe() !== undefined))
+        if (closed) yield* Scope.close(observers, Exit.void)
+
+        assert.isTrue(returned, "startup and delivery do not depend on asynchronous timers")
+        assert.strictEqual(starts, 1)
+        assert.strictEqual(events, 1)
+        assert.deepStrictEqual(modes, ["sync", "sync"])
+        assert.isTrue(recoveryReturned, "scheduler failure recovery does not depend on asynchronous timers")
+        assert.isTrue(failure !== undefined && Exit.isSuccess(failure) && Exit.isFailure(failure.value) &&
+          failure.value.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === defect))
+        assert.strictEqual(cleanups, 1)
+        assert.strictEqual(rejectedTimers, 0)
+        assert.isTrue(closed)
+      })),
+      Scheduler.Scheduler,
+      new Scheduler.MixedScheduler("sync")
+    )
+  )
+
   it.effect("[COV-1] [P0] a synchronous actor scheduler cannot run startup before throwing", () =>
     Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
       Effect.scoped(Effect.gen(function* () {

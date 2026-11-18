@@ -873,10 +873,11 @@ const unregisterRecursively = (
  *   (SD-8).
  * - With `syncSnapshot`, a child sends each active snapshot to its parent as
  *   `xstate.snapshot.<id>`, from the snapshot it starts with.
- * - Startup and mailbox event processing use the actor's asynchronous Effect scheduler.
- *   A scheduler supplied to creation or `start` does not control those fibers. Application
- *   services from creation remain available. Initial snapshot creation uses the creator's
- *   context; an explicit stop transition can run in the stopping context.
+ * - Startup and mailbox event processing use the actor's own Effect scheduler, with the
+ *   execution mode present at creation. A custom scheduler supplied to creation or `start`
+ *   does not control those fibers. Application services from creation remain available.
+ *   Initial snapshot creation uses the creator's context; an explicit stop transition can
+ *   run in the stopping context.
  * - After `start` it processes its events in its own fiber in that scope, one macrostep at
  *   a time (D12). `stop`, or a macrostep that ends `done` or `error`, ends that fiber and
  *   closes the scope.
@@ -1167,8 +1168,9 @@ const build = <
       "sequential"
     )
     const lifetime = yield* Scope.fork(enclosing, "sequential")
-    // Actor work must outlive the schedulers of its creator and start callers.
-    const actorScheduler = new Scheduler.MixedScheduler("async")
+    // Retain the creator's execution mode without depending on its scheduler lifetime.
+    const schedulerMode = (yield* Scheduler.Scheduler).executionMode
+    const actorScheduler = new Scheduler.MixedScheduler(schedulerMode)
     const resourceFirst = logic.startupCleanupOrder === "resource-first"
     // The finish claim also records the stop-transition outcome for scope closure.
     const finished = yield* Ref.make<Option.Option<{
@@ -2131,7 +2133,7 @@ const build = <
                         yield* Deferred.done(ready, Exit.void)
                       }),
                       Scheduler.Scheduler,
-                      new Scheduler.MixedScheduler("async")
+                      new Scheduler.MixedScheduler(schedulerMode)
                     )
                   } else {
                     // A stop or another completed outcome already won the handoff.
@@ -2397,7 +2399,7 @@ const build = <
                       { startImmediately: true }
                     ),
                     Scheduler.Scheduler,
-                    new Scheduler.MixedScheduler("async")
+                    new Scheduler.MixedScheduler(schedulerMode)
                   )
                   yield* Ref.set(processingFiber, Option.some(fiber))
                   yield* Ref.update(pendingSends, (pending) => [...pending, startupBarrier])
