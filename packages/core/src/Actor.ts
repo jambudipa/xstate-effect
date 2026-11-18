@@ -2025,11 +2025,12 @@ const build = <
                   if (Exit.isFailure(exit) && !selfFinishing && lifetime.state._tag !== "Closed") {
                     const running = (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running
                     if (Cause.hasInterruptsOnly(exit.cause) && (running || selfInterrupted)) {
-                      // Preserve the original interruption even if cleanup defects.
+                      // Preserve the original interruption through the last scope finalizer.
+                      yield* Ref.set(startupExitAfterClose, Option.some(exit))
                       yield* Ref.set(startupFinishing, true)
-                      yield* Effect.ensuring(
+                      yield* Effect.onExit(
                         Effect.andThen(stop, finish(true)),
-                        Deferred.done(startup, exit)
+                        (cleanupExit) => Exit.isFailure(cleanupExit) ? Deferred.done(startup, exit) : Effect.void
                       )
                     } else if (running && !Cause.hasInterruptsOnly(exit.cause)) {
                       // A devTools defect leaves the actor active until an explicit stop.
@@ -2039,8 +2040,9 @@ const build = <
                       yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
                     }
                   }
-                  if ((yield* Ref.get(startupFinishing)) ||
-                    (lifetime.state._tag !== "Closed" &&
+                  const finishing = yield* Ref.get(startupFinishing)
+                  if ((finishing && (yield* Deferred.isDone(closed))) ||
+                    (!finishing && lifetime.state._tag !== "Closed" &&
                       (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running)) {
                     yield* Deferred.done(startup, exit)
                   }
