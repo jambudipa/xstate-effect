@@ -1332,6 +1332,56 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] an invalid sibling stop does not revoke later registration", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const firstRef = allocateChild()
+      const siblingRef = allocateChild()
+      const parentLogic = makeActorLogic<CountSnapshot, Inc, unknown>(counterMembers)
+      const requesterLogic = makeActorLogic<CountSnapshot, { readonly type: "GO" }, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => event.type === "GO"
+          ? Effect.as(Effect.flatMap(ActorScope, (scope) => scope.stopChild(siblingRef)), snapshot)
+          : Effect.succeed(snapshot),
+      })
+      const siblingLogic = makeActorLogic<CountSnapshot, Inc, unknown>(counterMembers)
+      const parent = yield* Scope.provide(createActor(parentLogic), owner)
+      yield* parent.start
+      const requester = yield* Scope.provide(buildChild(firstRef, {
+        logic: requesterLogic,
+        src: requesterLogic,
+        id: Option.some("requester"),
+        systemId: Option.none(),
+        input: undefined,
+        syncSnapshot: false,
+      }, parent), owner)
+      const sibling = yield* Scope.provide(buildChild(siblingRef, {
+        logic: siblingLogic,
+        src: siblingLogic,
+        id: Option.some("sibling"),
+        systemId: Option.some("startup-sibling"),
+        input: undefined,
+        syncSnapshot: false,
+      }, parent), owner)
+      yield* listenForErrors(requester)
+      const before = yield* parent.system.get("startup-sibling")
+      yield* requester.start
+      yield* requester.send({ type: "GO" })
+      const afterInvalidStop = yield* parent.system.get("startup-sibling")
+      yield* sibling.start
+      const afterStart = yield* parent.system.get("startup-sibling")
+      const requesterSnapshot = yield* requester.getSnapshot
+      const siblingSnapshot = yield* sibling.getSnapshot
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(Option.exists(before, (ref) => ref === sibling))
+      assert.isTrue(Option.isNone(afterInvalidStop), "the invalid stop unregisters immediately")
+      assert.isTrue(Option.exists(afterStart, (ref) => ref === sibling), "the sibling can register again")
+      assert.strictEqual(requesterSnapshot.status, "error")
+      assert.strictEqual(siblingSnapshot.status, "active")
+    })
+  )
+
   it.effect("[COV-1] [P0] closing the owner before its startup worker runs releases the caller", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
