@@ -1967,25 +1967,34 @@ const build = <
                 const goesOn = yield* update(yield* SubscriptionRef.get(snapshotRef), initEvent, true).pipe(
                   Effect.provideContext(services)
                 )
+                // The devTools option runs after update, including an initial action failure.
+                const devTools = options?.devTools
+                const adapter = devTools === true ? devToolsAdapter : devTools
                 if (!goesOn) {
-                  yield* finishStartup
-                } else if (!(yield* continueStartup)) {
+                  if (startSnapshot.status !== "done" && adapter !== undefined && adapter !== false) {
+                    // Start a terminal adapter in the actor scope; closure cancels a pending callback.
+                    const callback = yield* Effect.forkIn(
+                      Effect.orDie(Effect.suspend(() => adapter(actor))),
+                      lifetime,
+                      { startImmediately: true }
+                    )
+                    const completed = callback.pollUnsafe()
+                    yield* finishStartup
+                    if (completed !== undefined) {
+                      yield* completed
+                    }
+                  } else {
+                    yield* finishStartup
+                  }
+                  return
+                }
+                if (!(yield* continueStartup)) {
                   return
                 }
 
-                // The devTools option (upstream `attachDevTools`, after `update` and before
-                // `mailbox.start`), also for an actor that an initial action errored; upstream returns
-                // before it for a snapshot that is done at start. `true` registers the actor through
-                // `devToolsAdapter`, a function is called instead. What the adapter fails or dies with
-                // leaves `start` as a defect before the processing fiber forks, as upstream's throw
-                // leaves `start` before `mailbox.start`, so the actor processes no event then
-                const devTools = options?.devTools
-                if (startSnapshot.status !== "done" && devTools !== undefined && devTools !== false) {
-                  const adapter = devTools === true ? devToolsAdapter : devTools
+                // An active actor propagates a devTools defect before its mailbox starts.
+                if (adapter !== undefined && adapter !== false) {
                   yield* Effect.orDie(Effect.suspend(() => adapter(actor)))
-                }
-                if (!goesOn) {
-                  return
                 }
                 if (!(yield* continueStartup)) {
                   return
