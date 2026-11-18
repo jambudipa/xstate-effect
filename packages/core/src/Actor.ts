@@ -1253,6 +1253,8 @@ const build = <
 
     // Processing status
     const processingStatus = yield* Ref.make<ProcessingStatus>(Types.ProcessingStatus.NotStarted)
+    // The first observed custom-start failure competes with the stop status claim.
+    const startupFailure = yield* Ref.make<Option.Option<unknown>>(Option.none())
     // Delayed registry writes check this at the registry's atomic update.
     const registrationAllowed = yield* Ref.make(true)
 
@@ -1981,7 +1983,18 @@ const build = <
                             Effect.provideService(ProcessingActors, [actor]),
                             Effect.provide(actorScopeLayer),
                             Scope.provide(lifetime),
-                            Effect.provideContext(services)
+                            Effect.provideContext(services),
+                            Effect.onExit((exit) => {
+                              if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+                                const error = Cause.squash(exit.cause)
+                                return Ref.update(startupFailure, (previous) =>
+                                  Ref.getUnsafe(processingStatus) === Types.ProcessingStatus.Running
+                                    ? Option.some(error)
+                                    : previous
+                                )
+                              }
+                              return Effect.void
+                            })
                           )
                         )),
                     })
@@ -1995,8 +2008,13 @@ const build = <
                     )
                     return yield* Effect.failCause(Cause.fromReasons<never>(interruptions))
                   }
+                  const failure = yield* Ref.get(startupFailure)
+                  if (Option.isNone(failure)) {
+                    // Stop claimed termination before this failure was observed.
+                    return false
+                  }
                   // Once the callback fails, stop must preserve its actor error through cleanup.
-                  yield* errorAtStart(startSnapshot, Cause.squash(startExit.cause))
+                  yield* errorAtStart(startSnapshot, failure.value)
                   yield* Ref.set(startupExitAfterClose, Option.some(Exit.void))
                   if (yield* Deferred.isDone(closed)) {
                     yield* Deferred.done(startup, Exit.void)
