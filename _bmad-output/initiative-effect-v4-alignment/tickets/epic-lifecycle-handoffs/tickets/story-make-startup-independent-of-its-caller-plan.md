@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 3
+review_loop_iteration: 4
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -120,8 +120,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the fifth repair, COV-1, COV-4 and P14 passed 152 tests; actor and CONC-2 passed 13; and the affected upstream files passed 156. Typecheck, build, targeted lint, Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes and 16 earlier probes passed on Effect 4.1.4 and 4.0.0; two new peer-floor probes used adapted dispatchers. The terminal devTools check preserves completed callback defects and cancels a callback still pending at actor closure.
 - After the follow-up repair, COV-1 passed 124 tests, P14 passed 16, actor and CONC-2 passed 13, and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes and 21 earlier probes passed on Effect 4.1.4 and 4.0.0. A terminal callback that is explicitly uninterruptible can delay owner closure until it finishes.
 - After the second follow-up repair, COV-1 and P14 passed 142 tests; actor and CONC-2 passed 13; and the affected upstream files passed 134. Typecheck, build, lint, Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. All 27 review probes passed on Effect 4.1.4 and 4.0.0. The failure-versus-stop probe used an adapted Effect 4.0.0 scheduler and preserved the original error at 25 sampled boundaries.
+- After the third follow-up repair, COV-1 passed 129 tests, P14 passed 16, actor and CONC-2 passed 13, and the affected upstream files passed 134. Build, typecheck, targeted lint, Effect diagnostics, docs audit and the settlement gate passed. All 30 review probes passed on Effect 4.1.4 and 4.0.0.
 
 ## Plan Change Log
+
+### 2026-11-18 — Stop-first outcome repair
+
+The fourth follow-up review exposed a race between the stop claim and a later custom-start failure. Repair the existing implementation incrementally. Preserve the earlier failure-first behavior, interruption causes, scope ownership and passing regressions.
+
+- Coordinate the stop claim and startup failure outcome so the first observed winner is stable. If stop claims termination before custom startup fails, keep the stop outcome and do not report that later failure as the actor error. If the startup failure wins first, preserve its original error through cleanup.
+- Add deterministic tests for both orders, including the interval before the stop interrupts the startup fiber. Re-run affected checks and peer-floor probes; refresh settlement certificates when source changes invalidate them.
 
 ### 2026-11-18 — Terminal startup closure repair
 
@@ -208,6 +216,15 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Fourth follow-up review pass
+
+- verdicts: 2 findings — high 1, medium 1, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A startup failure can replace a winning stop — a controlled scheduler observed stop claim `Stopped`, then released the failing startup; the final snapshot held that later error. The repair must preserve the first outcome.
+  - `[medium]` `[defer]` Owner closure delays emissions completion until child cleanup — carried: the prior latch probe established the changed timing and assigned its contract to stories 1.2 and 2.1. Emissions termination is outside this story.
+
+The user requires incremental repair of passing work, so no implementation commits are reverted.
 
 ### 2026-11-18 — Third follow-up review pass
 
