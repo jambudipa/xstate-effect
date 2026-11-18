@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-review
+status: in-progress
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 23
+review_loop_iteration: 24
 review_loop_limit: 25
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -166,6 +166,18 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Preserve error delivery and independent close ownership
+
+The follow-up review found that interrupting a held inspection can drop a child's committed startup error before it reaches a still-running parent. On Effect 4.0.0 and 4.1.4, `/tmp/effect-alignment-review-probes/child-error-inspection-parent-survives.mjs` (SHA-256 `1878008ecf185345a3e4414566ad3844f74c88e4be0e2c36f55c8efc4b492f30`) started the parent and child independently, held inspection of the child's error event, and let the parent stop the child. Both starts and the parent send returned; inspection was interrupted; the child retained its error; the active parent never received it. Without the child stop, the parent received the same error after inspection was released. The unchanged baseline also delivered the error after release in the stop case.
+
+- Preserve the parent error relay once the child error has committed, even if termination interrupts user inspection. The inspection must remain cancellable so existing termination checks do not hang. Deliver the original error exactly once when the parent remains able to receive it; preserve normal inspection order, interruption identity, and behavior when the parent itself stops. Do not detach the relay or hide an inspection defect.
+
+A separate local probe found that an actor-owned owner-close worker can pass its inherited closing marker to an independent fork. On both peers, `/tmp/effect-alignment-review-probes/owner-close-owned-fork-public-scope.mjs` (SHA-256 `63d1922108562d291bc14b88238a8132524f81f95b5fadf45c9b6184f3d1dace`) used a caller-created closeable child scope for the actor. The worker's owner finalizer forked an independent close of that scope. While the actor finalizer remained held, the independent close returned success because it inherited the actor's closing identity. Clearing that identity for the independent fork kept it pending until release. `/tmp/effect-alignment-review-probes/owner-close-owned-fork-cleared-constructor.mjs` (SHA-256 `803fe676a7e7a9c033122608a91ec9f8f096609f67e1c06663cbd587bb1801ec`) also kept the independent close pending when the helper constructor had no inherited actor markers; the actual actor-owned worker still completed and the external stop waited for cleanup.
+
+- Prevent an independent fork from borrowing an owner-close worker's actor-closing exemption. Preserve direct actor-owned re-entry by using actual worker identity and ownership, not inherited ancestry alone. Keep the witnessed older-copy boundary explicit; do not claim that an old actor understands the new worker identity. Preserve nested witnesses, application services, synchronous execution, supervisor closure, and both cleanup policies.
+- Clarify in the `makeStopRequest` JSDoc and reference that the worker invokes `actor.stop`. A request for a child can be accepted, but the worker exit contains the existing non-root stop defect and the child continues. Keep that existing behavior and its regression.
+- Add deterministic coverage for the live-parent error relay and the actual actor-owned worker's independent fork. Test interruption before and after relay commitment where relevant, both Effect peers, and the existing held-inspection and owner-close re-entry cases. Run the checks invalidated by source changes, regenerate the settlement certificate, and complete the package gates before another independent review.
 
 ### 2026-11-18 — Correct the scope-witness capture instructions
 
@@ -650,6 +662,19 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Owner scope follow-up review
+
+- verdicts: 2 findings — high 1, medium 1, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` Interrupting inspection can drop a committed child startup error before a live parent receives it — the paired peer probe above delivered the error in its control and lost it after the parent stopped the child; the baseline delivered it after inspection resumed. The plan now requires an exactly-once relay after cancellable inspection.
+  - `[medium]` `[patch]` `makeStopRequest` does not state the existing non-root stop restriction — the worker calls the child's public `stop`, whose defect is already covered by the request test. The plan requires the reference and JSDoc to explain acceptance and the failed worker exit for a child.
+
+### 2026-11-18 — Owner scope local verification
+
+- verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` An independent fork can inherit an actor-owned close worker's closing identity and return before actor cleanup — both Effect peers reproduced the early result using a caller-created closeable scope, and the cleared-context control waited for release. The plan now requires the actual worker identity to bound the exemption.
 
 ### 2026-11-18 — Stop namespace follow-up review
 
