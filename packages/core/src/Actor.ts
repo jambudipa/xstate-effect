@@ -714,7 +714,7 @@ interface ActorInternals {
   readonly lifetime: Scope.Scope
   /** The actor's processing status now. */
   readonly processingStatus: Effect.Effect<ProcessingStatus>
-  /** Released when an external stop must unblock this actor's startup wait. */
+  /** Released when stop must unblock this actor's startup wait. */
   readonly stopping: Deferred.Deferred<void>
   /** Stops the actor at once (the actor's `stop`). */
   readonly stop: Effect.Effect<void>
@@ -1202,7 +1202,7 @@ const build = <
     // Completed when the stop procedure has run, so a parent can wait for its child's stop
     const ended = yield* Deferred.make<void>()
 
-    // External stop releases a startup wait so the current macrostep can commit.
+    // Stop releases a startup wait so the current macrostep can commit.
     const stopping = yield* Deferred.make<void>()
 
     // The `on` listeners of each event type ("*" for every type), in the order they were added
@@ -1708,7 +1708,10 @@ const build = <
       }
       yield* Queue.shutdown(mailbox)
       yield* Ref.set(deferredEffects, Chunk.empty())
-      if (!inside) {
+      if (inside) {
+        // Let a re-entrant stop return to its caller before its startup wait is released.
+        yield* Effect.forkIn(Effect.andThen(Effect.yieldNow, Deferred.done(stopping, Exit.void)), lifetime)
+      } else {
         yield* Deferred.done(stopping, Exit.void)
       }
       if (previous === Types.ProcessingStatus.NotStarted) {
