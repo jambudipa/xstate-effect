@@ -62,7 +62,7 @@
  *   function, a cast or copied wrapper and a wrapper with a cast bound stay refused.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Chunk, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, HashMap, Inspectable, Option, Predicate, Result, Scheduler, Schema, Scope, Stream } from "effect"
+import { Cause, Chunk, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, HashMap, Inspectable, Logger, Option, Predicate, Result, Scheduler, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { ActorClass, allocateChild, buildChild, createSpawnFunction, restoreChild } from "../../src/Actor.js"
 import type * as ActorLogicModule from "../../src/ActorLogic.js"
@@ -1680,6 +1680,73 @@ describe("COV-1 actor-owned startup", () => {
       assert.strictEqual(observed.resource, 1)
       assert.strictEqual(observed.interruption, 1)
     }), { discard: true })
+  )
+
+  it.effect("[COV-1] [P0] termination reports defects in startup interruption cleanup", () =>
+    Effect.forEach([
+      { policy: "startup-first", termination: "stop", reporterDefects: false },
+      { policy: "startup-first", termination: "owner", reporterDefects: false },
+      { policy: "resource-first", termination: "stop", reporterDefects: false },
+      { policy: "resource-first", termination: "owner", reporterDefects: false },
+      { policy: "startup-first", termination: "stop", reporterDefects: true },
+      { policy: "startup-first", termination: "owner", reporterDefects: true },
+      { policy: "resource-first", termination: "stop", reporterDefects: true },
+      { policy: "resource-first", termination: "owner", reporterDefects: true },
+    ] satisfies ReadonlyArray<{
+      readonly policy: "startup-first" | "resource-first"
+      readonly termination: "stop" | "owner"
+      readonly reporterDefects: boolean
+    }>, ({ policy, termination, reporterDefects }) => {
+      const entries: Array<Logger.Options<unknown>> = []
+      const defect = new Error("startup interruption cleanup defect")
+      const reporterDefect = new Error("cleanup reporter defect")
+      return Effect.provide(
+        Effect.gen(function* () {
+          const owner = yield* Scope.make()
+          const observers = yield* Scope.make()
+          const entered = yield* Deferred.make<void>()
+          const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+            ...counterMembers,
+            startupCleanupOrder: policy,
+            transition: (snapshot, event: EventObject) =>
+              Effect.succeed(event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot),
+            start: () => Effect.andThen(
+              Deferred.succeed(entered, undefined),
+              Effect.onInterrupt(Effect.never, () => Effect.die(defect))
+            ),
+          })
+          const actor = yield* Scope.provide(createActor(logic), owner)
+          const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+          const reachedStartup = yield* waitForStartupLatch(entered)
+          const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+          const ending = yield* Effect.forkIn(
+            termination === "stop" ? actor.stop : Scope.close(owner, Exit.void),
+            observers,
+            { startImmediately: true }
+          )
+          const returned = yield* eventually(Effect.sync(() =>
+            starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined && ending.pollUnsafe() !== undefined))
+          const snapshot = yield* actor.getSnapshot
+          const reported = entries.some((entry) => entry.cause.reasons.some((reason) =>
+            Cause.isDieReason(reason) && reason.defect === defect
+          ))
+          yield* Fiber.interrupt(starting)
+          yield* Fiber.interrupt(sending)
+          yield* Fiber.interrupt(ending)
+          yield* Scope.close(owner, Exit.void)
+          yield* Scope.close(observers, Exit.void)
+
+          assert.isTrue(reachedStartup)
+          assert.isTrue(returned, policy + " " + termination + " releases all callers")
+          assert.isTrue(reported, policy + " " + termination + " reports the cleanup cause")
+          assert.notStrictEqual(snapshot.status, "error", "cleanup does not replace the actor outcome")
+        }),
+        Logger.layer([Logger.make((entry) => {
+          entries.push(entry)
+          if (reporterDefects) throw reporterDefect
+        })])
+      )
+    }, { discard: true })
   )
 
   it.effect("[COV-1] [P0] external stop cleanup defects do not strand a startup caller", () =>
