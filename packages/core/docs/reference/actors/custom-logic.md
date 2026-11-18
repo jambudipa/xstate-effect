@@ -323,7 +323,8 @@ import { Effect, Scope } from "effect"
 export const registerStopRequest = (actor: AnyActor, supervisor: Scope.Scope) =>
   Effect.gen(function* () {
     const stopRequest = yield* Scope.provide(makeStopRequest(actor), supervisor)
-    yield* Effect.addFinalizer(() => Effect.asVoid(stopRequest.request))
+    yield* Effect.addFinalizer(() => Effect.flatMap(stopRequest.request, (status) =>
+      status === "accepted" ? Effect.void : Effect.die("stop request unavailable")))
     return stopRequest
   })
 ```
