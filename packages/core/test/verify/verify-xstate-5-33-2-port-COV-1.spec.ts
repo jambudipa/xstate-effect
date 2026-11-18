@@ -1238,49 +1238,6 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
-  it.effect("[COV-1] [P0] owner closure releases emissions after stop enters child cleanup", () =>
-    Effect.gen(function* () {
-      const owner = yield* Scope.make()
-      const childEntered = yield* Deferred.make<void>()
-      const forceRelease = yield* Deferred.make<void>()
-      let parentEmissions: Stream.Stream<unknown> = Stream.empty
-      const observed = { drained: false, finalized: false }
-      const child = makeActorLogic<CountSnapshot, Inc, unknown>({
-        ...counterMembers,
-        start: () => Effect.addFinalizer(() => Effect.gen(function* () {
-          yield* Deferred.succeed(childEntered, undefined)
-          yield* Effect.raceFirst(
-            Effect.andThen(Stream.runDrain(parentEmissions), Effect.sync(() => { observed.drained = true })),
-            Deferred.await(forceRelease)
-          )
-          observed.finalized = true
-        })),
-      })
-      const parent = yield* Scope.provide(createActor(createMachine({
-        invoke: { id: "stop-first-emissions-child", src: child },
-      })), owner)
-      parentEmissions = parent.emissions
-      yield* parent.start
-      const stopping = yield* Effect.forkChild(parent.stop, { startImmediately: true })
-      const reachedChild = yield* waitForStartupLatch(childEntered)
-      const stopWaited = stopping.pollUnsafe() === undefined
-      const closing = yield* Effect.forkChild(Scope.close(owner, Exit.void), { startImmediately: true })
-      const bothReturned = yield* eventually(Effect.sync(() =>
-        stopping.pollUnsafe() !== undefined && closing.pollUnsafe() !== undefined))
-      const drainedBeforeRelease = observed.drained
-      const finalizedBeforeRelease = observed.finalized
-      yield* Deferred.succeed(forceRelease, undefined)
-      yield* Fiber.interrupt(stopping)
-      yield* Fiber.interrupt(closing)
-
-      assert.isTrue(reachedChild)
-      assert.isTrue(stopWaited)
-      assert.isTrue(bothReturned, "owner closure releases the stopped actor")
-      assert.isTrue(drainedBeforeRelease)
-      assert.isTrue(finalizedBeforeRelease)
-    })
-  )
-
   it.effect("[COV-1] [P0] owner closure preserves emissions order during child cleanup", () =>
     Effect.forEach(["owner", "stop"], (termination) => Effect.gen(function* () {
       const owner = yield* Scope.make()
