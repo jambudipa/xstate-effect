@@ -1981,25 +1981,27 @@ const build = <
                 }))
               }).pipe(
                 Effect.onExit((exit) => Effect.gen(function* () {
+                  let selfInterrupted = false
                   if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
                     const currentFiber = yield* Effect.fiberId
-                    if (exit.cause.reasons.some((reason) => Cause.isInterruptReason(reason) && reason.fiberId === currentFiber)) {
+                    selfInterrupted = exit.cause.reasons.some((reason) =>
+                      Cause.isInterruptReason(reason) && reason.fiberId === currentFiber)
+                    if (selfInterrupted) {
                       // External interruption can follow a self-interruption before this handler runs.
                       yield* Ref.set(startupExitAfterClose, Option.some(exit))
                     }
                   }
                   const selfFinishing = yield* Ref.get(startupFinishing)
-                  if (Exit.isFailure(exit) && !selfFinishing &&
-                    lifetime.state._tag !== "Closed" &&
-                    (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
-                    if (Cause.hasInterruptsOnly(exit.cause)) {
+                  if (Exit.isFailure(exit) && !selfFinishing && lifetime.state._tag !== "Closed") {
+                    const running = (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running
+                    if (Cause.hasInterruptsOnly(exit.cause) && (running || selfInterrupted)) {
                       // Preserve the original interruption even if cleanup defects.
                       yield* Ref.set(startupFinishing, true)
                       yield* Effect.ensuring(
                         Effect.andThen(stop, finish(true)),
                         Deferred.done(startup, exit)
                       )
-                    } else {
+                    } else if (running && !Cause.hasInterruptsOnly(exit.cause)) {
                       // A devTools defect leaves the actor active until an explicit stop.
                       // Its mailbox cannot start, so release the deliveries it cannot process.
                       yield* Queue.shutdown(mailbox)
