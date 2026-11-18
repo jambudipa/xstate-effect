@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 11
+review_loop_iteration: 12
 review_loop_limit: 15
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -145,6 +145,17 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Repair startup termination races and cleanup reporting
+
+The user requested full fidelity and authorized the cleanest architecture. Repair the verified findings incrementally. Preserve the startup-first default, the explicit resource-first policy, completed scope and re-entry repairs, captured services, interruption identity, cleanup-defect behavior, peer-floor support and all unaffected passing tests.
+
+- Arbitrate owner closure against startup failure at the actual claim. A failure observed only after lifetime closure must not publish an error snapshot. A failure observed before closure must retain its original outcome. Cover both orders.
+- In resource-first logic, permit actor-resource cleanup to proceed while a stop transition waits for startup interruption cleanup. Keep terminal publication and external waiters behind the transition and both cleanup paths. Document that opted-in stop transitions must tolerate resources closing while they run. Preserve completed macrostep order.
+- Preserve and report defects from a startup interruption finalizer when stop or owner closure wins. Do not replace the original actor error or discard the cleanup cause. Release waiters after cleanup and isolate any reporting failure.
+- When a send registers its waiter before the mailbox shuts down, do not release it before actor cleanup finishes if the offer later fails. Keep genuinely later stopped-actor sends and re-entrant sends on their existing paths.
+- A defective scheduler can fail the resource-first interruption helper before it signals startup, while a resource finalizer waits for that signal. Ensure a helper failure cannot strand the claimed finalizers or hide its cause. Do not detach actor work.
+- Add deterministic regressions for each verified finding. Check relevant stop, owner, failure and defect orders on Effect 4.0.0 and 4.1.4. Refresh settlement certificates when source changes invalidate them. Keep the explicitly documented cooperative self-interruption boundary and the carried self-stop deferral below.
 
 ### 2026-11-18 — Repair resource-first owner closure
 
@@ -351,6 +362,22 @@ Add deterministic regressions for each finding. Re-run only the affected checks,
 
 ## Review Triage Log
 
+### 2026-11-18 — Resource-first owner repair review
+
+- verdicts: 5 findings — high 5, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[defer]` Carried: a startup that stops itself and then waits can remain registered and strand callers — the same claim and route were recorded in the earlier review. The baseline also reproduces it; story 1.2 owns the remaining self-stop termination policy.
+  - `[high]` `[bad_plan]` Owner closure can publish a later startup failure — on Effect 4.0.0 and 4.1.4, an uninterruptible startup failed only after the lifetime entered closure, while resource cleanup was held. The actor published that error before closure finished. Preserve a failure observed before closure, but prevent later updates after closure wins.
+  - `[high]` `[bad_plan]` A resource-first stop transition can wait for startup cleanup that waits for actor resources — on both Effect versions, transition, startup and stop remained pending until the resource signal was released manually. Permit resource cleanup to progress while the opted-in transition is pending.
+  - `[high]` `[bad_plan]` A defective startup interruption finalizer can lose its defect — on both Effect versions and both cleanup policies, stop and startup returned without the defect, the snapshot did not contain it and the captured logger received no report. Preserve and report the cleanup cause.
+  - `[high]` `[bad_plan]` A registered send can return before cleanup when its mailbox offer loses to shutdown — an isolated instrumented build confirmed the waiter was registered before stop. The send then returned while the resource finalizer and stop remained pending. Preserve its cleanup barrier.
+
+### 2026-11-18 — Additional interruption-helper verification
+
+- verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A scheduler defect in the resource-first interruption helper can strand scope closure — on Effect 4.1.4 the helper faulted before interrupting startup, while a resource finalizer waited for that interruption. Startup and owner closure remained pending until the signal was supplied manually. The initial Effect 4.0.0 scheduler probe did not reach the same interleaving; adapt its scheduler for the peer-floor check.
+
 ### 2026-11-18 — Startup cleanup policy review
 
 - verdicts: 2 findings — high 2, medium 0, low 0, false 0, maybe-false 0
@@ -530,7 +557,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The resource-first policy passes its initial tests. Review found an owner-close handshake that still deadlocks; the current repair addresses it. A self-interruption handler that depends on resource cleanup must explicitly close its closeable child resource scope before waiting. The independent finalizer fork keeps its baseline timing and is deferred to story 5.2. The earlier built result below describes the first pass and is not the current status.
+**In progress:** Review found termination races, a resource-first transition cycle, a lost cleanup defect and an interruption-helper failure. The current repair addresses those findings. A self-interruption handler that depends on resource cleanup must explicitly close its closeable child resource scope before waiting. The independent finalizer fork keeps its baseline timing and is deferred to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
