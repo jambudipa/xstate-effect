@@ -2231,7 +2231,8 @@ describe("COV-1 actor-owned startup", () => {
         tasks.shift()?.()
         yield* Effect.yieldNow
       }
-      for (let step = 0; step < 5; step++) {
+      // Advance past the callback exit while the startup callers still wait.
+      for (let step = 0; step < 8; step++) {
         tasks.shift()?.()
         yield* Effect.yieldNow
       }
