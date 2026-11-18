@@ -1981,16 +1981,22 @@ const build = <
                 const adapter = devTools === true ? devToolsAdapter : devTools
                 if (!goesOn) {
                   if (startSnapshot.status !== "done" && adapter !== undefined && adapter !== false) {
-                    // Start a terminal adapter in the actor scope; closure cancels a pending callback.
-                    const callback = yield* Effect.forkIn(
-                      Effect.orDie(Effect.suspend(() => adapter(actor))),
+                    // Record an adapter exit before closure; closure cancels a pending callback.
+                    const outcome: { exit?: Exit.Exit<void> } = {}
+                    yield* Effect.forkIn(
+                      Effect.orDie(Effect.suspend(() => adapter(actor))).pipe(
+                        Effect.onExit((exit) => Effect.sync(() => {
+                          if (lifetime.state._tag !== "Closed") {
+                            outcome.exit = exit
+                          }
+                        }))
+                      ),
                       lifetime,
                       { startImmediately: true }
                     )
-                    const completed = callback.pollUnsafe()
                     yield* finishStartup
-                    if (completed !== undefined) {
-                      yield* completed
+                    if (outcome.exit !== undefined) {
+                      yield* outcome.exit
                     }
                   } else {
                     yield* finishStartup
