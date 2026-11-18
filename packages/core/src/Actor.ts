@@ -1091,11 +1091,14 @@ const build = <
       yield* Deferred.done(closed, Exit.void)
       yield* publishAfterClose
       const closingFiber = yield* Effect.fiberId
-      if (Option.exists(yield* Ref.get(startupFiber), (fiber) => fiber.id === closingFiber)) {
-        // Startup can close its own owner before it returns or interrupts itself.
+      const closingStartup = Option.exists(yield* Ref.get(startupFiber), (fiber) => fiber.id === closingFiber)
+      const finishing = yield* Ref.get(startupFinishing)
+      if (closingStartup && !finishing) {
+        // A worker closing its own owner must not continue outside its closed scope.
         yield* Ref.set(startupFinishing, true)
+        return yield* Effect.interrupt
       }
-      if (!(yield* Ref.get(startupFinishing))) {
+      if (!finishing) {
         yield* Deferred.done(startup, Exit.void)
       }
     }))
@@ -1637,6 +1640,12 @@ const build = <
       const inside = (yield* ProcessingActors).includes(actor)
       const previous = yield* Ref.getAndSet(processingStatus, Types.ProcessingStatus.Stopped)
       if (previous === Types.ProcessingStatus.Stopped) {
+        if (fromFinalizer && inside) {
+          const currentFiber = yield* Effect.fiberId
+          if (Option.exists(yield* Ref.get(startupFiber), (fiber) => fiber.id === currentFiber)) {
+            yield* finish(true)
+          }
+        }
         return
       }
       yield* Queue.shutdown(mailbox)
