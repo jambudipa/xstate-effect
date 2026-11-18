@@ -2037,7 +2037,17 @@ const build = <
                           return
                         }
                         const callback = yield* Effect.forkIn(
-                          Effect.orDie(Effect.suspend(() => ownerClosed() ? Effect.void : adapter(actor))),
+                          Effect.orDie(Effect.gen(function* () {
+                            const callbackId = yield* Effect.fiberId
+                            // A callback closing its own owner cannot continue after that close.
+                            yield* Scope.addFinalizer(enclosing, Effect.flatMap(
+                              Effect.fiberId,
+                              (closingId) => closingId === callbackId ? Effect.interrupt : Effect.void
+                            ))
+                            if (!ownerClosed()) {
+                              yield* Effect.suspend(() => adapter(actor))
+                            }
+                          })),
                           enclosing,
                           { startImmediately: true }
                         )
