@@ -2502,16 +2502,36 @@ describe("COV-1 actor-owned startup", () => {
   )
 
   it.effect("[COV-1] [P0] a startup fork defect cleans up and releases overlapping callers", () =>
-    Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
-      Effect.gen(function* () {
+    Effect.forEach([
+      { startupCleanupOrder: "startup-first", mode: "plain" },
+      { startupCleanupOrder: "resource-first", mode: "plain" },
+      { startupCleanupOrder: "startup-first", mode: "interrupted" },
+      { startupCleanupOrder: "resource-first", mode: "interrupted" },
+      { startupCleanupOrder: "startup-first", mode: "cleanup-defect" },
+      { startupCleanupOrder: "resource-first", mode: "cleanup-defect" },
+      { startupCleanupOrder: "startup-first", mode: "stop-first" },
+      { startupCleanupOrder: "resource-first", mode: "stop-first" },
+      { startupCleanupOrder: "startup-first", mode: "owner-reentry" },
+      { startupCleanupOrder: "resource-first", mode: "owner-reentry" },
+      { startupCleanupOrder: "startup-first", mode: "owner-concurrent" },
+      { startupCleanupOrder: "resource-first", mode: "owner-concurrent" },
+      { startupCleanupOrder: "startup-first", mode: "queued-defect" },
+      { startupCleanupOrder: "resource-first", mode: "queued-defect" },
+    ] as const, ({ startupCleanupOrder, mode }) => {
+      const entries: Array<Logger.Options<unknown>> = []
+      const cleanupDefect = new Error("startup fork cleanup defect")
+      return Effect.provide(Effect.gen(function* () {
         const owner = yield* Scope.make()
         const observers = yield* Scope.make()
         const resourceEntered = yield* Deferred.make<void>()
         const resourceRelease = yield* Deferred.make<void>()
+        const stopEntered = yield* Deferred.make<void>()
+        const stopRelease = yield* Deferred.make<void>()
         const defect = new Error("startup fork scheduler defect")
         const tasks: Array<() => void> = []
         let yielding = true
         let rejected = 0
+        let startupRan = false
         const scheduler: Scheduler.Scheduler = {
           executionMode: "async",
           shouldYield: () => yielding,
@@ -2519,6 +2539,7 @@ describe("COV-1 actor-owned startup", () => {
             scheduleTask: (task) => {
               if (!yielding) {
                 rejected += 1
+                if (mode === "queued-defect") tasks.push(task)
                 throw defect
               }
               tasks.push(task)
@@ -2531,14 +2552,23 @@ describe("COV-1 actor-owned startup", () => {
           startupCleanupOrder,
           getInitialSnapshot: () => Effect.gen(function* () {
             yield* Effect.addFinalizer(() => Effect.andThen(
-              Deferred.succeed(resourceEntered, undefined),
-              Deferred.await(resourceRelease)
+              Effect.andThen(Deferred.succeed(resourceEntered, undefined), Deferred.await(resourceRelease)),
+              mode === "cleanup-defect"
+                ? Effect.die(cleanupDefect)
+                : mode === "owner-reentry" ? Scope.close(owner, Exit.void) : Effect.void
             ))
             return { ...active(), count: 0 }
           }),
-          transition: (snapshot, event: EventObject) =>
-            Effect.succeed(event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot),
-          start: () => Effect.never,
+          transition: (snapshot, event: EventObject) => {
+            if (event.type !== "xstate.stop") return Effect.succeed(snapshot)
+            return Effect.andThen(
+              mode === "stop-first"
+                ? Effect.andThen(Deferred.succeed(stopEntered, undefined), Deferred.await(stopRelease))
+                : Effect.void,
+              Effect.succeed<CountSnapshot>({ ...snapshot, status: "stopped" })
+            )
+          },
+          start: () => Effect.sync(() => { startupRan = true }),
         })
         const actor = yield* Scope.provide(createActor(logic, { systemId: "failed-start-worker" }), owner)
         const first = yield* Effect.forkIn(
@@ -2557,16 +2587,39 @@ describe("COV-1 actor-owned startup", () => {
         }
         const claimed = sending !== undefined && tasks.length === 1
         const second = yield* Effect.forkIn(Effect.exit(actor.start), observers, { startImmediately: true })
+        const stopping = mode === "stop-first"
+          ? yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+          : undefined
+        const stopClaimed = mode !== "stop-first" || (yield* waitForStartupLatch(stopEntered))
         yielding = false
         tasks.shift()?.()
+        yield* Deferred.succeed(stopRelease, undefined)
         const reachedCleanup = yield* waitForStartupLatch(resourceEntered)
         const waited = first.pollUnsafe() === undefined && second.pollUnsafe() === undefined &&
           sending !== undefined && sending.pollUnsafe() === undefined
+        const closing = mode === "owner-concurrent"
+          ? yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+          : undefined
+        yield* settle
+        const ownerWaited = closing === undefined || closing.pollUnsafe() === undefined
+        const interrupter = mode === "interrupted"
+          ? yield* Effect.forkIn(Fiber.interrupt(first), observers, { startImmediately: true })
+          : undefined
+        const interrupted = mode !== "interrupted" ||
+          (yield* eventually(Effect.sync(() => interrupter?.pollUnsafe() !== undefined)))
+        const othersWaited = second.pollUnsafe() === undefined && sending?.pollUnsafe() === undefined
         yield* Deferred.succeed(resourceRelease, undefined)
         const returned = yield* eventually(Effect.sync(() =>
-          first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined && sending?.pollUnsafe() !== undefined))
+          first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined && sending?.pollUnsafe() !== undefined &&
+          (stopping === undefined || stopping.pollUnsafe() !== undefined) &&
+          (closing === undefined || closing.pollUnsafe() !== undefined)))
+        for (let step = 0; step < 1000 && tasks.length > 0; step++) tasks.shift()?.()
+        yield* settle
         const firstExit = first.pollUnsafe()
         const secondExit = second.pollUnsafe()
+        const reported = mode !== "cleanup-defect" || (yield* eventually(Effect.sync(() =>
+          entries.some((entry) => entry.cause.reasons.some((reason) =>
+            Cause.isDieReason(reason) && reason.defect === cleanupDefect)))))
         const snapshot = yield* actor.getSnapshot
         const registered = yield* actor.system.get("failed-start-worker")
         if (returned) {
@@ -2580,15 +2633,32 @@ describe("COV-1 actor-owned startup", () => {
           exit !== undefined && Exit.isSuccess(exit) && Exit.isFailure(exit.value) &&
           exit.value.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === defect)
         assert.isTrue(claimed, "the second start and send overlap the worker installation")
+        assert.isTrue(stopClaimed, "stop claims termination before the fork defect")
         assert.strictEqual(rejected, 1)
         assert.isTrue(reachedCleanup)
         assert.isTrue(waited, "both starts and the send wait for resource cleanup")
+        assert.isTrue(ownerWaited, "a concurrent owner waits for the actor cleanup")
+        assert.isFalse(startupRan, "a queued failed worker cannot start after cleanup")
+        assert.isTrue(interrupted, "the first caller remains interruptible during cleanup")
+        assert.isTrue(othersWaited, "interrupting the first caller does not release the other callers")
         assert.isTrue(returned)
-        assert.isTrue(hasDefect(firstExit), "the first start retains the scheduler defect")
-        assert.isTrue(hasDefect(secondExit), "the overlapping start shares the scheduler defect")
+        if (mode === "interrupted") {
+          assert.isTrue(firstExit !== undefined && Exit.isFailure(firstExit) && Cause.hasInterruptsOnly(firstExit.cause))
+        } else if (mode === "stop-first") {
+          assert.isTrue(firstExit !== undefined && Exit.isSuccess(firstExit) && Exit.isSuccess(firstExit.value))
+        } else {
+          assert.isTrue(hasDefect(firstExit), "the first start retains the scheduler defect")
+        }
+        if (mode === "stop-first") {
+          assert.isTrue(secondExit !== undefined && Exit.isSuccess(secondExit) && Exit.isSuccess(secondExit.value))
+        } else {
+          assert.isTrue(hasDefect(secondExit), "the overlapping start shares the scheduler defect")
+        }
+        assert.isTrue(reported, "a cleanup defect is reported")
         assert.isTrue(Option.isNone(registered))
         assert.strictEqual(snapshot.status, "stopped")
-      }), { discard: true })
+      }), Logger.layer([Logger.make((entry) => { entries.push(entry) })]))
+    }, { discard: true })
   )
 
   it.effect("[COV-1] [P0] owner closure between the startup claim and worker installation releases waiters", () =>
