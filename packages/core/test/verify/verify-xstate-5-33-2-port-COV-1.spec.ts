@@ -2060,7 +2060,7 @@ describe("COV-1 actor-owned startup", () => {
   )
 
   it.effect("[COV-1] [P0] startup callers share a cleanup defect after a custom start fails", () =>
-    Effect.gen(function* () {
+    Effect.forEach([false, true], (stopDuringCleanup) => Effect.gen(function* () {
       const owner = yield* Scope.make()
       const startupEntered = yield* Deferred.make<void>()
       const startupRelease = yield* Deferred.make<void>()
@@ -2092,28 +2092,39 @@ describe("COV-1 actor-owned startup", () => {
       const secondWaited = second.pollUnsafe() === undefined
       yield* Deferred.succeed(startupRelease, undefined)
       const reachedCleanup = yield* waitForStartupLatch(cleanupEntered)
+      const stopping = stopDuringCleanup ? yield* Effect.forkChild(actor.stop, { startImmediately: true }) : undefined
+      yield* settle
+      const stopWaited = stopping === undefined || stopping.pollUnsafe() === undefined
       const bothWaitedForCleanup = first.pollUnsafe() === undefined && second.pollUnsafe() === undefined
       const snapshot = yield* actor.getSnapshot
       yield* Deferred.succeed(cleanupRelease, undefined)
-      const bothReturned = yield* eventually(Effect.sync(() => first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined))
+      const bothReturned = yield* eventually(Effect.sync(() =>
+        first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined &&
+        (stopping === undefined || stopping.pollUnsafe() !== undefined)))
       const firstExit = first.pollUnsafe()
       const secondExit = second.pollUnsafe()
+      const stopExit = stopping?.pollUnsafe()
       yield* Fiber.interrupt(first)
       yield* Fiber.interrupt(second)
+      if (stopping !== undefined) {
+        yield* Fiber.interrupt(stopping)
+      }
       const ownerExit = yield* Effect.exit(Scope.close(owner, Exit.void))
 
       assert.isTrue(reachedStartup)
       assert.isTrue(secondWaited)
       assert.isTrue(reachedCleanup)
+      assert.isTrue(stopWaited)
       assert.isTrue(bothWaitedForCleanup)
       assert.isTrue(bothReturned)
       assert.isTrue(firstExit !== undefined && Exit.isFailure(firstExit) && Cause.squash(firstExit.cause) === defect)
       assert.isTrue(secondExit !== undefined && Exit.isFailure(secondExit) && Cause.squash(secondExit.cause) === defect)
+      assert.isTrue(!stopDuringCleanup || (stopExit !== undefined && Exit.isSuccess(stopExit)))
       assert.strictEqual(snapshot.status, "error")
       assert.strictEqual(Option.getOrUndefined(snapshot.error), error)
       assert.strictEqual(cleanup.count, 1)
       assert.isTrue(Exit.isSuccess(ownerExit))
-    })
+    }), { discard: true })
   )
 
   it.effect("[COV-1] [P0] a stop claim wins over a later startup failure", () =>
