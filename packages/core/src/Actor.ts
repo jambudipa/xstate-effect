@@ -2045,9 +2045,9 @@ const build = <
             if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
               yield* restore(Deferred.await(startupBarrier))
             }
-            // A stop that overtakes the barrier still owes this caller its cleanup.
+            // A stop that overtakes the barrier still owes this caller its scope cleanup.
             if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Stopped) {
-              yield* restore(Deferred.await(ended))
+              yield* restore(Deferred.await(closed))
             }
           })
           if (registered) {
