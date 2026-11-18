@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-review
+status: in-progress
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 22
+review_loop_iteration: 23
 review_loop_limit: 25
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -166,6 +166,17 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Isolate independent owner-close workers
+
+The independent review found that a close request created inside an actor finalizer can inherit the actor's closing identity. With `resource-first` cleanup, the independently supervised worker can then be mistaken for a re-entrant closer. On Effect 4.0.0 and 4.1.4, an explicit stop held the actor finalizer; the finalizer created the helper, and an outside observer requested the owner close. Before release, the request reported `accepted`, `claimed: true` and a successful worker exit while stop remained pending and the finalizer had not returned. The probe is `/tmp/effect-alignment-review-probes/owner-close-inherited-finalizer-context.mjs`, SHA-256 `403e81983f30e65de322f48ab113c93d53ed1dce7237ea5b2524d0b013685783`.
+
+The comparison `/tmp/effect-alignment-review-probes/owner-close-external-constructor.mjs`, SHA-256 `edfa302dd4dc53c3329641e57ad47014ce7065b800ba2419a0ca4c40ddf68a85`, creates the same request before the actor finalizer. With `resource-first`, its worker remains pending until that finalizer is released on both peers. Clearing the private actor context only around the helper's construction produces the same held result: `/tmp/effect-alignment-review-probes/owner-close-cleared-finalizer-context.mjs`, SHA-256 `4054c0a45a835196c872d6438d0175b4fa2ae369d3c0daa66c67e9ff9724b0b7`. On `startup-first`, both the inherited and clean-context controls return the owner-close worker early; story 1.2 retains that broader concurrent termination boundary.
+
+- Ensure an independently supervised owner-close request does not treat inherited actor processing or closing ancestry as proof that its worker is a re-entrant closer. Keep application services and the worker's actual exit intact. Do not add timing heuristics or detached work.
+- Preserve the documented, sequential actor-owned owner-close request, which can legitimately share the owner's lifetime. Do not blindly clear context if that causes the worker to wait for its own closure. Preserve the stop-request behavior, both cleanup policies, captured services, synchronous execution, scope safety checks and the existing order and defect regressions.
+- Add deterministic COV-1 coverage for the inherited-finalizer case and its external-constructor control. Verify the `resource-first` barrier before and after releasing cleanup. Include the actor-owned sequential request, concurrent owner and supervisor closure, both Effect peers and any new internal-folder coverage required by `docs/testing.md`. Record the distinct `startup-first` boundary without claiming it is repaired here.
+- Run the checks invalidated by the source change. Regenerate the settlement certificate and run the package gates before a fresh independent review. Keep the user's explicit owner-close and stop-request opt-ins unchanged.
 
 ### 2026-11-18 — Preserve the Actor namespace for stop requests
 
@@ -607,6 +618,13 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Stop namespace follow-up review
+
+- verdicts: 2 findings — high 1, medium 0, low 0, false 1, maybe-false 0
+- findings:
+  - `[false]` `[reject]` A resource-first stop deadlocks after startup's result is complete but a startup child is still cleaning up — `/tmp/effect-alignment-review-probes/resource-first-child-after-start.mjs` (SHA-256 `26d8c9d4eb6339467a147f0c8e92ead18e81958a3031be89d2a7291ea58902e1`) reproduced the stated precondition on both peers: both starts succeeded while the captured startup fiber and its child cleanup were pending. The later stop completed, closed the resource, and then let child cleanup return, without an external release.
+  - `[high]` `[bad_plan]` An independently supervised owner-close worker inherits a finalizer's closing identity and can report a successful claimed close before held actor cleanup — the inherited, external-constructor and cleared-context probes above reproduced and isolated the resource-first failure on both peers. The plan now requires correct worker classification while preserving actor-owned sequential requests.
 
 ### 2026-11-18 — Supervised stop request review
 
