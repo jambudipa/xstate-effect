@@ -1522,23 +1522,14 @@ const build = <
             if (finalizers === undefined) return Effect.void
             const request = Effect.gen(function* () {
               const startupHandle = yield* Ref.get(startupFiber)
-              if (Option.isNone(startupHandle) || startupHandle.value.id === fiber ||
-                (yield* Deferred.isDone(startup))) {
-                return Option.none<Fiber.Fiber<void>>()
+              if (Option.isSome(startupHandle) && startupHandle.value.id !== fiber &&
+                !(yield* Deferred.isDone(startup))) {
+                // Request interruption now; the child scope waits for the worker later.
+                yield* Effect.sync(() => startupHandle.value.interruptUnsafe(fiber))
               }
-              const interrupting = yield* Effect.forkChild(
-                Fiber.interruptAs(startupHandle.value, fiber),
-                { startImmediately: true }
-              )
-              return Option.some(interrupting)
             })
-            // Run the claimed finalizers even if setting up interruption defects.
-            return Effect.asVoid(Effect.onExit(request, (setupExit) => Effect.ensuring(
-              finalizers,
-              Exit.isSuccess(setupExit)
-                ? Option.match(setupExit.value, { onNone: () => Effect.void, onSome: Fiber.join })
-                : Effect.void
-            )))
+            // Run the claimed finalizers even if requesting interruption defects.
+            return Effect.onExit(request, () => finalizers)
           })
           : Scope.close(lifetime, exit)
         yield* close.pipe(
@@ -1802,18 +1793,15 @@ const build = <
         )
         : Effect.void
       if (resourceFirst && Option.isSome(startupHandle) && !(yield* Deferred.isDone(startup))) {
-        // The helper stays owned by this stop while resources close in the actor scope.
         const interruptor = yield* Effect.fiberId
-        const interrupting = yield* Effect.forkChild(
-          Fiber.interruptAs(startupHandle.value, interruptor),
-          { startImmediately: true }
+        // Send the request before cleanup without scheduling a separate helper.
+        yield* Effect.onExit(
+          Effect.sync(() => startupHandle.value.interruptUnsafe(interruptor)),
+          () => Effect.onExit(
+            interruptProcessing,
+            () => Effect.ensuring(finish(true), Effect.asVoid(Fiber.await(startupHandle.value)))
+          )
         )
-        yield* interruptProcessing
-        const finishExit = yield* Effect.exit(finish(true))
-        yield* Fiber.await(interrupting)
-        if (Exit.isFailure(finishExit)) {
-          return yield* Effect.failCause(finishExit.cause)
-        }
       } else {
         // The default order waits for startup cleanup before closing resources.
         yield* Option.match(startupHandle, { onNone: () => Effect.void, onSome: Fiber.interrupt })
