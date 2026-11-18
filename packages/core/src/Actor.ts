@@ -1845,9 +1845,23 @@ const build = <
                 // the snapshot is active (upstream `start`: `_register`, then `_set`). Another actor
                 // that took the systemId since creation is a defect, as upstream's `_set` throws from
                 // `start`; a parent that starts this actor turns it into its own error (SD-4)
-                yield* system.register(sessionId, actor)
-                if (Option.isSome(systemId) && startSnapshot.status === "active") {
-                  yield* Effect.orDie(system._set(systemId.value, actor))
+                yield* Effect.ensuring(
+                  Effect.gen(function* () {
+                    yield* system.register(sessionId, actor)
+                    if (!scopeClosed() && (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running &&
+                      Option.isSome(systemId) && startSnapshot.status === "active") {
+                      yield* Effect.orDie(system._set(systemId.value, actor))
+                    }
+                  }),
+                  Effect.gen(function* () {
+                    // Stop may unregister before an in-flight registration completes.
+                    if (scopeClosed() || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
+                      yield* system.unregister(actor)
+                    }
+                  })
+                )
+                if (!(yield* continueStartup)) {
+                  return
                 }
 
                 // A child that syncs its snapshot relays each active snapshot it publishes from now
