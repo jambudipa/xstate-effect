@@ -60,9 +60,10 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R42 | Pending | Pending |
 | R43 | Pending | Pending |
 | R44 | Pending | Pending |
-| R45 | Pending | Pending |
+| R45 | Pending | Preliminary CI floor review recorded below; the final API and build checks remain pending. |
 | R46 | Pending | Pending |
 
 ## Notes
 
 - Decision: 2026-11-17 — Provide measured optional diagnostics is the tracer; graph and final gate stories follow because they verify the completed runtime.
+- Evidence: 2026-11-18 — The current CI workflow installs the frozen lockfile and runs `pnpm check` plus coverage on Node 22 and 24. The manifest pins Effect 4.1.4 for development and declares peer `^4.0.0`; the workflow does not install or test Effect 4.0.0. A peer-floor smoke job is warranted to catch source or runtime use of an API absent at the declared floor. It should use an isolated install, compile the source and exercise the changed runtime paths without changing the committed development pin or lockfile. The workflow blob was `81a97d640d7da02aee07a59ffcd1ee24e7f7aa4e`, the manifest blob was `6c10e535309ec8afd9b7ed4687d8081b033cc335`, and the lockfile blob was `769ab1d2b9461bf4ce1882b149d141eb63800d8f`. The diagnostics story must select and verify the final job after the runtime stories.
