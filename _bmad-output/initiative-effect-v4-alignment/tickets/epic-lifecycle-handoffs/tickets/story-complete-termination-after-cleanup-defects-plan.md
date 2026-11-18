@@ -14,4 +14,6 @@ The current build emits the initial done snapshot and completes `changes` before
 
 The remaining cleanup work is independently reproduced: defective cleanup leaves stop and early and late readers pending; concurrent stops do not share the cleanup barrier; a child can deadlock against a parent waiting for its stop; done and error notifications can precede cleanup. No implementation was changed in this run.
 
+The startup review also reproduced a pre-existing self-interruption cycle. A startup interruption handler can wait for an actor-scope finalizer without initiating scope closure. Closing that scope inside the handler resolves the probe and preserves its interruption-only exit. Review the broader termination policy with the evidence in the [startup plan](story-make-startup-independent-of-its-caller-plan.md).
+
 Resolve whether an initial done snapshot and its stream completion wait for cleanup. Then clear this block, record the decision in the ticket, and resume planning. Preserve the completed startup work and its checks.

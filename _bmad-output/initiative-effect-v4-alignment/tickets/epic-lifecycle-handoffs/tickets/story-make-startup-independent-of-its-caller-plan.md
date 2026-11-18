@@ -11,8 +11,8 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 10
-review_loop_limit: 10
+review_loop_iteration: 11
+review_loop_limit: 15
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -58,6 +58,13 @@ deferred:
       The baseline and current builds both return that start while the finalizer is held. The public start contract says an already started or stopped actor is a no-op. Effect 4.0.0 and 4.1.4 expose no supported distinction between this fork and raced finalizer re-entry. Story 5.2 owns the broader fork-ownership review; reassess whether an independent owner can wait without deadlocking re-entry.
     location: >-
       packages/core/src/Actor.ts:1888
+    severity: high
+  - summary: >-
+      Self-interrupted startup can wait on an actor-scope finalizer without initiating scope closure.
+    evidence: |-
+      The baseline and resource-first builds both leave startup pending when its interruption handler waits for an actor-scope finalizer. Closing the actor scope inside the handler before that wait releases the resource, unregisters the actor and preserves the interruption-only result on Effect 4.0.0 and 4.1.4. Story 1.2 owns the remaining termination policy review.
+    location: >-
+      packages/core/src/Actor.ts:2049
     severity: high
 ---
 
@@ -138,6 +145,14 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Repair resource-first owner closure
+
+The user directed, "Unblock the startup story," and then, "Full fidelity. do whatever is best for the cleanest architecture." Continue the repair and review loop without discarding passing work.
+
+- When owner closure begins for resource-first startup, request startup interruption before running actor resource finalizers. A resource finalizer may wait for the interruption handler while that handler waits for the finalizer to start. Keep startup, send and closure waiters pending until both finish. Handle owner closure invoked by the startup fiber without making it await itself.
+- Preserve the startup-first default, cleanup-defect reporting, terminal outcomes, captured services, macrostep order, actor ownership and the Effect 4.0.0 peer floor. Add deterministic tests for the resource/interruption handshake on owner closure and explicit stop.
+- A self-interruption handler that waits for an actor-scope finalizer must initiate closure of that scope before waiting. Document this cooperative boundary for resource-first logic and test it on both Effect versions, including the interruption-only exit. Without that signal the same cycle exists on the baseline and is deferred to story 1.2; do not claim the policy detects it automatically.
 
 ### 2026-11-18 — Add an opt-in startup cleanup policy
 
@@ -332,6 +347,13 @@ Add deterministic regressions for each finding. Re-run only the affected checks,
 
 ## Review Triage Log
 
+### 2026-11-18 — Startup cleanup policy review
+
+- verdicts: 2 findings — high 2, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A resource-first owner close can wait for a resource that waits for startup interruption — the owner-close probe left resource cleanup, startup and closure pending. The same handshake completed under explicit stop on Effect 4.0.0 and 4.1.4. Request interruption before resource finalizers on owner closure.
+  - `[high]` `[defer]` A self-interruption handler can wait for actor resource cleanup without initiating scope closure — the baseline and opt-in builds both remain pending. Explicitly closing the actor scope inside the handler completed cleanup, unregistered the actor and retained an interruption-only start result on Effect 4.0.0 and 4.1.4. Document and test the cooperative boundary; story 1.2 owns the broader termination policy.
+
 ### 2026-11-18 — Fourth extended review pass
 
 - verdicts: 2 findings — high 2, medium 0, low 0, false 0, maybe-false 0
@@ -504,7 +526,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The subscriber owner-close repair passes. The resource-only startup cleanup regression still fails; COV-1 reports 142 passes and one failure. An explicit opt-in policy is planned for the dependency cycle. The independent finalizer fork keeps its baseline timing and is deferred to story 5.2. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The resource-first policy passes its initial tests. Review found an owner-close handshake that still deadlocks; the current repair addresses it. A self-interruption handler that depends on actor-scope cleanup must explicitly close that scope before waiting. The independent finalizer fork keeps its baseline timing and is deferred to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
