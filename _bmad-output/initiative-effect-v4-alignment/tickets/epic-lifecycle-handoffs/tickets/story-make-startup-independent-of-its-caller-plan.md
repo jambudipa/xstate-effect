@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-review
+status: built
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -13,7 +13,7 @@ review_source: pinned
 lenses_ran: [quick]
 review_loop_iteration: 25
 review_loop_limit: 25
-followup_review_recommended: true
+followup_review_recommended: false
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
 deferred:
@@ -1042,26 +1042,21 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The owner chose an opt-in stop request for cyclic finalizers. The implementation and verification are recorded above. A fresh independent review remains required. Existing unmarked raced stop calls remain outside the opt-in contract.
+The actor owns one startup operation and shares its outcome with overlapping callers. Startup, stop, owner closure, child re-entry and mailbox installation coordinate through the actor lifetime. Construction cleanup revokes registration when its owner closes or the creator is interrupted. Matching package copies share the private registration guard.
 
-**Earlier blocked:** An owner decision is pending on cyclic stop requests. A context-cleared finalizer can await its own raced stop and leave startup pending. Independent stops must also wait for terminal callback cleanup. On both Effect peers, the same stop can begin before the finalizer decides which dependency to await. Supported fiber APIs do not expose that later decision. The actor source remains unchanged while the decision is pending. The terminal callback repair still needs an independent review.
+Changed areas:
+- `packages/core/src/Actor.ts`, `ActorLogic.ts`, `ActorSystem.ts` and `internal/` — startup, closure, construction and registration handoffs.
+- `packages/core/src/OwnerClose.ts`, `Errors.ts` and `index.ts` — the user-selected owner-close and stop-request interfaces.
+- `packages/core/test/verify/` — deterministic lifecycle, cross-copy, API and compatibility regressions.
+- `packages/core/docs/reference/`, `scripts/` and `test/settlement/certificate.ts` — public guidance, a diagnostic reproduction and the regenerated certificate.
+- The initiative architecture, tickets, this plan and the startup ATDD checklist — decisions, deferred work and verification records. `.worktreeinclude` preserves the project instructions in future worktrees.
 
-**Earlier in progress:** The terminal callback overlap repair requires independent review. The opted-in owner-close request implements the user-selected boundary. An unmarked raced `Scope.close` remains unsupported. The startup-first resource dependency, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork and cross-copy stop remain assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
+The final review reported one high finding, which was patched in `10f99157` with regression `30b76de0`. A separate mixed-version probe found one high pre-existing issue, deferred to story 5.1. This pass rejected no findings. Earlier review verdicts and deferred items remain in the triage log and frontmatter.
 
-The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
+Follow-up review recommended: false. This follow-up pass patched one high finding, zero medium findings and zero low findings. Both Effect peers passed the matching-copy probe, and the older-copy limitation is verified and recorded. No specific unverified risk remains for the shared-symbol patch.
 
-Changed files:
-- `packages/core/src/Actor.ts` — startup, scope and mailbox handoffs.
-- `packages/core/src/ActorSystem.ts` and `packages/core/src/internal/delivery.ts` — private registration guard and safe removal.
-- `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` and `packages/core/test/verify/verify-xstate-5-33-2-port-COV-4.spec.ts` — deterministic lifecycle and guard regressions.
-- `packages/core/test/settlement/certificate.ts` — regenerated settlement certificates.
-- The startup ATDD checklist and this plan — test and review records.
-- `.worktreeinclude` — copies the root project instructions into future worktrees.
+Verification: `pnpm check` passed, including Effect diagnostics on 349 files, TypeScript, build, settlement and 14 bin tests. `pnpm test:coverage --maxWorkers=2` passed 4,041 tests in 160 files with 98.37% line and 95.30% branch coverage. The affected upstream files passed 134 tests. The documentation audit passed. The isolated Effect 4.0.0 source build and matching-copy probe passed; the same probe passed on Effect 4.1.4. The COV-1, COV-4, CONC-2 and P14 tests all ran in the full coverage gate.
 
-The sixth review patched two high findings and deferred one high pre-existing finding. The plan also carries one earlier high pre-existing finding. No finding in this pass was rejected. Both deferred findings are inputs to story 1.2.
+Residual risks: the startup-first resource dependency, defective-finalizer send and cooperative self-interruption cases remain with story 1.2. The independent finalizer fork and cross-copy stop remain with story 5.2. Story 5.1 owns the pre-existing older-parent registration race. Unmarked raced stop or owner-close calls remain outside the user-selected opt-in boundaries. A witnessed older actor cannot identify the new owner-close worker fiber.
 
-Follow-up review is recommended: true. This pass patched two high findings, zero medium findings and zero low findings. A fresh review should check terminal adapter completion during scope closure and registration after invalid sibling stops. The lifecycle epic review will also check both deferred termination defects after story 1.2.
-
-Verification after the final patches: COV-1 passed 122 tests; the affected actor, CONC-2, COV-4 and P14 files passed 45; and the affected upstream files passed 156. Typecheck, build, targeted lint, docs audit and the settlement gate passed. An isolated Effect 4.0.0 source build and six affected runtime probes passed. The full `pnpm check` and `pnpm test:coverage` remain the final gates after the runtime stories.
-
-Residual risks: the two deferred termination defects remain until story 1.2, and the final two patches have not received a fresh independent review.
+The `bmad-testarch-automate` preflight could not classify this Vitest-only library. Its existing COV regressions and package gates provide the test evidence above.
