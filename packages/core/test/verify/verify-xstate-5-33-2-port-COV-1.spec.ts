@@ -1010,6 +1010,83 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] stop closes resources needed by startup interruption cleanup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const interruptEntered = yield* Deferred.make<void>()
+      const resourceEntered = yield* Deferred.make<void>()
+      const resourceRelease = yield* Deferred.make<void>()
+      const resourceClosed = yield* Deferred.make<void>()
+      const observed = { resource: false, interruption: false, earlyReturn: false }
+      const recordReturn = Effect.sync(() => {
+        if (!observed.resource || !observed.interruption) observed.earlyReturn = true
+      })
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) =>
+          Effect.succeed(event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot),
+        start: () => Effect.gen(function* () {
+          const lifetime = yield* Scope.Scope
+          yield* Scope.addFinalizer(lifetime, Effect.gen(function* () {
+            yield* Deferred.succeed(resourceEntered, undefined)
+            yield* Deferred.await(resourceRelease)
+            observed.resource = true
+            yield* Deferred.succeed(resourceClosed, undefined)
+          }))
+          yield* Deferred.succeed(startupEntered, undefined)
+          return yield* Effect.onInterrupt(Effect.never, () => Effect.gen(function* () {
+            yield* Deferred.succeed(interruptEntered, undefined)
+            yield* Deferred.await(resourceClosed)
+            observed.interruption = true
+          }))
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "startup-resource-cycle" }), owner)
+      const starting = yield* Effect.forkIn(Effect.ensuring(actor.start, recordReturn), observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const sending = yield* Effect.forkIn(
+        Effect.ensuring(actor.send({ type: "INC" }), recordReturn),
+        observers,
+        { startImmediately: true }
+      )
+      yield* settle
+      const waitedForStartup = starting.pollUnsafe() === undefined && sending.pollUnsafe() === undefined
+      const stopping = yield* Effect.forkIn(Effect.ensuring(actor.stop, recordReturn), observers, { startImmediately: true })
+      const reachedInterrupt = yield* waitForStartupLatch(interruptEntered)
+      const reachedResource = yield* eventually(Deferred.isDone(resourceEntered))
+      const waitedForCleanup = starting.pollUnsafe() === undefined && sending.pollUnsafe() === undefined &&
+        stopping.pollUnsafe() === undefined
+      yield* Deferred.succeed(resourceRelease, undefined)
+      if (!reachedResource) {
+        // Release the old cycle so a failing assertion does not leave a live fiber.
+        yield* Deferred.succeed(resourceClosed, undefined)
+      }
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined && stopping.pollUnsafe() !== undefined))
+      const snapshot = yield* actor.getSnapshot
+      const registration = yield* actor.system.get("startup-resource-cycle")
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(sending)
+      yield* Fiber.interrupt(stopping)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(waitedForStartup)
+      assert.isTrue(reachedInterrupt)
+      assert.isTrue(reachedResource, "actor-scope cleanup starts without a manual release")
+      assert.isTrue(waitedForCleanup)
+      assert.isTrue(returned)
+      assert.isTrue(observed.resource)
+      assert.isTrue(observed.interruption)
+      assert.isFalse(observed.earlyReturn, "external callers return after both finalizers")
+      assert.isTrue(Option.isNone(registration))
+      assert.strictEqual(snapshot.status, "stopped")
+    })
+  )
+
   it.effect("[COV-1] [P0] external stop cleanup defects do not strand a startup caller", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
