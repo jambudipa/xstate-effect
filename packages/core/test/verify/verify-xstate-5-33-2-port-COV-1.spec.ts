@@ -1010,6 +1010,34 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] external stop cleanup defects do not strand a startup caller", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.die("external stop cleanup defect"))
+          yield* Deferred.succeed(entered, undefined)
+          yield* Effect.never
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const starting = yield* Effect.forkIn(actor.start, owner, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(entered)
+      const stopping = yield* Effect.forkChild(Effect.exit(actor.stop), { startImmediately: true })
+      const stopReturned = yield* eventually(Effect.sync(() => stopping.pollUnsafe() !== undefined))
+      const startReturned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const startExit = starting.pollUnsafe()
+      yield* Effect.exit(Scope.close(owner, Exit.void))
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(stopReturned)
+      assert.isTrue(startReturned, "the cleanup defect does not strand startup")
+      assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit))
+    })
+  )
+
   it.effect("[COV-1] [P0] AC-4 closing the owner scope cancels startup and unregisters the actor", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
