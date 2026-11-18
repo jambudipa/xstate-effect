@@ -290,6 +290,47 @@ export const requestOwnerClose = Effect.scoped(Effect.gen(function* () {
 }))
 ```
 
+## makeStopRequest
+
+`makeStopRequest(actor)` starts one stop worker in the current Effect scope. Use a supervisor
+that outlives the actor finalizer that requests the stop. The constructor rejects a supervisor
+inside the actor's enclosing scope. It also rejects an actor from another installed package copy,
+because it cannot inspect that actor's scope. Both cases fail with
+`Errors.StopRequestSupervisorError`. The application must avoid other scope dependencies that
+the constructor cannot inspect.
+
+`request` returns `"accepted"` when the worker accepts the request, or `"unavailable"` when the
+worker ends first. Repeated requests return the same result. Acceptance does not mean that stop
+or cleanup has completed. A finalizer in the actor's cleanup cycle can await `request`, but it
+must return without awaiting `completion`.
+
+`completion` returns the worker's actual `Exit` after its child cleanup. It includes the worker's
+defect or interruption. It does not report the result of a competing stop. Observe it outside the
+cleanup cycle. Closing the supervisor can interrupt its worker; the supervisor must stay alive
+through the request and any cleanup that the application needs to observe. The worker keeps
+application services and uses an independent scheduler with the creator's execution mode.
+The worker reports only the exit that `actor.stop` gives it. If that stop remains pending after a
+cleanup defect, `completion` remains pending too. If that stop returns success, `completion`
+does not reconstruct a defect that the stop did not report.
+
+The helper is opt-in. An unmarked `actor.stop` raced from a context-cleared finalizer can still
+wait for that finalizer. Ordinary independent `actor.stop` calls retain their cleanup barrier.
+
+```ts
+import { makeStopRequest, type AnyActor } from "@jambudipa/xstate-effect"
+import { Effect, Scope } from "effect"
+
+export const registerStopRequest = (actor: AnyActor, supervisor: Scope.Scope) =>
+  Effect.gen(function* () {
+    const stopRequest = yield* Scope.provide(makeStopRequest(actor), supervisor)
+    yield* Effect.addFinalizer(() => Effect.asVoid(stopRequest.request))
+    return stopRequest
+  })
+```
+
+Register this finalizer in the scope that needs the request. Give it an independent supervisor.
+An observer outside that finalizer can await `stopRequest.completion` after the finalizer returns.
+
 ## Type helpers
 
 The root name `ActorLogic` is also the namespace of the module, so the helpers resolve from the

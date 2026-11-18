@@ -33,6 +33,7 @@ also exports with `export type`.
 | [`InvalidPersistedSnapshotError`](#invalidpersistedsnapshoterror) | `InvalidPersistedSnapshotError` | yes | a restored actor's error, with `validateSnapshot` |
 | [`StartError`](#starterror) | `StartError` | yes | the failure type of a custom logic's `start` |
 | [`OwnerCloseSupervisorError`](#ownerclosesupervisorerror) | `OwnerCloseSupervisorError` | yes | a failure of `makeOwnerCloseRequest` with an unsafe supervisor |
+| [`StopRequestSupervisorError`](#stoprequestsupervisorerror) | `StopRequestSupervisorError` | yes | a failure of `makeStopRequest` with an unsafe supervisor or unknown actor scope |
 | [`InvokeError`](#actionerror-invokeerror-and-delayerror) | `InvokeError` | yes | never: no function raises it |
 | [`DelayError`](#actionerror-invokeerror-and-delayerror) | `DelayError` | yes | never: no function raises it |
 | [`AgentSpawnError`](#agent-settlement-errors) | `AgentSpawnError` | yes | a spawning actor's error |
@@ -44,7 +45,7 @@ also exports with `export type`.
 
 | Type | Definition |
 | --- | --- |
-| [`XStateError`](#xstateerror) | The established union of sixteen error classes. It excludes `OwnerCloseSupervisorError`. |
+| [`XStateError`](#xstateerror) | The established union of sixteen error classes. It excludes `OwnerCloseSupervisorError` and `StopRequestSupervisorError`. |
 
 ### Other error classes
 
@@ -280,6 +281,17 @@ path includes a parallel scope. Use `Errors.OwnerCloseSupervisorError` for the c
 existing exhaustive handlers for that union remain valid. See
 [Owner close requests](./actors/custom-logic.md#makeownercloserequest).
 
+## StopRequestSupervisorError
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `message` | `string` | The text of the failure. |
+
+**Raised by:** `makeStopRequest` when its supervisor is inside the actor's enclosing scope,
+or when this package copy cannot inspect the actor's scope. Use `Errors.StopRequestSupervisorError`
+for the class, or import `StopRequestSupervisorError` as a root type. It is separate from
+`XStateError`. See [Stop requests](./actors/custom-logic.md#makestoprequest).
+
 ## ActionError, InvokeError and DelayError
 
 | Class | Fields |
@@ -375,7 +387,7 @@ export type XStateErrorShape =
 ```
 
 `XStateError` does not hold `MachineDefinitionError`, `EventAssertionError`, or the separately
-exported `OwnerCloseSupervisorError`.
+exported `OwnerCloseSupervisorError` and `StopRequestSupervisorError`.
 
 ## TraversalLimitError
 
