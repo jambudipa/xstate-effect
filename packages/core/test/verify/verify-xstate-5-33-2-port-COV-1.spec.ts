@@ -3052,10 +3052,14 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
-  it.effect("[COV-1] [P0] a captured finalizer re-enters its own actor during owner closure", () =>
-    Effect.gen(function* () {
+  it.effect("[COV-1] [P0] a captured finalizer re-enters its own actor during cleanup", () =>
+    Effect.forEach(["owner", "stop"], (termination) => Effect.gen(function* () {
       const owner = yield* Scope.make()
       const observers = yield* Scope.make()
+      const unrelatedOwner = yield* Scope.make()
+      const unrelatedEntered = yield* Deferred.make<void>()
+      const unrelatedRelease = yield* Deferred.make<void>()
+      const unrelatedContinued = yield* Deferred.make<void>()
       const nestedStarted = yield* Deferred.make<void>()
       const finalizerEntered = yield* Deferred.make<void>()
       const reentered = yield* Deferred.make<void>()
@@ -3066,6 +3070,13 @@ describe("COV-1 actor-owned startup", () => {
       const restartReady = yield* Deferred.make<Effect.Effect<void>>()
       const messages: Array<string> = []
       const observed = { finalizers: 0 }
+      const unrelatedLogic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(Deferred.succeed(unrelatedEntered, undefined), Deferred.await(unrelatedRelease)),
+      })
+      const unrelated = yield* Scope.provide(createActor(unrelatedLogic), unrelatedOwner)
+      const unrelatedStarting = yield* Effect.forkIn(unrelated.start, observers, { startImmediately: true })
+      const unrelatedReached = yield* waitForStartupLatch(unrelatedEntered)
       const outerLogic = makeActorLogic<CountSnapshot, Inc, unknown>({
         ...counterMembers,
         start: () => Effect.gen(function* () {
@@ -3080,6 +3091,8 @@ describe("COV-1 actor-owned startup", () => {
                   const mailbox = yield* Mailbox
                   mailbox.sent.push("captured service")
                   yield* Deferred.succeed(finalizerEntered, undefined)
+                  yield* unrelated.start
+                  yield* Deferred.succeed(unrelatedContinued, undefined)
                   const restart = yield* Deferred.await(restartReady)
                   yield* Effect.interruptible(restart)
                   yield* Deferred.succeed(reentered, undefined)
@@ -3099,6 +3112,7 @@ describe("COV-1 actor-owned startup", () => {
             yield* Deferred.await(nestedStarted)
             const sending = yield* Effect.forkIn(nested.send({ type: "INC" }), observers, { startImmediately: true })
             yield* Deferred.succeed(nestedSendReady, sending)
+            yield* (termination === "owner" ? Scope.close(nestedOwner, Exit.void) : nested.stop)
             yield* Scope.close(nestedOwner, Exit.void)
             yield* Deferred.succeed(nestedClosed, undefined)
           }))
@@ -3108,6 +3122,9 @@ describe("COV-1 actor-owned startup", () => {
       yield* outer.start
       const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
       const reachedFinalizer = yield* waitForStartupLatch(finalizerEntered)
+      yield* settle
+      const unrelatedWaited = !(yield* Deferred.isDone(unrelatedContinued)) && unrelatedStarting.pollUnsafe() === undefined
+      yield* Deferred.succeed(unrelatedRelease, undefined)
       const restarted = yield* eventually(Deferred.isDone(reentered))
       const restart = yield* Deferred.await(restartReady)
       const external = yield* Effect.forkIn(restart, observers, { startImmediately: true })
@@ -3128,16 +3145,20 @@ describe("COV-1 actor-owned startup", () => {
       yield* Fiber.interrupt(starting)
       yield* Fiber.interrupt(sending)
       yield* Fiber.interrupt(external)
+      yield* Fiber.interrupt(unrelatedStarting)
+      yield* Scope.close(unrelatedOwner, Exit.void)
       yield* Scope.close(observers, Exit.void)
 
+      assert.isTrue(unrelatedReached)
       assert.isTrue(reachedFinalizer)
+      assert.isTrue(unrelatedWaited, "an unrelated actor still waits for startup")
       assert.isTrue(restarted, "the captured finalizer re-enters its actor")
       assert.isTrue(waitedForCleanup, "external callers wait for the held cleanup")
       assert.isTrue(allReturned)
       assert.isTrue(nestedOwnerClosed)
       assert.strictEqual(observed.finalizers, 1)
       assert.deepStrictEqual(messages, ["captured service"])
-    })
+    }), { discard: true })
   )
 
   it.effect("[COV-1] [P0] interruption during a done actor's initial inspection finishes startup", () =>
