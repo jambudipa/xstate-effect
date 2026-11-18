@@ -46,12 +46,12 @@ deferred:
       packages/core/src/Actor.ts:1848
     severity: medium (unverified)
   - summary: >-
-      Owner closure now completes emissions after child cleanup instead of before it.
+      Resolved for owner closure with held child cleanup: emissions finish before the child cleanup ends.
     evidence: |-
-      A held child finalizer kept the emissions reader pending in the new build, while the existing main build completed it. Emissions termination is outside this story; verify the requested cleanup order in story 1.2 and the emissions contract in story 2.1.
+      An earlier held-child probe observed the reader pending while the existing main build completed it. After the seventh repair and again after the current repair, Effect 4.0.0 and 4.1.4 both returned {"readerExit":"Success","closeReturned":false}. A child finalizer that drains parent emissions also finished, and owner closure returned. This resolves that exact owner-close case; stories 1.2 and 2.1 still own the broader termination and emissions contracts.
     location: >-
       packages/core/src/Actor.ts:1527
-    severity: medium
+    severity: medium (resolved for this case)
   - summary: >-
       An independent start forked from a finalizer can return before cleanup ends.
     evidence: |-
@@ -169,6 +169,10 @@ The user requested an unblocked startup story and full fidelity. Repair the thre
 - Update the earlier scheduler-defect regression to fault the scheduler actually used for actor-owned startup. A faulty caller-only scheduler must no longer fault an actor-owned worker whose owner scheduler is healthy. Keep the original cleanup, interruption, stop-first and defect assertions rather than dropping them.
 - Preserve the baseline child mailbox order when a send is accepted after the empty check but before deferred stop claims termination. The accepted event must not be dropped by that check-to-stop race. Also retain immediate cancellation when no earlier queued event needs processing. Do not hold a lock across user work.
 - Add deterministic regressions for the scheduler and mailbox interleavings. Verify the stop and owner paths on Effect 4.0.0 and 4.1.4. Refresh settlement certificates when source changes invalidate them.
+
+**Implementation status:** Actor-owned startup uses the owner's scheduler. Its worker waits until its scope owns its handle and the scheduler accepts the work. A separate scheduler runs cleanup after a scheduling defect. Deferred child stop claims an empty mailbox atomically with event acceptance, while the queued-stop wait remains interruptible.
+
+COV-1 passed 165 tests, P14 and CONC-2 passed 24, and the affected upstream files passed 134. Typecheck, build, targeted lint, documentation audit and the regenerated settlement gate passed. Effect 4.0.0 and 4.1.4 passed the scheduler, held-cleanup, interruption, cleanup-defect, stop, owner and mailbox probes. The Effect 4.0.0 mailbox sweep reproduced the dropped event on the prior source and passed with this repair. Both versions completed the held-child emissions reader before owner closure and completed the child-finalizer emissions cycle. Earlier triage entries remain below as history.
 
 ### 2026-11-18 — Repair startup installation and terminal publication
 
