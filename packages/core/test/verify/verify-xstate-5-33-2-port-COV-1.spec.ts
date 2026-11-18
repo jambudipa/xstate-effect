@@ -1426,6 +1426,74 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] resource-first interruption does not depend on a helper scheduler", () =>
+    Effect.forEach(["stop", "owner"], (termination) => Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const resourceEntered = yield* Deferred.make<void>()
+      const interrupted = yield* Deferred.make<void>()
+      const resourceClosed = yield* Deferred.make<void>()
+      const schedulerDefect = new Error("interruption helper scheduler defect")
+      const baseScheduler = new Scheduler.MixedScheduler("async")
+      let closerId: number | undefined
+      let rejected = 0
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        makeDispatcher: () => baseScheduler.makeDispatcher(),
+        shouldYield: (fiber) => {
+          if (closerId !== undefined && fiber.id !== closerId && rejected === 0) {
+            rejected += 1
+            throw schedulerDefect
+          }
+          return false
+        },
+      }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.gen(function* () {
+            yield* Deferred.succeed(resourceEntered, undefined)
+            yield* Deferred.await(interrupted)
+            yield* Deferred.succeed(resourceClosed, undefined)
+          }))
+          yield* Deferred.succeed(entered, undefined)
+          return yield* Effect.onInterrupt(Effect.never, () => Deferred.succeed(interrupted, undefined))
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(entered)
+      const ending = yield* Effect.forkIn(
+        Effect.provideService(Effect.provideService(Effect.exit(Effect.gen(function* () {
+          closerId = yield* Effect.fiberId
+          yield* (termination === "stop" ? actor.stop : Scope.close(owner, Exit.void))
+        })), Scheduler.Scheduler, scheduler), Scheduler.MaxOpsBeforeYield, 1),
+        observers,
+        { startImmediately: true }
+      )
+      const returnedWithoutRescue = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && ending.pollUnsafe() !== undefined))
+      const requested = yield* Deferred.isDone(interrupted)
+      const closed = yield* Deferred.isDone(resourceClosed)
+      const endingExit = ending.pollUnsafe()
+      // Release the old failure so an unsuccessful assertion leaves no live scope.
+      yield* Deferred.succeed(interrupted, undefined)
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(ending)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(returnedWithoutRescue, termination + " does not strand resource cleanup")
+      assert.isTrue(requested)
+      assert.isTrue(closed)
+      assert.strictEqual(rejected, 0, "the closer does not schedule an interruption helper")
+      assert.isTrue(endingExit !== undefined && Exit.isSuccess(endingExit) && Exit.isSuccess(endingExit.value))
+    }), { discard: true })
+  )
+
   it.effect("[COV-1] [P0] resource-first startup can close its own owner", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
