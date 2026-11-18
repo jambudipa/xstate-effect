@@ -157,6 +157,10 @@ The user requested full fidelity and authorized the cleanest architecture. Repai
 - A defective scheduler can fail the resource-first interruption helper before it signals startup, while a resource finalizer waits for that signal. Ensure a helper failure cannot strand the claimed finalizers or hide its cause. Do not detach actor work.
 - Add deterministic regressions for each verified finding. Check relevant stop, owner, failure and defect orders on Effect 4.0.0 and 4.1.4. Refresh settlement certificates when source changes invalidate them. Keep the explicitly documented cooperative self-interruption boundary and the carried self-stop deferral below.
 
+**Implementation status:** Lifetime closure now participates in startup-failure arbitration. A registered send whose mailbox offer loses to shutdown waits for terminal cleanup. Startup interruption defects are reported with their full cause, and reporter defects are isolated. Resource-first stop transitions can overlap resource finalizers; a lifetime gate keeps terminal waiters and separate owner closure behind the transition. The gate also completes when its transition worker defects before starting. The interruption request no longer needs a scheduled helper.
+
+COV-1 passed 160 tests, P14 and CONC-2 passed 24, and the affected upstream files passed 134. Typecheck, targeted lint, changed-file Effect diagnostics, docs audit, both Effect builds and the settlement gate passed. Both Effect versions passed the owner/failure orders, transition-worker defect and interruption-defect probes. An adapted Effect 4.0.0 scheduler probe reproduced the old helper failure and completed with the repair. An isolated peer-floor comparison showed the registered send waiting through cleanup after the repair. The cooperative self-interruption, self-stop and independent finalizer-fork boundaries remain deferred.
+
 ### 2026-11-18 — Repair resource-first owner closure
 
 The user directed, "Unblock the startup story," and then, "Full fidelity. do whatever is best for the cleanest architecture." Continue the repair and review loop without discarding passing work.
