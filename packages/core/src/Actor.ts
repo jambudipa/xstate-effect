@@ -1081,6 +1081,8 @@ const build = <
     const startupBarrier = yield* Deferred.make<void>()
     // A startup that closes its own scope completes its result after its final cleanup.
     const startupFinishing = yield* Ref.make(false)
+    // Identity is recorded inside the worker before it can close its owner.
+    const startupFiberId = yield* Ref.make<Option.Option<number>>(Option.none())
     // The scope-owned startup may need interruption before the mailbox exists.
     const startupFiber = yield* Ref.make<Option.Option<Fiber.Fiber<void>>>(Option.none())
     // A close already in progress publishes terminal signals in its last finalizer.
@@ -1093,7 +1095,7 @@ const build = <
       yield* Deferred.done(closed, Exit.void)
       yield* publishAfterClose
       const closingFiber = yield* Effect.fiberId
-      const closingStartup = Option.exists(yield* Ref.get(startupFiber), (fiber) => fiber.id === closingFiber)
+      const closingStartup = Option.exists(yield* Ref.get(startupFiberId), (id) => id === closingFiber)
       const finishing = yield* Ref.get(startupFinishing)
       if (closingStartup && !finishing) {
         // A worker closing its own owner must not continue outside its closed scope.
@@ -1644,7 +1646,7 @@ const build = <
       if (previous === Types.ProcessingStatus.Stopped) {
         if (fromFinalizer && inside) {
           const currentFiber = yield* Effect.fiberId
-          if (Option.exists(yield* Ref.get(startupFiber), (fiber) => fiber.id === currentFiber)) {
+          if (Option.exists(yield* Ref.get(startupFiberId), (id) => id === currentFiber)) {
             yield* finish(true)
           }
         }
@@ -1657,7 +1659,7 @@ const build = <
       } else if (inside) {
         const currentFiber = yield* Effect.fiberId
         const closingStartup = fromFinalizer &&
-          Option.exists(yield* Ref.get(startupFiber), (fiber) => fiber.id === currentFiber)
+          Option.exists(yield* Ref.get(startupFiberId), (id) => id === currentFiber)
         if (closingStartup) {
           // The startup fiber cannot wait for its own scope finalizer.
           yield* finish(true)
@@ -1759,6 +1761,10 @@ const build = <
             const work = Effect.gen(function* () {
               // A closed scope can reject the worker before it executes on Effect 4.1.
               // Effect 4.0 can execute a prefix, so check before any registration.
+              if (lifetime.state._tag === "Closed") {
+                return
+              }
+              yield* Ref.set(startupFiberId, Option.some(yield* Effect.fiberId))
               if (lifetime.state._tag === "Closed" || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
                 return
               }
