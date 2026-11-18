@@ -1183,6 +1183,91 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] registration racing stop leaves no system or session entry", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const registerEntered = yield* Deferred.make<void>()
+      const registerRelease = yield* Deferred.make<void>()
+      const unregisterEntered = yield* Deferred.make<void>()
+      const unregisterRelease = yield* Deferred.make<void>()
+      const tasks: Array<() => void> = []
+      const sessions = new Set<string>()
+      let callerId: number | undefined
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: (fiber) => {
+          callerId ??= fiber.id
+          return fiber.id === callerId
+        },
+        makeDispatcher: () => ({
+          scheduleTask: (task) => { tasks.push(task) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) {
+                return
+              }
+              task()
+            }
+          },
+        }),
+      }
+      const actor = yield* Scope.provide(createActor(
+        makeActorLogic<CountSnapshot, Inc, unknown>(counterMembers),
+        { systemId: "startup-registration-stop" }
+      ), owner)
+      const register = actor.system.register
+      const unregister = actor.system.unregister
+      Object.defineProperty(actor.system, "register", {
+        configurable: true,
+        value: (...args: Parameters<typeof register>) => Effect.gen(function* () {
+          yield* Deferred.succeed(registerEntered, undefined)
+          yield* Deferred.await(registerRelease)
+          const id = yield* register(...args)
+          sessions.add(id)
+          return id
+        }),
+      })
+      Object.defineProperty(actor.system, "unregister", {
+        configurable: true,
+        value: (...args: Parameters<typeof unregister>) => Effect.gen(function* () {
+          yield* unregister(...args)
+          sessions.delete(args[0].sessionId)
+          yield* Deferred.succeed(unregisterEntered, undefined)
+          yield* Deferred.await(unregisterRelease)
+        }),
+      })
+      const starting = yield* Effect.forkIn(
+        Effect.provideService(actor.start, Scheduler.Scheduler, scheduler),
+        owner,
+        { startImmediately: true }
+      )
+      for (let step = 0; step < 1000 && !(yield* Deferred.isDone(registerEntered)); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const reachedRegister = yield* Deferred.isDone(registerEntered)
+      const stopping = yield* Effect.forkChild(actor.stop, { startImmediately: true })
+      yield* settle
+      yield* Deferred.succeed(registerRelease, undefined)
+      yield* settle
+      yield* Deferred.succeed(unregisterRelease, undefined)
+      for (let step = 0; step < 1000 && (starting.pollUnsafe() === undefined || stopping.pollUnsafe() === undefined); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const returned = starting.pollUnsafe() !== undefined && stopping.pollUnsafe() !== undefined
+      const registered = yield* actor.system.get("startup-registration-stop")
+      const sessionRegistered = sessions.has(actor.sessionId)
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(reachedRegister)
+      assert.isTrue(returned)
+      assert.isTrue(Option.isNone(registered), "stop removes the system ID")
+      assert.isFalse(sessionRegistered, "stop removes the session ID")
+    })
+  )
+
   it.effect("[COV-1] [P0] closing the owner before its startup worker runs releases the caller", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
