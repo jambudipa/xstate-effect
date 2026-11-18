@@ -14,6 +14,7 @@ import {
   Option,
   Queue,
   Ref,
+  Result,
   Scheduler,
   SubscriptionRef,
   Scope,
@@ -1170,7 +1171,84 @@ const build = <
     const lifetime = yield* Scope.fork(enclosing, "sequential")
     // Retain the creator's execution mode without depending on its scheduler lifetime.
     const schedulerMode = (yield* Scheduler.Scheduler).executionMode
-    const actorScheduler = new Scheduler.MixedScheduler(schedulerMode)
+    const independentScheduler = new Scheduler.MixedScheduler(schedulerMode)
+    let synchronousCallers: ReadonlyArray<{ readonly fiber: Fiber.Fiber<unknown, unknown>; readonly count: number }> = []
+    let pendingDispatchers: ReadonlyArray<Scheduler.SchedulerDispatcher> = []
+    let requestingCallers: ReadonlyArray<Fiber.Fiber<unknown, unknown>> = []
+    const ownedDispatchers = new WeakSet<Scheduler.SchedulerDispatcher>()
+
+    // Effect.runSync flushes its caller's dispatcher. A caller may also flush ready actor
+    // work, but the actor's own scheduler still runs that work if the caller disappears.
+    const requestFlush = (dispatcher: Scheduler.SchedulerDispatcher, caller: Fiber.Fiber<unknown, unknown>) => {
+      // Actors may start each other while both have synchronous callers.
+      if (requestingCallers.includes(caller)) return
+      requestingCallers = [...requestingCallers, caller]
+      Result.try(() => {
+        const target = caller.currentDispatcher
+        if (!ownedDispatchers.has(target)) {
+          target.scheduleTask(() => dispatcher.flush(), 0)
+        }
+      })
+      requestingCallers = requestingCallers.slice(0, -1)
+      // A closed or defective caller scheduler cannot cancel actor-owned work.
+    }
+    const actorScheduler: Scheduler.Scheduler = {
+      executionMode: schedulerMode,
+      shouldYield: (fiber) => independentScheduler.shouldYield(fiber),
+      makeDispatcher: () => {
+        const dispatcher = independentScheduler.makeDispatcher()
+        let pending = 0
+        const release = () => {
+          pending -= 1
+          if (pending === 0) {
+            pendingDispatchers = pendingDispatchers.filter((current) => current !== dispatcher)
+          }
+        }
+        const owned: Scheduler.SchedulerDispatcher = {
+          scheduleTask: (task, priority) => {
+            let counted = true
+            pending += 1
+            if (!pendingDispatchers.includes(dispatcher)) pendingDispatchers = [...pendingDispatchers, dispatcher]
+            const scheduled = Result.try(() => dispatcher.scheduleTask(() => {
+              if (counted) {
+                counted = false
+                release()
+              }
+              task()
+            }, priority))
+            if (Result.isFailure(scheduled) && counted) {
+              counted = false
+              release()
+            }
+            Result.getOrThrowWith(scheduled, (error) => error)
+            for (const caller of [...synchronousCallers]) requestFlush(dispatcher, caller.fiber)
+          },
+          flush: () => dispatcher.flush(),
+        }
+        ownedDispatchers.add(owned)
+        return owned
+      },
+    }
+    const withSynchronousFlush = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+      Effect.withFiber((caller) => {
+        if (caller.getRef(Scheduler.Scheduler).executionMode !== "sync") return effect
+        return Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const existing = synchronousCallers.find((entry) => entry.fiber === caller)
+            synchronousCallers = existing === undefined
+              ? [...synchronousCallers, { fiber: caller, count: 1 }]
+              : synchronousCallers.map((entry) => entry.fiber === caller ? { fiber: caller, count: entry.count + 1 } : entry)
+            for (const dispatcher of [...pendingDispatchers]) requestFlush(dispatcher, caller)
+          }),
+          () => effect,
+          () => Effect.sync(() => {
+            const count = synchronousCallers.find((entry) => entry.fiber === caller)?.count ?? 0
+            synchronousCallers = count <= 1
+              ? synchronousCallers.filter((entry) => entry.fiber !== caller)
+              : synchronousCallers.map((entry) => entry.fiber === caller ? { fiber: caller, count: entry.count - 1 } : entry)
+          })
+        )
+      })
     const resourceFirst = logic.startupCleanupOrder === "resource-first"
     // The finish claim also records the stop-transition outcome for scope closure.
     const finished = yield* Ref.make<Option.Option<{
@@ -1508,14 +1586,14 @@ const build = <
      * function sends then is queued before it, as upstream.
      */
     const send = (event: TEvent): Effect.Effect<void> =>
-      Effect.gen(function* () {
+      withSynchronousFlush(Effect.gen(function* () {
         const given: unknown = event
         if (typeof given === "string") {
           return yield* Effect.die(new Errors.ActorError({ message: onlyEventObjects(given), actorId: id }))
         }
         yield* inspectAsCallback({ type: "@xstate.event", sourceRef: Option.none(), actorRef: actor, event })
         yield* deliver(event)
-      })
+      }))
 
     /** Lets the sender of `envelope` return, when it waits for the macrostep. */
     const release = (envelope: Extract<Envelope<TEvent>, { readonly kind: "event" }>): Effect.Effect<void> =>
@@ -2006,7 +2084,7 @@ const build = <
     }).pipe(Effect.uninterruptible)
 
     /** Stops the actor from an ordinary caller. */
-    const stop = stopActor(false)
+    const stop = withSynchronousFlush(stopActor(false))
 
     // The members of the actor, which is also its own reference (upstream `this.ref = this`).
     // The actor exists before its snapshot, because the initial snapshot is computed with the
@@ -2061,7 +2139,7 @@ const build = <
 
       // A start from inside an actor's processing or callbacks never waits for this actor's
       // events (SD-23); the caller's marker is read before `start` sets its own
-      start: Effect.flatMap(ProcessingActors, (callers) =>
+      start: withSynchronousFlush(Effect.flatMap(ProcessingActors, (callers) =>
         Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
           if ((yield* ClosingActors).includes(actor) || (yield* CapturedClosingActors).includes(actor)) {
             // A scope finalizer cannot wait for the closure that is running it.
@@ -2527,7 +2605,7 @@ const build = <
           } else {
             yield* operation
           }
-        }))),
+        })))),
 
       // Upstream `stop`: an actor with a parent throws before `_stop`, so it goes on; its
       // parent stops it through the internal stop. The type has no error channel: a defect

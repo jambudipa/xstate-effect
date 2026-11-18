@@ -2818,6 +2818,109 @@ describe("COV-1 actor-owned startup", () => {
       }), { discard: true })
   )
 
+  it("[COV-1] [P0] synchronous actor workflows complete with Effect.runSync", () => {
+    for (const mode of ["default", "provided"] as const) {
+      const messages: Array<string> = []
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Mailbox | Scope.Scope>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          const mailbox = yield* Mailbox
+          mailbox.sent.push("start")
+          yield* Effect.addFinalizer(() => Effect.sync(() => { mailbox.sent.push("cleanup") }))
+        }),
+        transition: (snapshot, event: EventObject) => Effect.gen(function* () {
+          const mailbox = yield* Mailbox
+          mailbox.sent.push(event.type)
+          return event.type === "xstate.stop"
+            ? { ...snapshot, status: "stopped" }
+            : { ...snapshot, count: snapshot.count + 1 }
+        }),
+      })
+      const program = Effect.provideService(Effect.scoped(Effect.gen(function* () {
+        const actor = yield* createActor(logic)
+        yield* actor.start
+        yield* actor.send({ type: "INC" })
+        const count = (yield* actor.getSnapshot).count
+        yield* actor.stop
+        return { count, status: (yield* actor.getSnapshot).status }
+      })), Mailbox, { sent: messages })
+      const run = mode === "provided"
+        ? Effect.provideService(program, Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))
+        : program
+      assert.deepStrictEqual(Effect.runSync(run), { count: 1, status: "stopped" }, mode)
+      assert.deepStrictEqual(messages, ["start", "INC", "xstate.stop", "cleanup"], mode)
+    }
+  })
+
+  it("[COV-1] [P0] synchronous actor startups can start each other", () => {
+    const starts: Array<string> = []
+    let startFirst: Effect.Effect<void> = Effect.void
+    let startSecond: Effect.Effect<void> = Effect.void
+    const firstLogic = makeActorLogic<CountSnapshot, Inc, unknown>({
+      ...counterMembers,
+      start: () => Effect.andThen(
+        Effect.sync(() => { starts.push("first") }),
+        Effect.suspend(() => startSecond)
+      ),
+    })
+    const secondLogic = makeActorLogic<CountSnapshot, Inc, unknown>({
+      ...counterMembers,
+      start: () => Effect.andThen(
+        Effect.sync(() => { starts.push("second") }),
+        Effect.suspend(() => startFirst)
+      ),
+    })
+    Effect.runSync(Effect.scoped(Effect.gen(function* () {
+      const first = yield* createActor(firstLogic)
+      const second = yield* createActor(secondLogic)
+      startFirst = first.start
+      startSecond = second.start
+      yield* first.start
+      assert.strictEqual((yield* first.getSnapshot).status, "active")
+      assert.strictEqual((yield* second.getSnapshot).status, "active")
+    })))
+    assert.deepStrictEqual(starts, ["first", "second"])
+  })
+
+  it.effect("[COV-1] [P0] a synchronous caller can use an asynchronously created actor", () =>
+    Effect.scoped(Effect.gen(function* () {
+      const actor = yield* createActor(makeActorLogic<CountSnapshot, Inc, unknown>(counterMembers))
+      Effect.runSync(actor.start)
+      Effect.runSync(actor.send({ type: "INC" }))
+      assert.strictEqual((yield* actor.getSnapshot).count, 1)
+      Effect.runSync(actor.stop)
+    }))
+  )
+
+  it.effect("[COV-1] [P0] runSync rejects startup that waits for asynchronous work", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const completed = yield* Deferred.make<void>()
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+          yield* Deferred.succeed(completed, undefined)
+        }),
+      })
+      const program = Scope.provide(Effect.gen(function* () {
+        const actor = yield* createActor(logic)
+        yield* actor.start
+      }), owner)
+      const exit = Effect.runSyncExit(program)
+      assert.isTrue(Exit.isFailure(exit) && exit.cause.reasons.some((reason) =>
+        Cause.isDieReason(reason) && Cause.isAsyncFiberError(reason.defect)))
+      assert.isTrue(yield* Deferred.isDone(entered))
+      assert.isFalse(yield* Deferred.isDone(completed))
+      yield* Deferred.succeed(release, undefined)
+      assert.isTrue(yield* eventually(Deferred.isDone(completed)))
+      yield* Scope.close(owner, Exit.void)
+    })
+  )
+
   it.effect("[COV-1] [P0] synchronous actor work and recovery do not need asynchronous timers", () =>
     Effect.provideService(
       Effect.scoped(Effect.gen(function* () {
