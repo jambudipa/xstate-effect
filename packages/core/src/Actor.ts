@@ -1248,6 +1248,10 @@ const build = <
     // Set when the actor has ended, before the end of the `emissions` streams is published: a
     // stream that runs after it ends at once
     const emissionsEnded = yield* Ref.make(false)
+    const endEmissions = Effect.flatMap(
+      Ref.getAndSet(emissionsEnded, true),
+      (ended) => ended ? Effect.void : Effect.asVoid(PubSub.publish(emissionsPubSub, Option.none()))
+    )
 
     // Create deferred effects queue
     const deferredEffects = yield* Ref.make(Chunk.empty<Effect.Effect<void>>())
@@ -1519,8 +1523,7 @@ const build = <
         const publish = Effect.gen(function* () {
           // The last item ends every changes stream; late readers receive the same snapshot.
           yield* SubscriptionRef.set(streamItems, { snapshot: yield* SubscriptionRef.get(snapshotRef), last: true })
-          yield* Ref.set(emissionsEnded, true)
-          yield* PubSub.publish(emissionsPubSub, Option.none())
+          yield* endEmissions
           const waiting = yield* Ref.getAndSet(pendingSends, [])
           yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
           yield* Deferred.done(ended, Exit.void)
@@ -1529,7 +1532,9 @@ const build = <
           Effect.updateService(ClosingActors, (actors) => [...actors, actor])
         )
         if (!(yield* Deferred.isDone(closed))) {
-          // An owner is already closing this scope. Its last finalizer runs after children.
+          // An owner close ends emissions before its children run their finalizers.
+          yield* endEmissions
+          // The other terminal signals still wait for the last scope finalizer.
           yield* Ref.set(terminalAfterClose, Option.some(publish))
           if (yield* Deferred.isDone(closed)) {
             yield* publishAfterClose
