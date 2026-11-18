@@ -1698,7 +1698,20 @@ const build = <
             // Release the transition and run finalizers even if the request defects.
             return Effect.onExit(request, () => Effect.onExit(releaseTransition, () => finalizers))
           })
-          : Scope.close(lifetime, exit)
+          : Effect.suspend(() => {
+            // Claim the scope before interruption so startup cannot close it recursively.
+            const finalizers = Scope.closeUnsafe(lifetime, exit)
+            if (finalizers === undefined) return Effect.void
+            const interrupt = Effect.gen(function* () {
+              const startupHandle = yield* Ref.get(startupFiber)
+              if (Option.isSome(startupHandle) && startupHandle.value.id !== fiber &&
+                !(yield* Deferred.isDone(startup))) {
+                // Default cleanup keeps actor resources open until startup interruption ends.
+                yield* Fiber.interrupt(startupHandle.value)
+              }
+            })
+            return Effect.onExit(interrupt, () => finalizers)
+          })
         yield* close.pipe(
           Effect.updateService(ClosingActors, (closing) => [...closing, actor]),
           Effect.ensuring(Ref.update(closingFibers, (fibers) => {
