@@ -1079,6 +1079,8 @@ const build = <
     const startup = yield* Deferred.make<void>()
     // A startup that closes its own scope completes its result after its final cleanup.
     const startupFinishing = yield* Ref.make(false)
+    // The scope-owned startup may need interruption before the mailbox exists.
+    const startupFiber = yield* Ref.make<Option.Option<Fiber.Fiber<void>>>(Option.none())
     // A close already in progress publishes terminal signals in its last finalizer.
     const terminalAfterClose = yield* Ref.make<Option.Option<Effect.Effect<void>>>(Option.none())
     const publishAfterClose = Effect.flatMap(
@@ -1088,6 +1090,11 @@ const build = <
     yield* Scope.addFinalizer(lifetime, Effect.gen(function* () {
       yield* Deferred.done(closed, Exit.void)
       yield* publishAfterClose
+      const closingFiber = yield* Effect.fiberId
+      if (Option.exists(yield* Ref.get(startupFiber), (fiber) => fiber.id === closingFiber)) {
+        // Startup can close its own owner before it returns or interrupts itself.
+        yield* Ref.set(startupFinishing, true)
+      }
       if (!(yield* Ref.get(startupFinishing))) {
         yield* Deferred.done(startup, Exit.void)
       }
@@ -1124,9 +1131,6 @@ const build = <
 
     // The processing fiber, once `start` forked it
     const processingFiber = yield* Ref.make<Option.Option<Fiber.Fiber<void>>>(Option.none())
-
-    // The scope-owned startup may need interruption before the mailbox exists.
-    const startupFiber = yield* Ref.make<Option.Option<Fiber.Fiber<void>>>(Option.none())
 
     // How many events and stops the processing has taken from the mailbox: a drain gives it
     // (SD-28), so a system's settle can tell whether a round of drains processed any
@@ -1640,6 +1644,13 @@ const build = <
       if (previous === Types.ProcessingStatus.NotStarted) {
         yield* finish(false)
       } else if (inside) {
+        const currentFiber = yield* Effect.fiberId
+        const closingStartup = fromFinalizer &&
+          Option.exists(yield* Ref.get(startupFiber), (fiber) => fiber.id === currentFiber)
+        if (closingStartup) {
+          // The startup fiber cannot wait for its own scope finalizer.
+          yield* finish(true)
+        }
         return
       } else {
         // A pending custom start must end before cleanup can close its resources.
