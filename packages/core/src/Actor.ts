@@ -2097,7 +2097,18 @@ const build = <
 
                 // An active actor propagates a devTools defect before its mailbox starts.
                 if (adapter !== undefined && adapter !== false) {
-                  yield* Effect.orDie(Effect.suspend(() => adapter(actor)))
+                  yield* Effect.orDie(Effect.suspend(() => adapter(actor))).pipe(
+                    Effect.onExit((exit) => {
+                      if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause) &&
+                        Ref.getUnsafe(processingStatus) === Types.ProcessingStatus.Running) {
+                        // Observe the defect before stop can claim termination.
+                        return Ref.update(startupExitAfterClose, (previous) =>
+                          Option.isNone(previous) ? Option.some(exit) : previous
+                        )
+                      }
+                      return Effect.void
+                    })
+                  )
                 }
                 if (!(yield* continueStartup)) {
                   return
