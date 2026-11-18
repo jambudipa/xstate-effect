@@ -1555,11 +1555,11 @@ const build = <
           Queue.offerUnsafe(mailbox, makeEntry(processed)))
         if (!accepted) {
           // A registered send belongs to the termination that shut down its offer.
-          yield* Deferred.await(ended)
+          yield* withSynchronousFlush(Deferred.await(ended))
           yield* Ref.update(pendingSends, (pending) => pending.filter((waiting) => waiting !== processed))
           return false
         }
-        yield* Deferred.await(processed)
+        yield* withSynchronousFlush(Deferred.await(processed))
         return true
       })
 
@@ -1586,14 +1586,14 @@ const build = <
      * function sends then is queued before it, as upstream.
      */
     const send = (event: TEvent): Effect.Effect<void> =>
-      withSynchronousFlush(Effect.gen(function* () {
+      Effect.gen(function* () {
         const given: unknown = event
         if (typeof given === "string") {
           return yield* Effect.die(new Errors.ActorError({ message: onlyEventObjects(given), actorId: id }))
         }
         yield* inspectAsCallback({ type: "@xstate.event", sourceRef: Option.none(), actorRef: actor, event })
         yield* deliver(event)
-      }))
+      })
 
     /** Lets the sender of `envelope` return, when it waits for the macrostep. */
     const release = (envelope: Extract<Envelope<TEvent>, { readonly kind: "event" }>): Effect.Effect<void> =>
@@ -2047,15 +2047,15 @@ const build = <
           yield* Deferred.done(stopping, Exit.void)
           if (yield* Ref.get(terminalAdapterPending)) {
             // A terminal adapter remains owned until it completes or the actor is stopped.
-            yield* Scope.close(enclosing, Exit.void)
+            yield* withSynchronousFlush(Scope.close(enclosing, Exit.void))
           } else {
             // Error and done states can precede the terminal startup handoff.
-            yield* interruptStartupAndFinish(false)
+            yield* withSynchronousFlush(interruptStartupAndFinish(false))
           }
         }
         if (fromFinalizer) {
           // Error reporting may have stopped the actor before its terminal handoff.
-          yield* finish(true)
+          yield* withSynchronousFlush(finish(true))
         }
         return
       }
@@ -2064,27 +2064,27 @@ const build = <
       // The actor's scope may interrupt a re-entrant caller after this signal.
       yield* Deferred.done(stopping, Exit.void)
       if (previous === Types.ProcessingStatus.NotStarted) {
-        yield* finish(false)
+        yield* withSynchronousFlush(finish(false))
       } else if (inside) {
         if (fromFinalizer) {
           // The owner can close from an actor callback running in another fiber.
-          yield* finish(true)
+          yield* withSynchronousFlush(finish(true))
         }
         return
       } else if (fromFinalizer && resourceFirst) {
         // Let the closing scope run resources before it waits for the startup scope.
-        yield* finish(true)
+        yield* withSynchronousFlush(finish(true))
         return
       } else {
-        yield* interruptStartupAndFinish(true)
+        yield* withSynchronousFlush(interruptStartupAndFinish(true))
       }
       if (!fromFinalizer) {
-        yield* Deferred.await(ended)
+        yield* withSynchronousFlush(Deferred.await(ended))
       }
     }).pipe(Effect.uninterruptible)
 
     /** Stops the actor from an ordinary caller. */
-    const stop = withSynchronousFlush(stopActor(false))
+    const stop = stopActor(false)
 
     // The members of the actor, which is also its own reference (upstream `this.ref = this`).
     // The actor exists before its snapshot, because the initial snapshot is computed with the
@@ -2139,7 +2139,7 @@ const build = <
 
       // A start from inside an actor's processing or callbacks never waits for this actor's
       // events (SD-23); the caller's marker is read before `start` sets its own
-      start: withSynchronousFlush(Effect.flatMap(ProcessingActors, (callers) =>
+      start: Effect.flatMap(ProcessingActors, (callers) =>
         Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
           if ((yield* ClosingActors).includes(actor) || (yield* CapturedClosingActors).includes(actor)) {
             // A scope finalizer cannot wait for the closure that is running it.
@@ -2578,7 +2578,7 @@ const build = <
                     Effect.interruptible(Deferred.await(callerInternals.value.stopping))
                   )
                   : Deferred.await(startup)
-                yield* restore(waiting)
+                yield* restore(withSynchronousFlush(waiting))
               }
               return
             }
@@ -2591,13 +2591,13 @@ const build = <
             }
 
             // Caller waits stay interruptible; they do not own the startup worker.
-            yield* restore(Deferred.await(startup))
+            yield* restore(withSynchronousFlush(Deferred.await(startup)))
             if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
-              yield* restore(Deferred.await(startupBarrier))
+              yield* restore(withSynchronousFlush(Deferred.await(startupBarrier)))
             }
             // A stop that overtakes the barrier still owes this caller its scope cleanup.
             if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Stopped) {
-              yield* restore(Deferred.await(closed))
+              yield* restore(withSynchronousFlush(Deferred.await(closed)))
             }
           })
           if (registered) {
@@ -2605,7 +2605,7 @@ const build = <
           } else {
             yield* operation
           }
-        })))),
+        }))),
 
       // Upstream `stop`: an actor with a parent throws before `_stop`, so it goes on; its
       // parent stops it through the internal stop. The type has no error channel: a defect

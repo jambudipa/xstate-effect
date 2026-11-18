@@ -568,6 +568,49 @@ const controlActorScheduler = (scheduler: Scheduler.Scheduler): Effect.Effect<vo
     )
   })
 
+/** Holds tasks on the actor scheduler until a test releases or flushes them. */
+const heldActorScheduler = () => {
+  let holding = false
+  let executed = 0
+  const tasks: Array<{ readonly owner: object; readonly run: () => void }> = []
+  const normal = new Scheduler.MixedScheduler("async")
+  const scheduler: Scheduler.Scheduler = {
+    executionMode: "async",
+    shouldYield: () => false,
+    makeDispatcher: () => {
+      const fallback = normal.makeDispatcher()
+      const owner = {}
+      return {
+        scheduleTask: (task, priority) => {
+          if (!holding) return fallback.scheduleTask(task, priority)
+          let ran = false
+          tasks.push({ owner, run: () => {
+            if (!ran) {
+              ran = true
+              executed += 1
+              task()
+            }
+          } })
+        },
+        flush: () => {
+          for (const entry of tasks) if (entry.owner === owner) entry.run()
+          fallback.flush()
+        },
+      }
+    },
+  }
+  return {
+    scheduler,
+    hold: () => { holding = true },
+    release: () => {
+      holding = false
+      for (const entry of tasks) entry.run()
+    },
+    get pending() { return tasks.length },
+    get executed() { return executed },
+  }
+}
+
 /** A service a replacement action reads. */
 class Audit extends Context.Service<Audit, { readonly lines: Array<string> }>()("cov1/Audit") {}
 
@@ -2881,6 +2924,111 @@ describe("COV-1 actor-owned startup", () => {
     })))
     assert.deepStrictEqual(starts, ["first", "second"])
   })
+
+  it.effect("[COV-1] [P0] synchronous no-op calls leave queued actor work alone", () =>
+    Effect.scoped(Effect.gen(function* () {
+      const held = heldActorScheduler()
+      yield* controlActorScheduler(held.scheduler)
+      const owner = yield* Scope.make()
+      let events = 0
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => Effect.sync(() => {
+          if (event.type === "INC") events += 1
+          return event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const waiting = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, Inc, unknown>(counterMembers)), owner)
+      const relay = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, { readonly type: "SEND" }, unknown>({
+        ...counterMembers,
+        transition: (snapshot) => Effect.as(actor.send({ type: "INC" }), snapshot),
+      })), owner)
+      yield* actor.start
+      yield* relay.start
+      yield* settle
+      held.hold()
+      yield* actor.sendUntyped({ type: "INC" })
+      assert.isAbove(held.pending, 0)
+      assert.strictEqual(events, 0)
+
+      Effect.runSync(actor.start)
+      Effect.runSync(waiting.send({ type: "INC" }))
+      const invalid = Effect.runSyncExit(Reflect.apply(actor.send, undefined, ["INC"]))
+      assert.isTrue(Exit.isFailure(invalid))
+      Effect.runSync(relay.send({ type: "SEND" }))
+      assert.strictEqual(events, 0, "no-op and re-entrant calls leave the actor queue pending")
+
+      held.release()
+      assert.isTrue(yield* eventually(Effect.sync(() => events === 2)))
+      yield* Scope.close(owner, Exit.void)
+    }))
+  )
+
+  it.effect("[COV-1] [P0] synchronous stop claims termination before flushing queued events", () =>
+    Effect.scoped(Effect.gen(function* () {
+      const held = heldActorScheduler()
+      yield* controlActorScheduler(held.scheduler)
+      const owner = yield* Scope.make()
+      let events = 0
+      const actor = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => Effect.sync(() => {
+          if (event.type === "INC") events += 1
+          return event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot
+        }),
+      })), owner)
+      yield* actor.start
+      yield* settle
+      held.hold()
+      yield* actor.sendUntyped({ type: "INC" })
+      assert.isAbove(held.pending, 0)
+      const immediate: Scheduler.Scheduler = {
+        executionMode: "sync",
+        shouldYield: () => false,
+        makeDispatcher: () => ({ scheduleTask: (task) => task(), flush: () => undefined }),
+      }
+      Effect.runSync(Effect.provideService(actor.stop, Scheduler.Scheduler, immediate))
+      assert.strictEqual(events, 0)
+      assert.strictEqual((yield* actor.getSnapshot).status, "stopped")
+      held.release()
+      yield* Scope.close(owner, Exit.void)
+    }))
+  )
+
+  it.effect("[COV-1] [P0] stopped synchronous sends do not flush queued actor work", () =>
+    Effect.scoped(Effect.gen(function* () {
+      const held = heldActorScheduler()
+      yield* controlActorScheduler(held.scheduler)
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      let events = 0
+      const actor = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => Effect.sync(() => {
+          if (event.type === "INC") events += 1
+          return event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot
+        }),
+      })), owner)
+      yield* actor.start
+      yield* settle
+      held.hold()
+      yield* actor.sendUntyped({ type: "INC" })
+      assert.isAbove(held.pending, 0)
+      const stopping = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+      const executedBefore = held.executed
+      assert.strictEqual(executedBefore, 0)
+      Effect.runSync(actor.send({ type: "INC" }))
+      Effect.runSync(actor.start)
+      assert.strictEqual(events, 0)
+      assert.strictEqual(held.executed, executedBefore, "stopped calls do not flush the actor dispatcher")
+      held.release()
+      assert.isTrue(yield* eventually(Effect.sync(() => stopping.pollUnsafe() !== undefined)))
+      yield* Fiber.join(stopping)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+    }))
+  )
 
   it.effect("[COV-1] [P0] a synchronous caller can use an asynchronously created actor", () =>
     Effect.scoped(Effect.gen(function* () {
