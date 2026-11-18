@@ -87,6 +87,13 @@ deferred:
     location: >-
       packages/core/src/Actor.ts:2425
     severity: high
+  - summary: >-
+      A newer child can register after closure in a system from an older package copy.
+    evidence: |-
+      The mixed-copy construction probe held inspection before registration, closed the child's owner, and resumed inspection. A baseline parent system accepted the newer child while its initial snapshot remained held on Effect 4.0.0 and 4.1.4, under both cleanup policies. The baseline parent and child had the same leak; the newer child removes its registration when creation is interrupted. Matching updated copies prevent it. Story 5.1 owns direct parent creation and registry compatibility across package copies.
+    location: >-
+      packages/core/src/Actor.ts:3012
+    severity: high
 ---
 
 <intent-contract>
@@ -182,6 +189,9 @@ On Effect 4.0.0 and 4.1.4, `/tmp/effect-alignment-review-probes/construction-reg
 **Peer evidence:** The Effect 4.0.0 source build in `/tmp/effect-construction-peer.4Diicn` passed. The original `construction-registry-close.mjs` and `construction-registry-interrupt-open.mjs` probes exited 0 on Effect 4.0.0 and 4.1.4. Their results show no registration after owner closure or creator interruption, under both cleanup policies. The additional `/tmp/effect-construction-reuse-probe.mjs` (SHA-256 `fbc3b32e643e1d8f89ebda7c39b76e8d90e83c597afdb2e2e1c31dd3c32281f2`) exited 0 on both peers for held inspection, held snapshot and creator interruption. Each of the six policy and phase combinations reused the ID and retained the replacement. Run each probe with `node --input-type=module < /tmp/effect-construction-reuse-probe.mjs` from the respective package directory.
 
 **Verification:** COV-1 passed 224 tests, CONC-2 and P14 passed 24, and the affected upstream files passed 134. Typecheck, targeted ESLint, the documentation audit and `pnpm check` passed; Effect diagnostics checked 349 files without findings, the settlement gate passed, and all 14 bin tests passed. A coverage run with an explicit reporter was stopped because it could replace the configured guard reporters. The required `pnpm test:coverage --maxWorkers=2` run then passed all 4,040 tests in 160 files with 98.37% line coverage and 95.30% branch coverage. The existing no-skip and pending-rewrite reporters remained enabled.
+
+
+**Shared-guard verification:** On source commit `10f99157`, `pnpm build` and `node dist/scripts/certify.js scripts/settlement.config.mjs` passed; certificate commit `cc003eb1` records the result. `pnpm check` passed, including Effect diagnostics on 349 files, both TypeScript checks, the settlement gate and 14 bin tests. `pnpm test:coverage --maxWorkers=2` passed all 4,041 tests in 160 files with 98.37% line and 95.30% branch coverage, with the configured reporters enabled. The isolated Effect 4.0.0 source build passed, and the cross-copy probe passed on both peers with matching updated copies.
 
 The repository's `bmad-testarch-automate` preflight has no classification for this Vitest-only TypeScript library. Its supported stack categories are mobile, frontend, backend and fullstack, and its preflight requires a matching framework. The repair used the existing COV-1 regressions and package gates. Keep the story in progress for independent review; the previously recorded termination and independent-work deferrals remain unchanged.
 
@@ -694,6 +704,12 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Mixed-version construction check
+
+- verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[defer]` A baseline parent system can register a newer child after the child's owner closes — the cross-copy probe above reproduced this on both Effect peers and both cleanup policies when its parent used the unchanged baseline build. The baseline parent and child also leaked; the newer child removes its entry on interruption. The old system cannot read the new registration guard. Story 5.1 owns the direct-parent registry compatibility review.
 
 ### 2026-11-18 — Cross-copy construction review
 
