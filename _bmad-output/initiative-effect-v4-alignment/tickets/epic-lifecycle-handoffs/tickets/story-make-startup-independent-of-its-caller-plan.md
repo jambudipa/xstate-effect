@@ -53,6 +53,8 @@ deferred:
     location: >-
       packages/core/src/Actor.ts:1527
     severity: medium
+blocked_at: "2026-11-18"
+blocked_reason: "review repair loop exceeded 5 iterations (non-convergence); startup cleanup defect needs a new route"
 ---
 
 <intent-contract>
