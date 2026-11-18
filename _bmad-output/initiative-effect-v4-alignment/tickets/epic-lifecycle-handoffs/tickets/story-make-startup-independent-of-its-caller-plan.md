@@ -143,6 +143,8 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 
 The user chose, "Keep both rules and continue the design." Preserve the existing cleanup order for ordinary startup interruption while allowing a finalizer that depends on actor-resource cleanup to finish. Reuse the committed red regression, the passing subscriber repair and all unaffected verification results. Do not weaken either behavior silently or use a scheduler timeout as a dependency signal.
 
+An additional COV-1 regression preserves ordinary ordering when an external fiber releases the same `Deferred` that the actor resource could release. It passes; the resource-only regression remains red. Controlled probes on Effect 4.0.0 and 4.1.4 show the same actor state before either release: the interruption finalizer is waiting, the `Deferred` is incomplete, and start and stop are pending. An external release preserves interruption, stop-transition and resource-finalizer order. Without that release, the current actor stays blocked. A finite decision to close the resource cannot distinguish a resource-only wait from an external release that occurs later, using the available state. No implementation change was made.
+
 ### 2026-11-18 — Repair subscriber closure and startup cleanup cycles
 
 The fourth extended review found two reproducible startup and cleanup races. Repair the existing implementation incrementally. Preserve all earlier passing startup, cleanup-defect, emissions-order, finalizer re-entry, captured-service and peer-floor checks. Keep the documented finalizer-context compatibility boundary below.
