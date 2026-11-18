@@ -1996,13 +1996,19 @@ const build = <
                   if (lifetime.state._tag === "Closed" || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
                     return
                   }
-                  const fiber = yield* processLoop.pipe(
+                  // The worker cannot take an event until its handle is visible to stopChild.
+                  const mailboxReady = yield* Deferred.make<void>()
+                  const fiber = yield* Effect.andThen(
+                    Effect.interruptible(Deferred.await(mailboxReady)),
+                    processLoop
+                  ).pipe(
                     Effect.provideService(ProcessingActors, [actor]),
                     Scope.provide(lifetime),
                     Effect.provideContext(services),
                     Effect.forkIn(lifetime)
                   )
                   yield* Ref.set(processingFiber, Option.some(fiber))
+                  yield* Deferred.done(mailboxReady, Exit.void)
                   yield* Ref.update(pendingSends, (pending) => [...pending, startupBarrier])
                   const accepted = yield* Queue.offer(mailbox, { kind: "barrier", processed: startupBarrier })
                   if (!accepted) {
