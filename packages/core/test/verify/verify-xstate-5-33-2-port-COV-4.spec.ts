@@ -13,7 +13,7 @@
  * sure to fire only a wrapper it recorded, never a copy of one.
  */
 import { assert, describe, it, vi } from "@effect/vitest"
-import { Cause, Deferred, Duration, Effect, Exit, Logger, Option, Scope } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Logger, Option, Scope } from "effect"
 import { makeActorSystem } from "../../src/ActorSystem.js"
 import { ActorLifetimeKey, CapturedClosingActors, ClosingActors, OwnerCloseSupervisor } from "../../src/internal/actorOwnership.js"
 import { canRegister, DrainKey, hasDrain, hasSettle, RegistrationAllowedKey, SettleKey } from "../../src/internal/delivery.js"
@@ -341,6 +341,57 @@ const secondCopy = Effect.promise(() => {
 })
 
 describe("COV-4 two copies of the library in one program", () => {
+  it.effect("[COV-4] a closed child from another copy cannot register after inspection", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (policy) => Effect.gen(function* () {
+      const copy = yield* secondCopy
+      const parentOwner = yield* Scope.make()
+      const childOwner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const inspectionEntered = yield* Deferred.make<void>()
+      const inspectionRelease = yield* Deferred.make<void>()
+      const snapshotEntered = yield* Deferred.make<void>()
+      const snapshotRelease = yield* Deferred.make<void>()
+      const key = "cross-copy-closed-child"
+      const parent = yield* Scope.provide(createActor(createMachine({
+        initial: "ready",
+        states: { ready: {} },
+      }), {
+        inspect: (event) => event.type === "@xstate.actor" && event.actorRef.id === "foreign-child"
+          ? Effect.andThen(Deferred.succeed(inspectionEntered, undefined), Deferred.await(inspectionRelease))
+          : Effect.void,
+      }), parentOwner)
+      const logic = copy.root.makeActorLogic({
+        startupCleanupOrder: policy,
+        getInitialSnapshot: () => Effect.andThen(
+          Deferred.succeed(snapshotEntered, undefined),
+          Effect.andThen(Deferred.await(snapshotRelease), Effect.succeed(copy.root.active()))
+        ),
+        transition: (snapshot) => Effect.succeed(snapshot),
+        getPersistedSnapshot: (snapshot) => Effect.succeed(snapshot),
+      })
+      const creating = yield* Effect.forkIn(Scope.provide(copy.root.createActor(logic, {
+        parent,
+        id: "foreign-child",
+        systemId: key,
+      }), childOwner), observers, { startImmediately: true })
+
+      yield* Deferred.await(inspectionEntered)
+      yield* Scope.close(childOwner, Exit.void)
+      const afterClose = yield* parent.system.get(key)
+      yield* Deferred.succeed(inspectionRelease, undefined)
+      yield* Deferred.await(snapshotEntered)
+      const whileSnapshotHeld = yield* parent.system.get(key)
+      yield* Deferred.succeed(snapshotRelease, undefined)
+      yield* Fiber.join(creating)
+      const afterCreation = yield* parent.system.get(key)
+      yield* Scope.close(parentOwner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(Option.isNone(afterClose), policy)
+      assert.isTrue(Option.isNone(whileSnapshotHeld), policy)
+      assert.isTrue(Option.isNone(afterCreation), policy)
+    }), { discard: true }))
+
   it.effect("[COV-4] actor ownership context is shared between copies without enumerable state", () =>
     Effect.gen(function* () {
       const copy = yield* secondCopy
