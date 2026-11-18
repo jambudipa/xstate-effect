@@ -2219,34 +2219,45 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
-  it.effect("[COV-1] [P0] a pending devTools callback cannot outlive failed initial startup", () =>
+  it.effect("[COV-1] [P0] stop or owner closure interrupts a pending terminal devTools callback", () =>
     Effect.gen(function* () {
-      const owner = yield* Scope.make()
-      const entered = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      const finalized = { count: 0 }
-      const actor = yield* Scope.provide(createActor(createMachine({
-        entry: () => { throw new Error("initial entry failure") },
-      }), {
-        devTools: () => Effect.ensuring(
-          Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)),
-          Effect.sync(() => { finalized.count += 1 })
-        ),
-      }), owner)
-      yield* listenForErrors(actor)
-      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
-      const reachedAdapter = yield* waitForStartupLatch(entered)
-      const returned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
-      const finalizedBeforeRelease = finalized.count
-      const snapshot = yield* actor.getSnapshot
-      yield* Deferred.succeed(release, undefined)
-      yield* Fiber.await(starting)
-      yield* Scope.close(owner, Exit.void)
+      for (const termination of ["stop", "owner"] as const) {
+        const owner = yield* Scope.make()
+        const entered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const finalized = { count: 0 }
+        const actor = yield* Scope.provide(createActor(createMachine({
+          entry: () => { throw new Error("initial entry failure") },
+        }), {
+          devTools: () => Effect.ensuring(
+            Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)),
+            Effect.sync(() => { finalized.count += 1 })
+          ),
+        }), owner)
+        yield* listenForErrors(actor)
+        const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+        const reachedAdapter = yield* waitForStartupLatch(entered)
+        const returnedBeforeTermination = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+        const finalizedBeforeTermination = finalized.count
+        if (termination === "stop") {
+          yield* actor.stop
+        } else {
+          yield* Scope.close(owner, Exit.void)
+        }
+        const returnedAfterTermination = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+        const finalizedAfterTermination = finalized.count
+        const snapshot = yield* actor.getSnapshot
+        yield* Deferred.succeed(release, undefined)
+        yield* Fiber.interrupt(starting)
+        yield* Scope.close(owner, Exit.void)
 
-      assert.isTrue(reachedAdapter)
-      assert.isTrue(returned, "terminal startup does not wait for a pending adapter")
-      assert.strictEqual(finalizedBeforeRelease, 1, "the pending adapter is interrupted in scope")
-      assert.strictEqual(snapshot.status, "error")
+        assert.isTrue(reachedAdapter)
+        assert.isFalse(returnedBeforeTermination, "startup waits while the owner remains open")
+        assert.strictEqual(finalizedBeforeTermination, 0)
+        assert.isTrue(returnedAfterTermination, "termination releases startup")
+        assert.strictEqual(finalizedAfterTermination, 1, "termination interrupts the owned callback")
+        assert.strictEqual(snapshot.status, "error")
+      }
     })
   )
 
