@@ -1019,7 +1019,7 @@ describe("COV-1 actor-owned startup", () => {
         start: () => Effect.gen(function* () {
           yield* Effect.addFinalizer(() => Effect.die("external stop cleanup defect"))
           yield* Deferred.succeed(entered, undefined)
-          yield* Effect.never
+          return yield* Effect.never
         }),
       })
       const actor = yield* Scope.provide(createActor(logic), owner)
