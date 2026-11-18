@@ -1115,6 +1115,77 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a startup subscriber can close the actor owner", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const startupRelease = yield* Deferred.make<void>()
+      const subscriberEntered = yield* Deferred.make<void>()
+      const subscriberRelease = yield* Deferred.make<void>()
+      const subscriberClosed = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const cleanupRelease = yield* Deferred.make<void>()
+      let cleanups = 0
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.gen(function* () {
+            yield* Deferred.succeed(cleanupEntered, undefined)
+            yield* Deferred.await(cleanupRelease)
+            cleanups += 1
+          }))
+          yield* Deferred.succeed(startupEntered, undefined)
+          yield* Deferred.await(startupRelease)
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, {
+        systemId: "subscriber-owner-close",
+        devTools: () => Effect.never,
+      }), owner)
+      yield* Scope.provide(actor.subscribe(() => Effect.gen(function* () {
+        yield* Deferred.succeed(subscriberEntered, undefined)
+        yield* Deferred.await(subscriberRelease)
+        yield* Scope.close(owner, Exit.void)
+        yield* Deferred.succeed(subscriberClosed, undefined)
+      })), observers)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const overlapping = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      yield* settle
+      const waitedForStartup = starting.pollUnsafe() === undefined && overlapping.pollUnsafe() === undefined &&
+        sending.pollUnsafe() === undefined
+      yield* Deferred.succeed(startupRelease, undefined)
+      const reachedSubscriber = yield* waitForStartupLatch(subscriberEntered)
+      yield* Deferred.succeed(subscriberRelease, undefined)
+      const reachedCleanup = yield* waitForStartupLatch(cleanupEntered)
+      const waitedForCleanup = starting.pollUnsafe() === undefined && overlapping.pollUnsafe() === undefined &&
+        sending.pollUnsafe() === undefined
+      yield* Deferred.succeed(cleanupRelease, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && overlapping.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      const callbackReturned = yield* Deferred.isDone(subscriberClosed)
+      const registration = yield* actor.system.get("subscriber-owner-close")
+      const snapshot = yield* actor.getSnapshot
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(overlapping)
+      yield* Fiber.interrupt(sending)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(waitedForStartup)
+      assert.isTrue(reachedSubscriber)
+      assert.isTrue(reachedCleanup)
+      assert.isTrue(waitedForCleanup, "external callers wait for cleanup")
+      assert.isTrue(returned, "owner closure releases starts and sends")
+      assert.isTrue(callbackReturned, "the subscriber returns in its own scope")
+      assert.isTrue(Option.isNone(registration))
+      assert.strictEqual(snapshot.status, "stopped")
+      assert.strictEqual(cleanups, 1)
+    })
+  )
+
   it.effect("[COV-1] [P0] termination interrupts inspection during a child startup failure", () =>
     Effect.forEach(["custom", "initial"], (failurePoint) =>
       Effect.forEach(["stop", "owner"], (termination) => Effect.gen(function* () {
