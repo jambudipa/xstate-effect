@@ -1084,6 +1084,51 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] an independently starting child keeps the parent's child start order", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const order: Array<string> = []
+      const first = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          order.push("first:enter")
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+          order.push("first:exit")
+        }),
+      })
+      const second = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.sync(() => { order.push("second:start") }),
+      })
+      const parent = yield* createActor(createMachine({
+        id: "startup-independent-children",
+        invoke: [{ id: "first", src: first }, { id: "second", src: second }],
+      }))
+      const child = (yield* parent.getSnapshot).children.first
+      if (!ActorClass.isActor(child)) {
+        return yield* Effect.die("the first child was not built")
+      }
+      const childStart = yield* Effect.forkChild(child.start, { startImmediately: true })
+      const reachedChild = yield* waitForStartupLatch(entered)
+      const parentStart = yield* Effect.forkChild(parent.start, { startImmediately: true })
+      yield* settle
+      const beforeRelease = [...order]
+      yield* Deferred.succeed(release, undefined)
+      const bothReturned = yield* eventually(Effect.sync(() =>
+        childStart.pollUnsafe() !== undefined && parentStart.pollUnsafe() !== undefined))
+      yield* Fiber.interrupt(childStart)
+      yield* Fiber.interrupt(parentStart)
+      yield* parent.stop
+
+      assert.isTrue(reachedChild)
+      assert.deepStrictEqual(beforeRelease, ["first:enter"])
+      assert.isTrue(bothReturned)
+      assert.deepStrictEqual(order, ["first:enter", "first:exit", "second:start"])
+    })
+  )
+
   it.effect("[COV-1] [P0] a parent can stop a child before its mailbox is installed", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
