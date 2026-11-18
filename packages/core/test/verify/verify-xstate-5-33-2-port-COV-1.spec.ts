@@ -1189,6 +1189,91 @@ describe("COV-1 actor-owned startup", () => {
       }), { discard: true }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] child error waiters finish after interrupted inspection and cleanup", () =>
+    Effect.forEach(["owner", "stop"], (termination) => Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const startupRelease = yield* Deferred.make<void>()
+      const inspectionEntered = yield* Deferred.make<void>()
+      const inspectionRelease = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const cleanupRelease = yield* Deferred.make<void>()
+      const error = new Errors.StartError({ message: "child startup failure", actorId: "failing" })
+      const observed = { cleanup: 0, interrupted: false }
+      const failing = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.gen(function* () {
+            observed.cleanup += 1
+            yield* Deferred.succeed(cleanupEntered, undefined)
+            yield* Deferred.await(cleanupRelease)
+          }))
+          yield* Deferred.succeed(startupEntered, undefined)
+          yield* Deferred.await(startupRelease)
+          return yield* Effect.fail(error)
+        }),
+      })
+      const parent = yield* Scope.provide(createActor(createMachine({
+        invoke: { id: "failing", src: failing },
+      }), {
+        inspect: (event) => event.type === "@xstate.event" && event.event.type === "xstate.error.actor.failing"
+          ? Effect.onInterrupt(
+            Effect.andThen(Deferred.succeed(inspectionEntered, undefined), Deferred.await(inspectionRelease)),
+            () => Effect.sync(() => { observed.interrupted = true })
+          )
+          : Effect.void,
+      }), owner)
+      const child = (yield* parent.getSnapshot).children.failing
+      if (!ActorClass.isActor(child)) {
+        return yield* Effect.die("the failing child was not built")
+      }
+      const starting = yield* Effect.forkIn(parent.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const sending = yield* Effect.forkIn(child.send({ type: "INC" }), observers, { startImmediately: true })
+      const reading = yield* Effect.forkIn(Stream.runCollect(child.emissions), observers, { startImmediately: true })
+      yield* settle
+      const waitedBeforeFailure = sending.pollUnsafe() === undefined && reading.pollUnsafe() === undefined
+      yield* Deferred.succeed(startupRelease, undefined)
+      const reachedInspection = yield* waitForStartupLatch(inspectionEntered)
+      const closing = yield* Effect.forkIn(
+        termination === "stop" ? parent.stop : Scope.close(owner, Exit.void),
+        observers,
+        { startImmediately: true }
+      )
+      const reachedCleanup = yield* waitForStartupLatch(cleanupEntered)
+      const waitedForCleanup = sending.pollUnsafe() === undefined && closing.pollUnsafe() === undefined
+      yield* Deferred.succeed(cleanupRelease, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined &&
+        reading.pollUnsafe() !== undefined && closing.pollUnsafe() !== undefined))
+      const late = yield* Effect.forkIn(Stream.runCollect(child.emissions), observers, { startImmediately: true })
+      const lateReturned = yield* eventually(Effect.sync(() => late.pollUnsafe() !== undefined))
+      const snapshot = yield* child.getSnapshot
+      const interrupted = observed.interrupted
+      yield* Deferred.succeed(inspectionRelease, undefined)
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(sending)
+      yield* Fiber.interrupt(reading)
+      yield* Fiber.interrupt(late)
+      yield* Fiber.interrupt(closing)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(waitedBeforeFailure)
+      assert.isTrue(reachedInspection)
+      assert.isTrue(reachedCleanup)
+      assert.isTrue(waitedForCleanup, "the send waits for child cleanup")
+      assert.isTrue(returned, termination + " releases startup, send, emissions and termination")
+      assert.isTrue(lateReturned, termination + " completes late emissions readers")
+      assert.isTrue(interrupted, "termination interrupts the inspection")
+      assert.strictEqual(observed.cleanup, 1)
+      assert.strictEqual(snapshot.status, "error")
+      assert.strictEqual(Option.getOrUndefined(snapshot.error), error)
+    }), { discard: true })
+  )
+
   it.effect("[COV-1] [P0] parent emissions end before owner closure waits for child cleanup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
