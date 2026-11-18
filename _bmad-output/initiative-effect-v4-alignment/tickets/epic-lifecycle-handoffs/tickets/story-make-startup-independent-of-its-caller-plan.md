@@ -149,6 +149,10 @@ The fourth extended review found two reproducible startup and cleanup races. Rep
 
 The user authorized five extended iterations; this is iteration 10. The previous implementation results remain valid until their inputs change. Do not revert unaffected commits or edit the intent contract.
 
+**Implementation status:** The subscriber owner-close repair passes its COV-1 regression and the Effect 4.0.0 and 4.1.4 probes. COV-1 passed 141 tests before the stop-cycle regression was added. P14 and CONC-2 passed 24 tests; the affected upstream files passed 134. Typecheck, build, targeted lint, peer-floor compilation and the settlement gate passed.
+
+**Open stop-cycle repair:** The new COV-1 regression remains red: explicit stop waits for startup interruption before the actor resource can close. A concurrent interruption candidate resolved that cycle but started the stop transition before an earlier self-interruption finalizer finished. It also changed the normal cleanup order. The earlier self-interruption regression failed, so the candidate was removed. The public Fiber API does not expose the pending interruption cause while user cleanup is blocked. No safe distinction was found. The current source retains the earlier cleanup order; the new regression remains committed and failing.
+
 ### 2026-11-18 — Retain the finalizer-context compatibility boundary
 
 The user requested, "Unblock the startup story." The original review treated a start forked from a finalizer as a new failure of this change. The same start returns before cleanup on the baseline build, and the public `Actor.start` contract says an already started or stopped actor is a no-op. The requested startup repair does not introduce that timing.
