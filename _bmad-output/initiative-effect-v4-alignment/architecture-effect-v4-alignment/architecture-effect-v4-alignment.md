@@ -90,6 +90,13 @@ flowchart TD
 - **Prevents:** a focused test standing in for the full compatibility and settlement gates.
 - **Rule:** Put regressions in the existing coverage spec for each changed source folder. Control interleavings with clocks and latches. Run relevant XState conformance checks, isolated peer-floor checks, `pnpm check` and `pnpm test:coverage` before completion.
 
+### AD-11 — Opt-in startup cleanup order [PROPOSED]
+
+- **Binds:** custom actor logic and actor startup termination.
+- **Reason:** A startup interruption finalizer can depend on an actor-scope resource finalizer. Effect does not reveal whether an external release will arrive, so the actor cannot infer when to change the order safely.
+- **Proposed contract:** Add an optional resource-first policy to actor logic. The default retains the existing startup-finalizer, stop-transition and resource-finalizer order. Logic that opts in can close actor resources before startup interruption cleanup finishes. External waiters still wait for both. The option must work for spawned and invoked actors, preserve existing APIs by default, and retain scope ownership and failure reporting.
+- **Source:** The user directed, "Full fidelity. do whatever is best for the cleanest architecture," after the cleanup trade-off was presented. This is an additive public API change; the startup plan records the tests and remaining limitation.
+
 ## Consistency Conventions
 
 | Concern | Convention |
