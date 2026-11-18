@@ -1799,6 +1799,79 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] startup self-interruption wins a later stop after cleanup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const interrupted = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const cleanupRelease = yield* Deferred.make<void>()
+      const tasks: Array<() => void> = []
+      let callerId: number | undefined
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: (fiber) => {
+          callerId ??= fiber.id
+          return fiber.id !== callerId
+        },
+        makeDispatcher: () => ({
+          scheduleTask: (task) => { tasks.push(task) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) {
+                return
+              }
+              task()
+            }
+          },
+        }),
+      }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(
+          Effect.addFinalizer(() =>
+            Effect.andThen(Deferred.succeed(cleanupEntered, undefined), Deferred.await(cleanupRelease))),
+          Effect.onExit(Effect.interrupt, () => Deferred.succeed(interrupted, undefined))
+        ),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const starting = yield* Effect.forkIn(
+        Effect.provideService(actor.start, Scheduler.Scheduler, scheduler),
+        owner,
+        { startImmediately: true }
+      )
+      for (let step = 0; step < 1000 && !(yield* Deferred.isDone(interrupted)); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const interruptedBeforeStop = yield* Deferred.isDone(interrupted)
+      const stopping = yield* Effect.forkChild(actor.stop, { startImmediately: true })
+      for (let step = 0; step < 1000 && !(yield* Deferred.isDone(cleanupEntered)); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const reachedCleanup = yield* Deferred.isDone(cleanupEntered)
+      const waitedForCleanup = starting.pollUnsafe() === undefined && stopping.pollUnsafe() === undefined
+      yield* Deferred.succeed(cleanupRelease, undefined)
+      for (let step = 0; step < 2000 && (starting.pollUnsafe() === undefined || stopping.pollUnsafe() === undefined); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const startExit = starting.pollUnsafe()
+      const stopReturned = stopping.pollUnsafe() !== undefined
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(interruptedBeforeStop)
+      assert.isTrue(reachedCleanup)
+      assert.isTrue(waitedForCleanup, "the startup caller waits for termination cleanup")
+      assert.isTrue(stopReturned)
+      assert.isTrue(
+        startExit !== undefined && Exit.isFailure(startExit) && Cause.hasInterruptsOnly(startExit.cause),
+        "the earlier self-interruption remains the startup result"
+      )
+    })
+  )
+
   it.effect("[COV-1] [P0] self-interrupted startup releases its caller when cleanup defects", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
