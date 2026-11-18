@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 16
+review_loop_iteration: 17
 review_loop_limit: 20
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -166,6 +166,15 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Repair owner-first closure and synchronous execution
+
+The user requested an unblocked startup story and delegated the architecture choice. Continue the repair incrementally. Preserve the cleanup policies, user interruption outcomes, earlier owner and stop arbitration, actor-owned scheduler behavior, child ordering, captured services, and all passing regressions. Do not change the intent contract.
+
+- In resource-first cleanup, an owner can claim lifetime closure before an explicit stop claims `finish`. If startup interruption waits for a held resource finalizer, release that finalizer and then complete owner close, stop, startup and pending sends. Do not let the `finish` operation wait for its own `ended` publication. Independent owners and external waiters must still wait for cleanup and terminal publication.
+- Resource-first actor creation must complete when its supplied owner is already closed, or closes while `getInitialSnapshot` is paused. The existing main build returns after snapshot creation resumes. Avoid waiting for a terminal signal that cannot be published before creation registers its stop finalizer. Preserve the closed-scope guards and prevent later registration or startup after closure.
+- Preserve `Effect.runSync` for a fully synchronous actor. The main build can create, start, send, observe the result, stop, and close the scope synchronously. Keep the actor-owned scheduler independent of a creator or caller that closes, preserve requested synchronous mode and the scheduler-fault protections, and do not turn asynchronous user work into synchronous work.
+- Add deterministic regressions for both resource-first owner orders and the synchronous workflow. Verify the existing stop-first, owner-publication, held-cleanup, caller-interruption, scheduler-defect, child-order and emissions-order cases. Check Effect 4.0.0 and 4.1.4. Re-run the affected package checks and full coverage after source changes; refresh settlement certificates as required.
 
 ### 2026-11-18 — Restore child compatibility and scheduler mode
 
@@ -444,6 +453,15 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Owner-first and synchronous execution review
+
+- verdicts: 4 findings — high 4, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` Owner-first resource cleanup can make `finish` wait for its own terminal signal — on both Effect versions, owner close and startup completed after the resource release, while stop and a pending send remained blocked. The baseline released stop and send. The repair must distinguish the publisher from independent closure waiters.
+  - `[high]` `[bad_plan]` Resource-first creation waits forever when the owner is closed — on both Effect versions, creation remained pending for an already-closed owner and after an owner closed during a held initial snapshot. The default policy and the main build returned. The repair must cover finalizer registration on a closed scope and owner closure during creation.
+  - `[high]` `[bad_plan]` `Effect.runSync` rejects synchronous actor startup — on both Effect versions the branch returned `AsyncFiberError` before startup, while the main build completed a synchronous create, start, send, snapshot, stop and scope close. The repair must preserve the synchronous workflow without detaching actor work.
+  - `[high]` `[defer]` Carried: default startup-first cleanup can deadlock when an interruption handler waits for an actor resource — the previous triage records this case and the documented resource-first opt-in. Story 1.2 owns the remaining default policy.
 
 ### 2026-11-18 — Actor identity and scheduler mode review
 
