@@ -714,6 +714,8 @@ interface ActorInternals {
   readonly lifetime: Scope.Scope
   /** The actor's processing status now. */
   readonly processingStatus: Effect.Effect<ProcessingStatus>
+  /** Released when an external stop must unblock this actor's startup wait. */
+  readonly stopping: Deferred.Deferred<void>
   /** Stops the actor at once (the actor's `stop`). */
   readonly stop: Effect.Effect<void>
   /**
@@ -1194,6 +1196,9 @@ const build = <
 
     // Completed when the stop procedure has run, so a parent can wait for its child's stop
     const ended = yield* Deferred.make<void>()
+
+    // External stop releases a startup wait so the current macrostep can commit.
+    const stopping = yield* Deferred.make<void>()
 
     // The `on` listeners of each event type ("*" for every type), in the order they were added
     // (upstream: a Set per type). Each registration is its own entry, so a handler added twice
@@ -1698,6 +1703,9 @@ const build = <
       }
       yield* Queue.shutdown(mailbox)
       yield* Ref.set(deferredEffects, Chunk.empty())
+      if (!inside) {
+        yield* Deferred.done(stopping, Exit.void)
+      }
       if (previous === Types.ProcessingStatus.NotStarted) {
         yield* finish(false)
       } else if (inside) {
@@ -2001,7 +2009,14 @@ const build = <
             if (caller !== undefined) {
               // Internal callers wait for startup unless that wait would form a cycle.
               if (registered) {
-                yield* restore(Deferred.await(startup))
+                const callerInternals = internalsOf(caller)
+                const waiting = Option.isSome(callerInternals)
+                  ? Effect.raceFirst(
+                    Effect.interruptible(Deferred.await(startup)),
+                    Effect.interruptible(Deferred.await(callerInternals.value.stopping))
+                  )
+                  : Deferred.await(startup)
+                yield* restore(waiting)
               }
               return
             }
@@ -2110,6 +2125,7 @@ const build = <
     const internals: ActorInternals = {
       lifetime,
       processingStatus: Ref.get(processingStatus),
+      stopping,
       stop,
       stopAfterQueued: Effect.gen(function* () {
         const status = yield* Ref.get(processingStatus)
