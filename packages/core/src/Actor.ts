@@ -1931,9 +1931,12 @@ const build = <
           } else if (callers.length > 0) {
             // An actor already starting may be waiting for this caller's macrostep.
             return
-          } else if ((yield* Deferred.isDone(startup)) && (yield* Deferred.isDone(startupBarrier))) {
-            // Upstream treats a start after completed startup as a no-op.
-            return
+          } else if (yield* Deferred.isDone(startup)) {
+            const outcome = yield* Effect.exit(Deferred.await(startup))
+            if (Exit.isFailure(outcome) || (yield* Deferred.isDone(startupBarrier))) {
+              // A later start is a no-op, including after a startup defect.
+              return
+            }
           }
 
           // Caller waits stay interruptible; they do not own the startup worker.
