@@ -2501,6 +2501,124 @@ describe("COV-1 actor-owned startup", () => {
     }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] startup survives closure of the first caller's scheduler", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
+      Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const observers = yield* Scope.make()
+        const entered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const tasks: Array<() => void> = []
+        let closed = false
+        let starts = 0
+        let events = 0
+        const scheduler: Scheduler.Scheduler = {
+          executionMode: "async",
+          shouldYield: () => false,
+          makeDispatcher: () => ({
+            scheduleTask: (task) => { if (!closed) tasks.push(task) },
+            flush: () => { while (tasks.length > 0 && !closed) tasks.shift()?.() },
+          }),
+        }
+        const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+          ...counterMembers,
+          startupCleanupOrder,
+          start: () => Effect.andThen(
+            Effect.sync(() => { starts += 1 }),
+            Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release))
+          ),
+          transition: (snapshot, event: EventObject) => Effect.sync(() => {
+            if (event.type === "INC") events += 1
+            return snapshot
+          }),
+        })
+        const actor = yield* Scope.provide(createActor(logic, { systemId: "caller-scheduler" }), owner)
+        const first = yield* Effect.forkIn(Effect.scoped(Effect.gen(function* () {
+          const local = yield* Effect.acquireRelease(
+            Effect.succeed(scheduler),
+            () => Effect.sync(() => { closed = true; tasks.length = 0 })
+          )
+          yield* Effect.provideService(actor.start, Scheduler.Scheduler, local)
+        })), observers, { startImmediately: true })
+        const reachedStartup = yield* waitForStartupLatch(entered)
+        yield* Fiber.interrupt(first)
+        const second = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+        const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+        yield* settle
+        const waited = second.pollUnsafe() === undefined && sending.pollUnsafe() === undefined
+        yield* Deferred.succeed(release, undefined)
+        const returned = yield* eventually(Effect.sync(() =>
+          second.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+        if (returned) {
+          yield* Scope.close(owner, Exit.void)
+          yield* Scope.close(observers, Exit.void)
+        } else {
+          yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+        }
+        assert.isTrue(reachedStartup, "the actor starts without the caller's scheduler")
+        assert.isTrue(closed)
+        assert.isTrue(waited)
+        assert.isTrue(returned)
+        assert.strictEqual(starts, 1)
+        assert.strictEqual(events, 1)
+      }), { discard: true })
+  )
+
+  it.effect("[COV-1] [P0] a synchronous owner scheduler cannot run startup before throwing", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
+      Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const defect = new Error("owner scheduler ran then failed")
+        const normal = new Scheduler.MixedScheduler("async")
+        let reject = false
+        let scheduled = 0
+        let starts = 0
+        let cleanups = 0
+        const scheduler: Scheduler.Scheduler = {
+          executionMode: "sync",
+          shouldYield: () => false,
+          makeDispatcher: () => {
+            const fallback = normal.makeDispatcher()
+            return {
+              scheduleTask: (task, priority) => {
+                if (reject && scheduled++ === 0) {
+                  task()
+                  throw defect
+                }
+                fallback.scheduleTask(task, priority)
+              },
+              flush: () => fallback.flush(),
+            }
+          },
+        }
+        const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+          ...counterMembers,
+          startupCleanupOrder,
+          getInitialSnapshot: () => Effect.as(
+            Effect.addFinalizer(() => Effect.sync(() => { cleanups += 1 })),
+            { ...active(), count: 0 }
+          ),
+          transition: (snapshot, event: EventObject) =>
+            Effect.succeed(event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot),
+          start: () => Effect.sync(() => { starts += 1 }),
+        })
+        const actor = yield* Scope.provide(
+          Effect.provideService(createActor(logic, { systemId: "synchronous-owner-scheduler" }), Scheduler.Scheduler, scheduler),
+          owner
+        )
+        reject = true
+        const result = yield* Effect.exit(actor.start)
+        const registered = yield* actor.system.get("synchronous-owner-scheduler")
+        yield* Scope.close(owner, Exit.void)
+
+        assert.isTrue(Exit.isFailure(result) &&
+          result.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === defect))
+        assert.strictEqual(starts, 0)
+        assert.strictEqual(cleanups, 1)
+        assert.isTrue(Option.isNone(registered))
+      }), { discard: true })
+  )
+
   it.effect("[COV-1] [P0] a startup fork defect cleans up and releases overlapping callers", () =>
     Effect.forEach([
       { startupCleanupOrder: "startup-first", mode: "plain" },
@@ -2517,6 +2635,8 @@ describe("COV-1 actor-owned startup", () => {
       { startupCleanupOrder: "resource-first", mode: "owner-concurrent" },
       { startupCleanupOrder: "startup-first", mode: "queued-defect" },
       { startupCleanupOrder: "resource-first", mode: "queued-defect" },
+      { startupCleanupOrder: "startup-first", mode: "sync-defect" },
+      { startupCleanupOrder: "resource-first", mode: "sync-defect" },
     ] as const, ({ startupCleanupOrder, mode }) => {
       const entries: Array<Logger.Options<unknown>> = []
       const cleanupDefect = new Error("startup fork cleanup defect")
@@ -2530,22 +2650,36 @@ describe("COV-1 actor-owned startup", () => {
         const defect = new Error("startup fork scheduler defect")
         const tasks: Array<() => void> = []
         let yielding = true
+        let reject = false
         let rejected = 0
         let startupRan = false
         const scheduler: Scheduler.Scheduler = {
           executionMode: "async",
           shouldYield: () => yielding,
           makeDispatcher: () => ({
-            scheduleTask: (task) => {
-              if (!yielding) {
-                rejected += 1
-                if (mode === "queued-defect") tasks.push(task)
-                throw defect
-              }
-              tasks.push(task)
-            },
+            scheduleTask: (task) => { tasks.push(task) },
             flush: () => {},
           }),
+        }
+        const normal = new Scheduler.MixedScheduler("async")
+        const ownerScheduler: Scheduler.Scheduler = {
+          executionMode: "async",
+          shouldYield: () => false,
+          makeDispatcher: () => {
+            const fallback = normal.makeDispatcher()
+            return {
+              scheduleTask: (task, priority) => {
+                if (reject) {
+                  rejected += 1
+                  if (mode === "queued-defect") tasks.push(task)
+                  if (mode === "sync-defect") task()
+                  throw defect
+                }
+                fallback.scheduleTask(task, priority)
+              },
+              flush: () => fallback.flush(),
+            }
+          },
         }
         const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
           ...counterMembers,
@@ -2570,7 +2704,10 @@ describe("COV-1 actor-owned startup", () => {
           },
           start: () => Effect.sync(() => { startupRan = true }),
         })
-        const actor = yield* Scope.provide(createActor(logic, { systemId: "failed-start-worker" }), owner)
+        const actor = yield* Scope.provide(
+          Effect.provideService(createActor(logic, { systemId: "failed-start-worker" }), Scheduler.Scheduler, ownerScheduler),
+          owner
+        )
         const first = yield* Effect.forkIn(
           Effect.exit(Effect.provideService(actor.start, Scheduler.Scheduler, scheduler)),
           observers,
@@ -2591,6 +2728,7 @@ describe("COV-1 actor-owned startup", () => {
           ? yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
           : undefined
         const stopClaimed = mode !== "stop-first" || (yield* waitForStartupLatch(stopEntered))
+        reject = true
         yielding = false
         tasks.shift()?.()
         yield* Deferred.succeed(stopRelease, undefined)
@@ -3998,11 +4136,13 @@ describe("COV-1 actor-owned startup", () => {
       const release = yield* Deferred.make<void>()
       const defect = new Error("completed active devTools defect")
       const tasks: Array<() => void> = []
+      const creatorId = yield* Effect.fiberId
       let callerId: number | undefined
       let callbackFinished = false
       const scheduler: Scheduler.Scheduler = {
         executionMode: "async",
         shouldYield: (fiber) => {
+          if (fiber.id === creatorId) return false
           callerId ??= fiber.id
           return fiber.id !== callerId
         },
@@ -4017,12 +4157,12 @@ describe("COV-1 actor-owned startup", () => {
           },
         }),
       }
-      const actor = yield* Scope.provide(createActor(createMachine({}), {
+      const actor = yield* Scope.provide(Effect.provideService(createActor(createMachine({}), {
         devTools: () => Effect.onExit(
           Effect.andThen(Deferred.succeed(entered, undefined), Effect.andThen(Deferred.await(release), Effect.die(defect))),
           () => Effect.sync(() => { callbackFinished = true })
         ),
-      }), owner)
+      }), Scheduler.Scheduler, scheduler), owner)
       const first = yield* Effect.forkIn(Effect.provideService(actor.start, Scheduler.Scheduler, scheduler), observers, {
         startImmediately: true,
       })
@@ -4876,7 +5016,7 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
-  it.effect("[COV-1] [P0] startup identity exists when a worker closes its owner before fork returns", () =>
+  it.effect("[COV-1] [P0] startup cannot continue after its worker closes the owner", () =>
     Effect.gen(function* () {
       const tasks: Array<() => void> = []
       let callerId: number | undefined
