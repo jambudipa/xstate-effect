@@ -1633,9 +1633,6 @@ const build = <
       const inside = (yield* ProcessingActors).includes(actor)
       const previous = yield* Ref.getAndSet(processingStatus, Types.ProcessingStatus.Stopped)
       if (previous === Types.ProcessingStatus.Stopped) {
-        if (!inside && !fromFinalizer) {
-          yield* Deferred.await(ended)
-        }
         return
       }
       yield* Queue.shutdown(mailbox)
