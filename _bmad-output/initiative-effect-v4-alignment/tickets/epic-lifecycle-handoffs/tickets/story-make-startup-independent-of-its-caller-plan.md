@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 1
+review_loop_iteration: 2
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -37,6 +37,20 @@ deferred:
     location: >-
       packages/core/src/Actor.ts:1743
     severity: high
+  - summary: >-
+      A forked internal start can be mistaken for a startup wait cycle.
+    evidence: |-
+      A forked call to B's start inherited A's actor context. B's call to A's start returned before A's startup finished. The existing main build behaved the same. The contract for independently forked internal starts is not clear; verify it with the independent-work requirements in story 5.2.
+    location: >-
+      packages/core/src/Actor.ts:1848
+    severity: medium (unverified)
+  - summary: >-
+      Owner closure now completes emissions after child cleanup instead of before it.
+    evidence: |-
+      A held child finalizer kept the emissions reader pending in the new build, while the existing main build completed it. Emissions termination is outside this story; verify the requested cleanup order in story 1.2 and the emissions contract in story 2.1.
+    location: >-
+      packages/core/src/Actor.ts:1527
+    severity: medium
 ---
 
 <intent-contract>
@@ -104,8 +118,19 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the third repair, COV-1 passed 111 tests on the final test file. The related actor, CONC-2 and P14 files passed 29, and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit and the settlement gate passed. All 12 review probes passed on Effect 4.1.4 and 4.0.0; four peer-floor scheduler probes used adapted dispatchers. The three new race tests first failed in a run with 107 passes. The full `pnpm check` remains for the final runtime gate.
 - After the fourth repair, COV-1 passed 115 tests; the related actor, CONC-2 and P14 files passed 29; and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes passed on Effect 4.1.4 and 4.0.0. The 16 startup probes were also run on the final Effect 4.0.0 build; scheduler-controlled probes used their peer-floor dispatchers. A child continuation can be interrupted when its owning scope closes; the separate re-entry test verifies that parent stop does not wait for the child.
 - After the fifth repair, COV-1, COV-4 and P14 passed 152 tests; actor and CONC-2 passed 13; and the affected upstream files passed 156. Typecheck, build, targeted lint, Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes and 16 earlier probes passed on Effect 4.1.4 and 4.0.0; two new peer-floor probes used adapted dispatchers. The terminal devTools check preserves completed callback defects and cancels a callback still pending at actor closure.
+- After the follow-up repair, COV-1 passed 124 tests, P14 passed 16, actor and CONC-2 passed 13, and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes and 21 earlier probes passed on Effect 4.1.4 and 4.0.0. A terminal callback that is explicitly uninterruptible can delay owner closure until it finishes.
 
 ## Plan Change Log
+
+### 2026-11-18 — Owned adapter and failed-start handoff repair
+
+The second follow-up review exposed two startup failures. Repair the current implementation incrementally and preserve the earlier compatibility fixes and regressions.
+
+- A terminal devTools callback that waits and later completes must be allowed to complete while its owner remains open. Preserve its original defect, preserve cleanup-before-callback order, and keep the callback owned so owner closure or an explicit stop can interrupt it. Do not cancel a healthy asynchronous callback merely because it did not finish in its first scheduler turn.
+- If custom startup has already failed when a concurrent stop claims termination, preserve the original actor error and release every startup caller after the winning cleanup. A stop that cancels work before it fails retains the existing stop outcome.
+- Correct the newly added test that required an otherwise healthy terminal callback to be cancelled immediately. Test normal delayed completion, a delayed defect, owner closure and explicit stop with deterministic latches.
+
+Add deterministic regressions for the failure-before-stop handoff and callback ownership. Preserve DEV-52, the startup barrier and child ordering. Re-run affected checks and peer-floor probes; refresh settlement certificates when source changes invalidate them. The independently forked internal-start question and emissions timing remain assigned to their owning stories.
 
 ### 2026-11-18 — Terminal devTools compatibility repair
 
@@ -172,6 +197,17 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Second follow-up review pass
+
+- verdicts: 4 findings — high 2, medium 1, low 0, false 0, maybe-false 1
+- findings:
+  - `[high]` `[bad_plan]` A delayed terminal devTools defect is cancelled before it can reach start — the new build cancelled the callback and returned success; the existing main build waited and returned its defect. The repair must keep the callback owned and await it while its owner is open.
+  - `[high]` `[bad_plan]` A custom startup failure can be lost during concurrent stop — a controlled scheduler observed the original failure before stop, then stop returned with a stopped snapshot while startup remained pending. The repair must coordinate the failed outcome with the winning cleanup.
+  - `[maybe-false]` `[defer]` A forked internal start can be mistaken for a wait cycle — both the new and existing main builds let B continue before A finished. The remaining question is whether the internal-start contract requires B to wait in this independent fork; story 5.2 will settle it against independent-work and compatibility checks. If wrong, severity is medium.
+  - `[medium]` `[defer]` Owner closure delays emissions completion until child cleanup, unlike the existing main build — a latch probe confirmed both orders. Emissions termination is excluded from this story. Stories 1.2 and 2.1 will verify the user-requested cleanup and emissions contract.
+
+The user requires incremental repair of passing work, so no implementation commits are reverted.
 
 ### 2026-11-18 — Follow-up review pass
 
