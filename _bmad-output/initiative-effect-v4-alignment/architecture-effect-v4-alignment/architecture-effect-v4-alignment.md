@@ -108,6 +108,15 @@ flowchart TD
 - **Scheduler boundary:** The worker uses an independent Effect scheduler with the supervisor creator's execution mode. It preserves application services captured by scope finalizers and remains owned when its creator's scheduler stops.
 - **Source:** The user chose, "Add an explicit close marker; callers opt in." The startup plan records the peer tests, the parallel-scope trade-off and the remaining unmarked race.
 
+### AD-13 — Opt-in actor stop request [PROPOSED]
+
+- **Binds:** actor finalizers that must request their actor's stop without waiting for their own cleanup.
+- **Rule:** `makeStopRequest` starts one worker in the caller's supervisor scope. Its request reports acceptance or unavailability. Its completion reports the worker's actual exit after its children finish; it does not report a competing stop's outcome. A cyclic finalizer may await acceptance but must not await completion. Unmarked `actor.stop` retains its existing behavior.
+- **Ownership boundary:** The supervisor must outlive the cyclic finalizer and must not wait for that finalizer while closing. Reject a supervisor within the actor's own enclosing scope. Reject an actor whose scope cannot be inspected because it comes from another package copy. An application must also avoid dependencies that the scope ancestry does not reveal.
+- **Context boundary:** The worker uses its own scheduler in the creator's execution mode. It clears private actor-processing and closing markers so an independent request cannot inherit a false re-entry classification. It retains application services. The worker remains owned by the supervisor.
+- **Compatibility:** The separate `StopRequestSupervisorError` reports construction failures and does not extend `XStateError`. Existing cleanup, actor stop, owner-close request and error union contracts remain unchanged.
+- **Source:** The owner chose, "Add an opt-in stop request; change cyclic callers." The startup plan records the unresolved unmarked race and the required peer and lifecycle checks.
+
 ## Consistency Conventions
 
 | Concern | Convention |
