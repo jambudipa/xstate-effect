@@ -2920,6 +2920,120 @@ describe("COV-1 actor-owned startup", () => {
     }, { discard: true })
   )
 
+  it.effect("[COV-1] [P0] a failed mailbox installation cleans up and releases callers", () =>
+    Effect.forEach([
+      { startupCleanupOrder: "startup-first", mode: "direct" },
+      { startupCleanupOrder: "resource-first", mode: "direct" },
+      { startupCleanupOrder: "startup-first", mode: "queued" },
+      { startupCleanupOrder: "resource-first", mode: "queued" },
+      { startupCleanupOrder: "startup-first", mode: "synchronous" },
+      { startupCleanupOrder: "resource-first", mode: "synchronous" },
+    ] as const, ({ startupCleanupOrder, mode }) => Effect.scoped(Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const cleanupRelease = yield* Deferred.make<void>()
+      const defect = new Error("mailbox scheduler defect")
+      const normal = new Scheduler.MixedScheduler("async")
+      const queued: Array<() => void> = []
+      let reject = false
+      let rejected = 0
+      let starts = 0
+      let events = 0
+      let cleanups = 0
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => false,
+        makeDispatcher: () => {
+          const fallback = normal.makeDispatcher()
+          return {
+            scheduleTask: (task, priority) => {
+              if (reject) {
+                reject = false
+                rejected += 1
+                if (mode === "queued") queued.push(task)
+                if (mode === "synchronous") task()
+                throw defect
+              }
+              fallback.scheduleTask(task, priority)
+            },
+            flush: () => fallback.flush(),
+          }
+        },
+      }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        startupCleanupOrder,
+        getInitialSnapshot: () => Effect.as(
+          Effect.addFinalizer(() => Effect.gen(function* () {
+            cleanups += 1
+            yield* Deferred.succeed(cleanupEntered, undefined)
+            yield* Deferred.await(cleanupRelease)
+          })),
+          { ...active(), count: 0 }
+        ),
+        start: () => Effect.gen(function* () {
+          starts += 1
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+          reject = true
+        }),
+        transition: (snapshot, event: EventObject) => Effect.sync(() => {
+          if (event.type === "INC") events += 1
+          return event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "mailbox-install-defect" }), owner)
+      yield* controlActorScheduler(scheduler)
+      const first = yield* Effect.forkIn(Effect.exit(actor.start), observers, { startImmediately: true })
+      const started = yield* waitForStartupLatch(entered)
+      const second = yield* Effect.forkIn(Effect.exit(actor.start), observers, { startImmediately: true })
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      yield* Deferred.succeed(release, undefined)
+      const reachedCleanup = yield* waitForStartupLatch(cleanupEntered)
+      const held = first.pollUnsafe() === undefined && second.pollUnsafe() === undefined &&
+        sending.pollUnsafe() === undefined
+      yield* Deferred.succeed(cleanupRelease, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      const firstExit = first.pollUnsafe()
+      const secondExit = second.pollUnsafe()
+      const registered = yield* actor.system.get("mailbox-install-defect")
+      const lateStart = yield* Effect.forkIn(Effect.exit(actor.start), observers, { startImmediately: true })
+      const lateSend = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      const lateReturned = yield* eventually(Effect.sync(() =>
+        lateStart.pollUnsafe() !== undefined && lateSend.pollUnsafe() !== undefined))
+      for (const task of queued) task()
+      yield* settle
+      const snapshot = yield* actor.getSnapshot
+      if (returned && lateReturned) {
+        yield* Scope.close(owner, Exit.void)
+        yield* Scope.close(observers, Exit.void)
+      } else {
+        yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      }
+      const hasDefect = (exit: Exit.Exit<Exit.Exit<void>> | undefined) =>
+        exit !== undefined && Exit.isSuccess(exit) && Exit.isFailure(exit.value) &&
+        exit.value.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === defect)
+
+      assert.isTrue(started)
+      assert.strictEqual(rejected, 1)
+      assert.isTrue(reachedCleanup, "a failed mailbox installation starts actor cleanup")
+      assert.isTrue(held, "startup callers and the send wait for cleanup")
+      assert.isTrue(returned, "startup callers and the send return after cleanup")
+      assert.isTrue(hasDefect(firstExit), "the first caller receives the scheduling defect")
+      assert.isTrue(hasDefect(secondExit), "the overlapping caller receives the same defect")
+      assert.isTrue(lateReturned, "later calls cannot remain on an abandoned mailbox")
+      assert.isTrue(Option.isNone(registered), "the failed actor unregisters")
+      assert.strictEqual(starts, 1)
+      assert.strictEqual(events, 0, "a failed mailbox worker cannot consume queued events")
+      assert.strictEqual(cleanups, 1)
+      assert.strictEqual(snapshot.status, "stopped")
+    })), { discard: true })
+  )
+
   it.effect("[COV-1] [P0] owner closure between the startup claim and worker installation releases waiters", () =>
     Effect.gen(function* () {
       const tasks: Array<() => void> = []

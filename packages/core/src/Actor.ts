@@ -2092,6 +2092,47 @@ const build = <
                 }
                 return false
               })
+              const installed = yield* Deferred.make<void>()
+              /** Recovers either worker installation without using its failed scheduler. */
+              const recoverInstallation = (failure: Exit.Failure<void, never>): Effect.Effect<void> =>
+                Effect.gen(function* () {
+                  const accepted = yield* Ref.modify(startupInstallationFailure, (previous) => {
+                    const running = Ref.getUnsafe(processingStatus) === Types.ProcessingStatus.Running
+                    const open = lifetime.state._tag !== "Closed" && !Deferred.isDoneUnsafe(startup)
+                    const unclaimed = Option.isNone(previous) && Option.isNone(Ref.getUnsafe(startupExitAfterClose))
+                    return running && open && unclaimed
+                      ? [true, Option.some(failure)] as const
+                      : [false, previous] as const
+                  })
+                  if (accepted) {
+                    // Do not publish the failed worker before its owned cleanup finishes.
+                    yield* Ref.set(startupFinishing, true)
+                    const recover = Effect.gen(function* () {
+                      const cleanup = yield* Effect.exit(stopActor(false))
+                      yield* Deferred.done(installed, Exit.void)
+                      if (Exit.isFailure(cleanup)) {
+                        yield* Effect.catchCause(reportUnhandledError(cleanup.cause), () => Effect.void)
+                      }
+                    }).pipe(Effect.updateService(ProcessingActors, () => []))
+                    yield* Effect.provideService(
+                      Effect.gen(function* () {
+                        const ready = yield* Deferred.make<void>()
+                        // Attach recovery to the actor before it can close the lifetime.
+                        yield* Effect.forkIn(
+                          Effect.andThen(Deferred.await(ready), recover),
+                          enclosing,
+                          { startImmediately: true, uninterruptible: true }
+                        )
+                        yield* Deferred.done(ready, Exit.void)
+                      }),
+                      Scheduler.Scheduler,
+                      new Scheduler.MixedScheduler("async")
+                    )
+                  } else {
+                    // A stop or another completed outcome already won the handoff.
+                    yield* Deferred.done(installed, Exit.void)
+                  }
+                })
               const work = Effect.gen(function* () {
                 // A closed scope can reject the worker before it executes on Effect 4.1.
                 // Effect 4.0 can execute a prefix, so check before any registration.
@@ -2330,29 +2371,52 @@ const build = <
                 }
 
                 // Install the mailbox worker as one interrupt-protected handoff.
-                yield* Effect.uninterruptible(Effect.gen(function* () {
+                const mailboxInstallation = yield* Effect.exit(Effect.uninterruptible(Effect.gen(function* () {
                   if (lifetime.state._tag === "Closed" || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
                     return
                   }
-                  // The worker cannot take an event until its handle is visible to stopChild.
+                  // Attach the gated worker using a scheduler independent of the one being installed.
                   const mailboxReady = yield* Deferred.make<void>()
-                  const fiber = yield* Effect.andThen(
-                    Effect.interruptible(Deferred.await(mailboxReady)),
-                    processLoop
-                  ).pipe(
-                    Effect.provideService(ProcessingActors, [actor]),
-                    Scope.provide(lifetime),
-                    Effect.provideContext(services),
-                    Effect.forkIn(lifetime)
+                  const fiber = yield* Effect.provideService(
+                    Effect.forkIn(
+                      Effect.andThen(
+                        Effect.interruptible(Deferred.await(mailboxReady)),
+                        processLoop.pipe(
+                          Effect.provideService(ProcessingActors, [actor]),
+                          Scope.provide(lifetime),
+                          Effect.provideContext(services),
+                          Effect.provideService(Scheduler.Scheduler, actorScheduler)
+                        )
+                      ),
+                      lifetime,
+                      { startImmediately: true }
+                    ),
+                    Scheduler.Scheduler,
+                    new Scheduler.MixedScheduler("async")
                   )
                   yield* Ref.set(processingFiber, Option.some(fiber))
-                  yield* Deferred.done(mailboxReady, Exit.void)
                   yield* Ref.update(pendingSends, (pending) => [...pending, startupBarrier])
                   const accepted = yield* Queue.offer(mailbox, { kind: "barrier", processed: startupBarrier })
                   if (!accepted) {
                     yield* releaseWaiter(startupBarrier)
                   }
-                }))
+                  yield* Effect.sync(() => {
+                    let returned = false
+                    let invoked = false
+                    actorScheduler.makeDispatcher().scheduleTask(() => {
+                      if (returned) {
+                        Deferred.doneUnsafe(mailboxReady, Exit.void)
+                      } else {
+                        invoked = true
+                      }
+                    }, 0)
+                    returned = true
+                    if (invoked) Deferred.doneUnsafe(mailboxReady, Exit.void)
+                  })
+                })))
+                if (Exit.isFailure(mailboxInstallation)) {
+                  yield* recoverInstallation(mailboxInstallation)
+                }
               }).pipe(
                 Effect.onExit((exit) => Effect.gen(function* () {
                   let selfInterrupted = false
@@ -2388,7 +2452,6 @@ const build = <
                 Effect.updateService(ProcessingActors, () => [actor]),
                 preserveClosingAncestry
               )
-              const installed = yield* Deferred.make<void>()
               const installation = yield* Effect.exit(Effect.gen(function* () {
                 // The worker cannot run user startup before its scope owns its handle.
                 const fiber = yield* Effect.provideService(
@@ -2412,41 +2475,7 @@ const build = <
                 })
               }))
               if (Exit.isFailure(installation)) {
-                const accepted = yield* Ref.modify(startupInstallationFailure, (previous) => {
-                  const running = Ref.getUnsafe(processingStatus) === Types.ProcessingStatus.Running
-                  const open = lifetime.state._tag !== "Closed" && !Deferred.isDoneUnsafe(startup)
-                  const unclaimed = Option.isNone(previous) && Option.isNone(Ref.getUnsafe(startupExitAfterClose))
-                  return running && open && unclaimed
-                    ? [true, Option.some(installation)] as const
-                    : [false, previous] as const
-                })
-                if (accepted) {
-                  // The caller's scheduler may be defective, so the owner runs cleanup.
-                  const recover = Effect.gen(function* () {
-                    const cleanup = yield* Effect.exit(stopActor(false))
-                    yield* Deferred.done(installed, Exit.void)
-                    if (Exit.isFailure(cleanup)) {
-                      yield* Effect.catchCause(reportUnhandledError(cleanup.cause), () => Effect.void)
-                    }
-                  }).pipe(Effect.updateService(ProcessingActors, () => []))
-                  yield* Effect.provideService(
-                    Effect.gen(function* () {
-                      const ready = yield* Deferred.make<void>()
-                      // Attach recovery to the actor before it can close the lifetime.
-                      yield* Effect.forkIn(
-                        Effect.andThen(Deferred.await(ready), recover),
-                        enclosing,
-                        { startImmediately: true, uninterruptible: true }
-                      )
-                      yield* Deferred.done(ready, Exit.void)
-                    }),
-                    Scheduler.Scheduler,
-                    new Scheduler.MixedScheduler("async")
-                  )
-                } else {
-                  // A stop or another completed outcome already won the handoff.
-                  yield* Deferred.done(installed, Exit.void)
-                }
+                yield* recoverInstallation(installation)
               }
             }
             if (caller !== undefined) {
