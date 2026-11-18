@@ -1142,6 +1142,12 @@ const build = <
       "sequential"
     )
     const lifetime = yield* Scope.fork(enclosing, "sequential")
+    const resourceFirst = logic.startupCleanupOrder === "resource-first"
+    // The finish claim also records the stop-transition outcome for scope closure.
+    const finished = yield* Ref.make<Option.Option<{
+      readonly transition: Deferred.Deferred<Exit.Exit<void>>
+      readonly ready: Deferred.Deferred<void>
+    }>>(Option.none())
     // Separate keys let a captured outer context merge with this actor's active closure.
     const closingActor = Context.Reference(nextClosingActorKey(), { defaultValue: () => false })
     // Scope finalizers can restore captured services, so track the closing fibers per actor.
@@ -1161,6 +1167,8 @@ const build = <
     const startupExitAfterClose = yield* Ref.make<Option.Option<Exit.Exit<void>>>(Option.none())
     // Identity is recorded inside the worker before it can close its owner.
     const startupFiberId = yield* Ref.make<Option.Option<number>>(Option.none())
+    // A concurrent stop transition must not await its own lifetime closure.
+    const stopTransitionFiberId = yield* Ref.make<Option.Option<number>>(Option.none())
     // The scope-owned startup may need interruption before the mailbox exists.
     const startupFiber = yield* Ref.make<Option.Option<Fiber.Fiber<unknown, unknown>>>(Option.none())
     // A close already in progress publishes terminal signals in its last finalizer.
@@ -1191,12 +1199,34 @@ const build = <
     }))
     // A stopped actor removes its enclosing scope from the owner's scope as well.
     // A terminal adapter keeps that owner until it has run after the actor's cleanup.
-    yield* Scope.addFinalizerExit(lifetime, (exit) => Effect.flatMap(
-      Ref.get(terminalAdapterPending),
-      (pending) => pending ? Effect.void : Scope.close(enclosing, exit)
-    ))
+    yield* Scope.addFinalizerExit(lifetime, (exit) => Effect.gen(function* () {
+      if (resourceFirst) {
+        const finishing = yield* Ref.get(finished)
+        if (Option.isSome(finishing)) {
+          const closingFiber = yield* Effect.fiberId
+          const insideTransition = Option.exists(yield* Ref.get(stopTransitionFiberId), (id) => id === closingFiber)
+          if (!insideTransition) {
+            const transitionExit = yield* Deferred.await(finishing.value.transition)
+            if (Exit.isFailure(transitionExit)) {
+              // A transition worker can fail before its body starts.
+              yield* Effect.onExit(
+                Effect.onExit(system.scheduler.cancelAll(actor), () => system.unregister(actor)),
+                () => Effect.gen(function* () {
+                  const current = yield* SubscriptionRef.get(snapshotRef)
+                  if (current.status === "active") {
+                    yield* commit(Snap.withStatus(current, { status: "stopped" }))
+                  }
+                })
+              )
+            }
+          }
+        }
+      }
+      if (!(yield* Ref.get(terminalAdapterPending))) {
+        yield* Scope.close(enclosing, exit)
+      }
+    }))
     // Resource-first startup owns a child scope registered before user resources.
-    const resourceFirst = logic.startupCleanupOrder === "resource-first"
     const startupLifetime = resourceFirst ? yield* Scope.fork(lifetime, "sequential") : lifetime
     // The caller's services: the logic's work after creation reads them too (SD-8)
     const services = yield* Effect.context<R>()
@@ -1234,9 +1264,6 @@ const build = <
     // How many events and stops the processing has taken from the mailbox: a drain gives it
     // (SD-28), so a system's settle can tell whether a round of drains processed any
     const processedEntries = yield* Ref.make(0)
-
-    // Whether the stop procedure ran: it runs once
-    const finished = yield* Ref.make(false)
 
     // Set when the scope that owns the actor closes: that stop releases the actor without
     // handing the stop event to its logic (see the finalizer at the end)
@@ -1514,12 +1541,27 @@ const build = <
     const closeLifetime = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
       Effect.gen(function* () {
         const fiber = yield* Effect.fiberId
+        const reentrant = resourceFirst && (
+          (yield* closingActor) || (yield* Ref.get(closingFibers)).includes(fiber) ||
+          Option.exists(yield* Ref.get(startupFiberId), (id) => id === fiber) ||
+          Option.exists(yield* Ref.get(stopTransitionFiberId), (id) => id === fiber)
+        )
         yield* Ref.update(closingFibers, (fibers) => [...fibers, fiber])
+        const releaseTransition = Effect.asVoid(Effect.flatMap(
+          Ref.get(finished),
+          Option.match({
+            onNone: () => Effect.void,
+            onSome: (finishing) => Deferred.done(finishing.ready, Exit.void),
+          })
+        ))
         const close = resourceFirst
           ? Effect.suspend(() => {
             // Claim closure before interrupting: re-entry must not wait for its own worker.
             const finalizers = Scope.closeUnsafe(lifetime, exit)
-            if (finalizers === undefined) return Effect.void
+            if (finalizers === undefined) {
+              // A separate owner must wait for the closer; re-entry cannot wait for itself.
+              return Effect.andThen(releaseTransition, reentrant ? Effect.void : Deferred.await(closed))
+            }
             const request = Effect.gen(function* () {
               const startupHandle = yield* Ref.get(startupFiber)
               if (Option.isSome(startupHandle) && startupHandle.value.id !== fiber &&
@@ -1528,8 +1570,8 @@ const build = <
                 yield* Effect.sync(() => startupHandle.value.interruptUnsafe(fiber))
               }
             })
-            // Run the claimed finalizers even if requesting interruption defects.
-            return Effect.onExit(request, () => finalizers)
+            // Release the transition and run finalizers even if the request defects.
+            return Effect.onExit(request, () => Effect.onExit(releaseTransition, () => finalizers))
           })
           : Scope.close(lifetime, exit)
         yield* close.pipe(
@@ -1552,19 +1594,54 @@ const build = <
      */
     const finish = (wasRunning: boolean): Effect.Effect<void> =>
       Effect.gen(function* () {
-        if (yield* Ref.getAndSet(finished, true)) {
-          return
-        }
-        if (wasRunning) {
-          const current = yield* SubscriptionRef.get(snapshotRef)
-          if (current.status === "active") {
-            yield* (yield* Ref.get(released))
-              ? commit(Snap.withStatus(current, { status: "stopped" }))
-              : processStop(current)
+        const transitionDone = yield* Deferred.make<Exit.Exit<void>>()
+        const transitionReady = yield* Deferred.make<void>()
+        const claimed = yield* Ref.modify(finished, (previous) => Option.isSome(previous)
+          ? [false, previous] as const
+          : [true, Option.some({ transition: transitionDone, ready: transitionReady })] as const)
+        if (!claimed) return
+
+        const current = wasRunning ? Option.some(yield* SubscriptionRef.get(snapshotRef)) : Option.none<TSnapshot>()
+        const active = Option.filter(current, (snapshot) => snapshot.status === "active")
+        const releasedByOwner = yield* Ref.get(released)
+        const startupHandle = yield* Ref.get(startupFiber)
+        const closer = yield* Effect.fiberId
+        const overlap = resourceFirst && !releasedByOwner && Option.isSome(active) &&
+          Option.exists(startupHandle, (fiber) => fiber.id !== closer && fiber.pollUnsafe() === undefined)
+        const unregister = Effect.andThen(system.scheduler.cancelAll(actor), system.unregister(actor))
+
+        if (overlap && Option.isSome(active)) {
+          // The worker waits for the lifetime close claim before it runs user transition code.
+          const transition = Effect.andThen(
+            Deferred.await(transitionReady),
+            Effect.andThen(processStop(active.value), unregister)
+          )
+          const setup = yield* Effect.exit(Effect.gen(function* () {
+            const worker = yield* Effect.forkChild(transition, { startImmediately: true, uninterruptible: true })
+            yield* Ref.set(stopTransitionFiberId, Option.some(worker.id))
+            yield* Effect.sync(() => {
+              worker.addObserver((exit) => { Deferred.doneUnsafe(transitionDone, Exit.succeed(exit)) })
+            })
+          }))
+          if (Exit.isFailure(setup)) {
+            // A failed fork must release the scope gate and retain its original cause.
+            yield* Deferred.succeed(transitionDone, Exit.failCause(setup.cause))
           }
+        } else {
+          if (Option.isSome(active) && !releasedByOwner) {
+            yield* Ref.set(stopTransitionFiberId, Option.some(closer))
+          }
+          const transition = Effect.gen(function* () {
+            if (Option.isSome(active)) {
+              yield* releasedByOwner
+                ? commit(Snap.withStatus(active.value, { status: "stopped" }))
+                : processStop(active.value)
+            }
+            yield* unregister
+          })
+          yield* Effect.onExit(transition, (exit) => Deferred.succeed(transitionDone, exit))
         }
-        yield* system.scheduler.cancelAll(actor)
-        yield* system.unregister(actor)
+
         const publish = Effect.gen(function* () {
           // The last item ends every changes stream; late readers receive the same snapshot.
           yield* SubscriptionRef.set(streamItems, { snapshot: yield* SubscriptionRef.get(snapshotRef), last: true })
@@ -1576,6 +1653,11 @@ const build = <
         const closeExit = yield* (resourceFirst
           ? Effect.exit(closeLifetime(Exit.void))
           : Effect.as(closeLifetime(Exit.void), Exit.void))
+        if (overlap) {
+          // An external owner may have claimed the scope while this finish was starting.
+          yield* Deferred.await(transitionDone)
+          yield* Deferred.await(closed)
+        }
         if (!(yield* Deferred.isDone(closed))) {
           // An owner close ends emissions before its children run their finalizers.
           yield* endEmissions
@@ -1586,6 +1668,12 @@ const build = <
           }
         } else {
           yield* publish
+        }
+        const transitionExit = yield* Deferred.await(transitionDone)
+        if (Exit.isFailure(transitionExit)) {
+          return yield* Effect.failCause(Exit.isFailure(closeExit)
+            ? Cause.combine(transitionExit.cause, closeExit.cause)
+            : transitionExit.cause)
         }
         if (Exit.isFailure(closeExit)) {
           return yield* Effect.failCause(closeExit.cause)
