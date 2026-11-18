@@ -2638,11 +2638,29 @@ const build = <
         const callers = yield* ProcessingActors
         const caller = callers[callers.length - 1]
         const callerInternals = Option.flatMap(Option.fromNullishOr(caller), internalsOf)
-        if (Option.isSome(callerInternals)) {
-          yield* restore(Effect.raceFirst(
-            Effect.interruptible(Deferred.await(ended)),
-            Effect.interruptible(Deferred.await(callerInternals.value.stopping))
-          ))
+        if (Option.isSome(callerInternals) && caller !== undefined) {
+          const waits = Option.getOrElse(startupWaitsOf(caller), () => startupWaits)
+          const token = {}
+          const registered = yield* Ref.modify(waits, (pending) =>
+            startupWouldCycle(pending, callers, actor)
+              ? [false, pending] as const
+              : [true, [...pending, { caller, target: actor, token }]] as const
+          )
+          if (!registered) return
+          const installed = Option.isSome(yield* Ref.get(processingFiber))
+          const started = yield* Deferred.isDone(startup)
+          // An installed worker must process its queued stop. A still-starting child must
+          // instead release the parent's macrostep when that parent begins termination.
+          const waiting = installed && started
+            ? Deferred.await(ended)
+            : Effect.raceFirst(
+              Effect.interruptible(Deferred.await(ended)),
+              Effect.interruptible(Deferred.await(callerInternals.value.stopping))
+            )
+          yield* Effect.ensuring(
+            restore(waiting),
+            Ref.update(waits, (pending) => pending.filter((wait) => wait.token !== token))
+          )
         } else {
           yield* restore(Deferred.await(ended))
         }

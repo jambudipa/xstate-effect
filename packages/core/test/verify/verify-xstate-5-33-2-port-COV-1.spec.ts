@@ -4099,6 +4099,92 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] parent stop delivers the stop event to an installed transition child", () =>
+    Effect.gen(function* () {
+      const seen: Array<string> = []
+      const child = fromTransition((count: number, event: EventObject) => {
+        seen.push(event.type)
+        return count + 1
+      }, 0)
+      const parent = yield* createActor(createMachine({
+        entry: spawnChild(child, { id: "transition-child" }),
+      }))
+      yield* parent.start
+      const spawned = (yield* parent.getSnapshot).children["transition-child"]
+      if (spawned === undefined) return yield* Effect.die("the transition child was not built")
+      const before = yield* spawned.getSnapshotUntyped
+      yield* parent.stop
+      const after = yield* spawned.getSnapshotUntyped
+
+      assert.strictEqual(before.status, "active")
+      assert.deepStrictEqual(seen, ["xstate.stop"])
+      assert.strictEqual(after.status, "active")
+    })
+  )
+
+  it.effect("[COV-1] [P0] a running child can stop its parent while its stop is queued", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const rescue = yield* Deferred.make<void>()
+      const seen: Array<string> = []
+      let parentStop: Effect.Effect<void> = Effect.void
+      const child = makeActorLogic<CountSnapshot, { readonly type: "GO" }, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => {
+          if (event.type === "GO") {
+            return Effect.gen(function* () {
+              yield* Deferred.succeed(entered, undefined)
+              yield* Deferred.await(release)
+              const stopping = yield* Effect.forkIn(parentStop, observers, { startImmediately: true })
+              const returned = yield* Effect.raceFirst(
+                Effect.as(Fiber.await(stopping), true),
+                Effect.as(Deferred.await(rescue), false)
+              )
+              if (returned) seen.push("parent-stop-returned")
+              return snapshot
+            })
+          }
+          if (event.type === "xstate.stop") {
+            return Effect.sync(() => {
+              seen.push("child-stop")
+              const stopped: CountSnapshot = { ...snapshot, status: "stopped" }
+              return stopped
+            })
+          }
+          return Effect.succeed(snapshot)
+        },
+      })
+      const parent = yield* Scope.provide(createActor(createMachine({
+        invoke: { id: "running-child", src: child },
+      })), owner)
+      parentStop = parent.stop
+      yield* parent.start
+      const spawned = (yield* parent.getSnapshot).children["running-child"]
+      if (spawned === undefined) return yield* Effect.die("the running child was not built")
+      yield* spawned.sendUntyped({ type: "GO" })
+      const reachedChild = yield* waitForStartupLatch(entered)
+      const stopping = yield* Effect.forkIn(parent.stop, observers, { startImmediately: true })
+      yield* settle
+      const waitedForMacrostep = stopping.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      const returnedBeforeRescue = yield* eventually(Effect.sync(() =>
+        stopping.pollUnsafe() !== undefined && seen.includes("parent-stop-returned")))
+      yield* Deferred.succeed(rescue, undefined)
+      const returned = yield* eventually(Effect.sync(() => stopping.pollUnsafe() !== undefined))
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedChild)
+      assert.isTrue(waitedForMacrostep)
+      assert.isTrue(returnedBeforeRescue, "the child re-enters its stopping parent without a cycle")
+      assert.isTrue(returned)
+      assert.deepStrictEqual(seen, ["parent-stop-returned", "child-stop"])
+    })
+  )
+
   it.effect("[COV-1] [P0] parent stop releases a queued child stop during startup", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
