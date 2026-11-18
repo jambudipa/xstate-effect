@@ -1226,7 +1226,9 @@ const build = <
   logic: ActorLogic<TSnapshot, TEvent, TInput, TEmitted, R>,
   options?: ActorOptions<ActorLogic<TSnapshot, TEvent, TInput, TEmitted, R>>
 ): Effect.Effect<Actor<TSnapshot, TEvent, TEmitted>, never, Scope.Scope | R> =>
-  Effect.gen(function* () {
+  Effect.suspend(() => {
+    let constructionCleanup: Effect.Effect<void> = Effect.void
+    return Effect.onExit(Effect.gen(function* () {
     // Parent reference
     const parent: Option.Option<AR.AnyActorRef> = Option.fromNullishOr(options?.parent)
 
@@ -2881,7 +2883,15 @@ const build = <
     Object.defineProperty(actor, ActorInternalsKey, { value: internals })
     Object.defineProperty(actor, StartupWaitsKey, { value: ownedStartupWaits })
     Object.defineProperty(actor, ActorLifetimeKey, { value: lifetime })
-    Object.defineProperty(actor, RegistrationAllowedKey, { value: () => Ref.getUnsafe(registrationAllowed) })
+    Object.defineProperty(actor, RegistrationAllowedKey, {
+      value: () => Ref.getUnsafe(registrationAllowed) &&
+        enclosing.state._tag !== "Closed" && lifetime.state._tag !== "Closed",
+    })
+    // Construction can be interrupted before the normal stop finalizer exists.
+    constructionCleanup = Effect.andThen(Ref.set(registrationAllowed, false), system.unregister(actor))
+    // The enclosing finalizer runs before actor resource finalizers while creation is pending.
+    yield* Scope.addFinalizer(enclosing, Effect.suspend(() =>
+      Ref.getUnsafe(stopFinalizerInstalled) ? Effect.void : constructionCleanup))
     // The delivery behind `send`, without its inspection event, for a relay that waits (SD-28)
     const waitingDelivery: WaitingDelivery = (event) => deliver(event as TEvent)
     Object.defineProperty(actor, WaitingDeliveryKey, { value: waitingDelivery })
@@ -3226,6 +3236,7 @@ const build = <
     yield* Ref.set(stopFinalizerInstalled, true)
 
     return actor
+    }), (exit) => Exit.isFailure(exit) ? constructionCleanup : Effect.void)
   })
 
 // ============================================================
