@@ -59,6 +59,7 @@ export interface ActorLogic<
 > {
   readonly [ActorLogicTypeId]: ActorLogicVariance<TSnapshot, TEvent, TInput, TEmitted, R>
   readonly config?: unknown
+  readonly startupCleanupOrder?: "startup-first" | "resource-first"
   readonly transition: (snapshot: TSnapshot, event: TEvent) => Effect.Effect<TSnapshot, Errors.TransitionError, ActorScope | R>
   readonly getInitialSnapshot: (input: TInput) => Effect.Effect<TSnapshot, Errors.InitializationError, ActorScope | R>
   readonly restoreSnapshot?: (persisted: unknown) => Effect.Effect<TSnapshot, Errors.RestoreError, ActorScope | R>
@@ -77,6 +78,7 @@ requirements of the logic.
 | --- | --- | --- |
 | `[ActorLogicTypeId]` | yes | The marker. `makeActorLogic` adds it. |
 | `config` | no | Any value. The built-in logics keep their creator function here. |
+| `startupCleanupOrder` | no | The cleanup order when explicit stop interrupts `start`. |
 | `getInitialSnapshot(input)` | yes | The snapshot that the actor starts from, for its input. |
 | `transition(snapshot, event)` | yes | The next snapshot for an event. |
 | `getPersistedSnapshot(snapshot)` | yes | The persisted form of a snapshot. It needs no service. |
@@ -108,6 +110,18 @@ How an actor uses the members:
 - **Persistence.** `actor.getPersistedSnapshot` calls `getPersistedSnapshot`.
 - **Requirements.** `R` joins the requirements of `createActor`. The actor reads the services from
   the caller of `createActor`.
+
+### Startup cleanup order
+
+The default `"startup-first"` order waits for interruption cleanup in `start`, runs the stop
+transition, then closes actor-scope resources. If that interruption cleanup waits for an actor-scope
+resource finalizer, the default order can deadlock. Set `startupCleanupOrder` to `"resource-first"`
+on the logic to let actor resources close while startup cleanup is pending. The policy follows the
+logic when it is invoked or spawned as a child. External callers wait for both kinds of cleanup.
+
+Resource-first cleanup can close resources while uninterruptible startup work still runs. Use it
+only when the logic can tolerate resources closing at that point. The option does not change the
+ownership of startup work or the resources.
 
 ### Example
 
@@ -147,6 +161,7 @@ export declare function makeActorLogic<
   readonly restoreSnapshot?: (persisted: unknown) => Effect.Effect<TSnapshot, Errors.RestoreError, ActorScope | R>
   readonly start?: (snapshot: TSnapshot) => Effect.Effect<void, Errors.StartError, ActorScope | Scope.Scope | R>
   readonly config?: unknown
+  readonly startupCleanupOrder?: "startup-first" | "resource-first"
 }): ActorLogic<TSnapshot, TEvent, TInput, TEmitted, R>
 ```
 
@@ -160,6 +175,7 @@ export declare function makeActorLogic<
 | `config.restoreSnapshot` | `(persisted) => Effect<TSnapshot, RestoreError, ActorScope \| R>` | Optional. |
 | `config.start` | `(snapshot) => Effect<void, StartError, ActorScope \| Scope \| R>` | Optional. It runs in the actor's own scope. |
 | `config.config` | `unknown` | Optional. |
+| `config.startupCleanupOrder` | `"startup-first" \| "resource-first"` | Optional. It defaults to `"startup-first"`. |
 
 ### Return value
 
