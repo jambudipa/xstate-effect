@@ -1182,6 +1182,8 @@ const build = <
     // Done once the lifetime has closed in full, the children's scopes included: its first
     // finalizer runs last. A send refused before then belongs to the close (`enqueue`)
     const closed = yield* Deferred.make<void>()
+    // A closed owner cannot await a stop finalizer that creation has not installed yet.
+    const stopFinalizerInstalled = yield* Ref.make(false)
     // One result belongs to the actor, not to the fiber that first calls start.
     const startup = yield* Deferred.make<void>()
     // External starts share the initial mailbox barrier; later starts do not enqueue another.
@@ -1575,7 +1577,7 @@ const build = <
       })
 
     /** Closes the lifetime while retaining the identity of each concurrent closer. */
-    const closeLifetime = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
+    const closeLifetime = (exit: Exit.Exit<unknown, unknown>, waitForPublication = true): Effect.Effect<void> =>
       Effect.gen(function* () {
         const fiber = yield* Effect.fiberId
         const reentrant = resourceFirst && (
@@ -1584,6 +1586,7 @@ const build = <
           Option.exists(yield* Ref.get(startupFiberId), (id) => id === fiber) ||
           Option.exists(yield* Ref.get(stopTransitionFiberId), (id) => id === fiber)
         )
+        const stopInstalled = yield* Ref.get(stopFinalizerInstalled)
         yield* Ref.update(closingFibers, (fibers) => [...fibers, fiber])
         const releaseTransition = Effect.asVoid(Effect.flatMap(
           Ref.get(finished),
@@ -1602,7 +1605,9 @@ const build = <
                 Deferred.await(closed),
                 Effect.andThen(Effect.exit(Deferred.await(startup)), Deferred.await(ended))
               )
-              return Effect.andThen(releaseTransition, reentrant ? Effect.void : published)
+              // The finish claimant publishes `ended`; it can wait only for scope cleanup.
+              const waiting = waitForPublication ? published : Deferred.await(closed)
+              return Effect.andThen(releaseTransition, reentrant || !stopInstalled ? Effect.void : waiting)
             }
             const request = Effect.gen(function* () {
               const startupHandle = yield* Ref.get(startupFiber)
@@ -1693,8 +1698,8 @@ const build = <
           yield* Deferred.done(ended, Exit.void)
         })
         const closeExit = yield* (resourceFirst || Option.isSome(yield* Ref.get(startupInstallationFailure))
-          ? Effect.exit(closeLifetime(Exit.void))
-          : Effect.as(closeLifetime(Exit.void), Exit.void))
+          ? Effect.exit(closeLifetime(Exit.void, false))
+          : Effect.as(closeLifetime(Exit.void, false), Exit.void))
         if (overlap) {
           // An external owner may have claimed the scope while this finish was starting.
           yield* Deferred.await(transitionDone)
@@ -3010,6 +3015,7 @@ const build = <
     // scope: an actor that nobody stops is never stopped, so its logic never sees `xstate.stop`.
     // A running, active actor ends with status `stopped`. After an explicit stop it does nothing.
     yield* Scope.addFinalizer(lifetime, Effect.andThen(Ref.set(released, true), stopActor(true)))
+    yield* Ref.set(stopFinalizerInstalled, true)
 
     return actor
   })

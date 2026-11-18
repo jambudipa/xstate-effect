@@ -1110,6 +1110,100 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] owner-first resource cleanup releases a concurrent stop", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const started = yield* Deferred.make<void>()
+      const resourceEntered = yield* Deferred.make<void>()
+      const releaseResource = yield* Deferred.make<void>()
+      const resourceClosed = yield* Deferred.make<void>()
+      let cleaned = 0
+      let interrupted = false
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        transition: (snapshot, event: EventObject) => Effect.succeed(
+          event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot
+        ),
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.gen(function* () {
+            yield* Deferred.succeed(resourceEntered, undefined)
+            yield* Deferred.await(releaseResource)
+            cleaned += 1
+            yield* Deferred.succeed(resourceClosed, undefined)
+          }))
+          yield* Deferred.succeed(started, undefined)
+          return yield* Effect.onInterrupt(Effect.never, () =>
+            Effect.andThen(Deferred.await(resourceClosed), Effect.sync(() => { interrupted = true })))
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "owner-first-start" }), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      assert.isTrue(yield* waitForStartupLatch(started))
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      assert.isTrue(yield* waitForStartupLatch(resourceEntered))
+      const stopping = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+      yield* settle
+      assert.isUndefined(closing.pollUnsafe())
+      assert.isUndefined(starting.pollUnsafe())
+      assert.isUndefined(sending.pollUnsafe())
+      assert.isUndefined(stopping.pollUnsafe())
+
+      yield* Deferred.succeed(releaseResource, undefined)
+      assert.isTrue(yield* eventually(Effect.sync(() =>
+        closing.pollUnsafe() !== undefined && starting.pollUnsafe() !== undefined &&
+        sending.pollUnsafe() !== undefined && stopping.pollUnsafe() !== undefined)))
+      yield* Fiber.join(closing)
+      yield* Fiber.join(starting)
+      yield* Fiber.join(sending)
+      yield* Fiber.join(stopping)
+      assert.strictEqual(cleaned, 1)
+      assert.isTrue(interrupted)
+      assert.isTrue(Option.isNone(yield* actor.system.get("owner-first-start")))
+      assert.strictEqual((yield* actor.getSnapshot).status, "stopped")
+      yield* Scope.close(observers, Exit.void)
+    })
+  )
+
+  it.effect("[COV-1] [P0] resource-first creation finishes after its owner closes", () =>
+    Effect.forEach(["already-closed", "during-snapshot"] as const, (order) => Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let starts = 0
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        getInitialSnapshot: () => Effect.andThen(
+          Deferred.succeed(entered, undefined),
+          Effect.andThen(Deferred.await(release), counterMembers.getInitialSnapshot(undefined))
+        ),
+        start: () => Effect.sync(() => { starts += 1 }),
+      })
+      if (order === "already-closed") yield* Scope.close(owner, Exit.void)
+      const creating = yield* Effect.forkIn(
+        Scope.provide(createActor(logic, { systemId: "closed-owner-start" }), owner),
+        observers,
+        { startImmediately: true }
+      )
+      assert.isTrue(yield* waitForStartupLatch(entered))
+      if (order === "during-snapshot") {
+        yield* Scope.close(owner, Exit.void)
+        assert.isUndefined(creating.pollUnsafe())
+      }
+      yield* Deferred.succeed(release, undefined)
+      assert.isTrue(yield* eventually(Effect.sync(() => creating.pollUnsafe() !== undefined)), order)
+      const actor = yield* Fiber.join(creating)
+      yield* actor.start
+      assert.strictEqual(starts, 0)
+      assert.isTrue(Option.isNone(yield* actor.system.get("closed-owner-start")))
+      yield* Scope.close(observers, Exit.void)
+    }), { discard: true })
+  )
+
   it.effect("[COV-1] [P0] resource-first cleanup releases startup and its callers", () =>
     Effect.forEach([
       { registration: "initial", termination: "stop" },
