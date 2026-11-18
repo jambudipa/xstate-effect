@@ -62,3 +62,4 @@ The package behavior and its checks meet the owned initiative requirements witho
 ## Notes
 
 - Decision: 2026-11-17 — Make startup independent of its caller is the tracer; termination follows because both change actor lifetime handoffs.
+- Evidence: See the initiative Notes for the callback listener that leaves owner closure pending. Include that path in the termination story.

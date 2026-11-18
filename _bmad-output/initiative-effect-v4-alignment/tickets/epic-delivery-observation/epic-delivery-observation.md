@@ -82,3 +82,4 @@ The package behavior and its checks meet the owned initiative requirements witho
 
 - Decision: 2026-11-17 — Measure queue pressure and stop latency is the tracer; the stream prototype precedes fiber collection changes, and both follow measurement.
 - Decision: 2026-11-17 — Compare outbox replacements after pressure measurement; prototype Stream.callback before refactoring compatibility adapters.
+- Evidence: See the initiative Notes for the re-entrant outbox close probes. Include the direct sequence in the R38 comparison.
