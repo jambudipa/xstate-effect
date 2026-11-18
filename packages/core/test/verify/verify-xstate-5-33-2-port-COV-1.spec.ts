@@ -1250,6 +1250,42 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] startup identity exists when a worker closes its owner before fork returns", () =>
+    Effect.gen(function* () {
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => false,
+        makeDispatcher: () => ({
+          scheduleTask: (task) => { task() },
+          flush: () => {},
+        }),
+      }
+      const owner = yield* Scope.make()
+      const work = { afterClose: 0 }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(
+          Scope.close(owner, Exit.void),
+          Effect.sync(() => { work.afterClose += 1 })
+        ),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "startup-inline-owner" }), owner)
+      const starting = yield* Effect.forkChild(
+        Effect.provideService(actor.start, Scheduler.Scheduler, scheduler),
+        { startImmediately: true }
+      )
+      const returned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const snapshot = yield* actor.getSnapshot
+      const registered = yield* actor.system.get("startup-inline-owner")
+      yield* Fiber.interrupt(starting)
+
+      assert.isTrue(returned)
+      assert.strictEqual(work.afterClose, 0, "startup cannot continue after owner closure")
+      assert.strictEqual(snapshot.status, "stopped")
+      assert.isTrue(Option.isNone(registered))
+    })
+  )
+
   it.effect("[COV-1] [P0] self-interruption survives closing the owner from startup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
