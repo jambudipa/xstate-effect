@@ -1174,7 +1174,8 @@ const build = <
       const outcome = yield* Ref.get(startupExitAfterClose)
       if (Option.isSome(outcome)) {
         yield* Deferred.done(startup, outcome.value)
-      } else if (!finishing) {
+      } else if (!finishing || enclosing.state._tag === "Closed") {
+        // An owner closing the enclosing scope cannot leave a claimed finish unpublished.
         yield* Deferred.done(startup, Exit.void)
       }
     }))
