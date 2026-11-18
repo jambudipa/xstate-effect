@@ -695,6 +695,12 @@ Add deterministic regressions for each finding. Re-run only the affected checks,
 
 ## Review Triage Log
 
+### 2026-11-18 — Cross-copy construction review
+
+- verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[patch]` A parent system can register a closed child from another package copy — `/tmp/effect-alignment-review-probes/cross-copy-construction-registration.mjs` (SHA-256 `9c6c1dc8a0038f8a55d92bc54f8af14d89d4e4fcc47bd1aa4441b73b74c1a2ee`) reproduced registration after owner closure on Effect 4.0.0 and 4.1.4 with both cleanup policies. The same-copy control did not register after its actual owner closed. Commit `10f99157` shares the private registration symbol across matching copies; `30b76de0` adds the COV-4 regression. After rebuilding the actual source on both peers, the probe kept registration absent in every case; COV-4 passed 18 tests. The marker-bearing copies must both contain the shared symbol for this cross-copy guard.
+
 ### 2026-11-18 — Construction registration review
 
 - verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
