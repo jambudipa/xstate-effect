@@ -60,7 +60,7 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R27 | Pending | Pending |
 | R28 | Pending | Pending |
 | R29 | Pending | Pending |
-| R30 | Pending | Pending |
+| R30 | Pending | Preliminary retry and cancellation evidence recorded below; the statechart review remains pending. |
 | R31 | Pending | Pending |
 | R36 | Pending | Pending |
 | R37 | Pending | Pending |
@@ -69,4 +69,5 @@ The package behavior and its checks meet the owned initiative requirements witho
 
 - Decision: 2026-11-17 — Verify timer registration and cancellation races is the tracer; retry and native boundary stories follow because they share scheduling and adapter behavior.
 - Decision: 2026-11-17 — Test and compare callback boundaries here. Defer Callback or Observable refactors until the delivery epic prototypes Stream.callback.
+- Evidence: 2026-11-18 — A controlled `fromEffectRetry` probe passed on Effect 4.0.0 and 4.1.4 at source revision `a100fdda`. With `TestClock`, a two-retry schedule ran three attempts and returned `42`. A separate exhausted schedule kept the last failure object. Stopping during a retry delay prevented another attempt after ten seconds of simulated time. Stopping a running attempt interrupted it once. The expected failure was logged. C24 and COMPAT-2 passed in the earlier 4,001-test coverage run; the default test config includes both files and rejects skipped tests. The `fromEffect.ts` and `Actor.ts` blobs were `2de883f528b430a2bfe754596180f5fba8d75a68` and `26d57ef816e4da6be8382829683631b74cd26bee`; the C24 and COMPAT-2 blobs were `a1717606301ff5faf350be65416a8ccffc27e007` and `bf889a910d4bd2a94f6a153ad31b3875ac07a311`. The temporary probe is `/tmp/effect-alignment-review-probes/retry-peer-smoke.mjs`; its floor copy is in `/tmp/effect-alignment-peer-floor.EIdZQw/`. The final story must check statechart-visible retry states against the completed runtime and rerun checks affected by later changes.
 - Triage: 2026-11-18 — A root system outbox captures its creator's scheduler. A controlled clock installed a timer after that scheduler closed, then made the scheduler yield before invoking the clock callback. The existing main build and the startup-repair build both started the actor and installed the timer, but delivered zero events and left owner closure pending. Check this existing timer and callback ownership case under R27 and R28. The startup story does not change outbox scheduling.
