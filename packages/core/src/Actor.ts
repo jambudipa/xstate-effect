@@ -40,7 +40,7 @@ import type { SerializationError } from "./Errors.js"
 import * as Errors from "./Errors.js"
 import { isolateCallback, reportUnhandledError } from "./internal/reportError.js"
 import { eventString } from "./internal/eventString.js"
-import { type Drain, DrainKey, type WaitingDelivery, WaitingDeliveryKey } from "./internal/delivery.js"
+import { type Drain, DrainKey, RegistrationAllowedKey, type WaitingDelivery, WaitingDeliveryKey } from "./internal/delivery.js"
 import { ProcessingActors } from "./internal/processingActors.js"
 import { hasAgentBrand, type NotAgentLogic, type NotInlineChild } from "./internal/agentBrand.js"
 import { capabilityFor, isLogicCapability } from "./internal/logicCapability.js"
@@ -717,6 +717,8 @@ interface ActorInternals {
   readonly processingStatus: Effect.Effect<ProcessingStatus>
   /** Released when stop must unblock this actor's startup wait. */
   readonly stopping: Deferred.Deferred<void>
+  /** Prevents delayed registry writes after the actor gives up its IDs. */
+  readonly revokeRegistration: Effect.Effect<void>
   /** Stops the actor at once (the actor's `stop`). */
   readonly stop: Effect.Effect<void>
   /**
@@ -788,6 +790,10 @@ const internalsOf = (ref: unknown): Option.Option<ActorInternals> =>
  */
 const unregisterRecursively = (system: ActorSystemService, ref: AR.ActorRefBase): Effect.Effect<void> =>
   Effect.gen(function* () {
+    yield* Option.match(internalsOf(ref), {
+      onNone: () => Effect.void,
+      onSome: (internals) => internals.revokeRegistration,
+    })
     const snapshot = yield* ref.getSnapshotUntyped
     const children: Readonly<Record<string, AR.ActorRefBase>> = Predicate.hasProperty(snapshot, "children")
       ? (snapshot.children as Readonly<Record<string, AR.ActorRefBase>>)
@@ -1234,6 +1240,8 @@ const build = <
 
     // Processing status
     const processingStatus = yield* Ref.make<ProcessingStatus>(Types.ProcessingStatus.NotStarted)
+    // Delayed registry writes check this at the registry's atomic update.
+    const registrationAllowed = yield* Ref.make(true)
 
     // The observers attached now, by whether they have an error listener (upstream
     // `observer.error`): a running `changes` stream has one, a `subscribe` callback has none.
@@ -1710,6 +1718,7 @@ const build = <
       // A startup awaited by this actor must not wait for this actor's stop.
       const inside = callers.includes(actor) || startupWouldCycle(yield* Ref.get(startupWaits), callers, actor)
       const previous = yield* Ref.getAndSet(processingStatus, Types.ProcessingStatus.Stopped)
+      yield* Ref.set(registrationAllowed, false)
       if (previous === Types.ProcessingStatus.Stopped) {
         if (fromFinalizer && inside) {
           const currentFiber = yield* Effect.fiberId
@@ -2196,6 +2205,7 @@ const build = <
       lifetime,
       processingStatus: Ref.get(processingStatus),
       stopping,
+      revokeRegistration: Ref.set(registrationAllowed, false),
       stop,
       stopAfterQueued: Effect.gen(function* () {
         const status = yield* Ref.get(processingStatus)
@@ -2228,6 +2238,7 @@ const build = <
       }),
     }
     Object.defineProperty(actor, ActorInternalsKey, { value: internals })
+    Object.defineProperty(actor, RegistrationAllowedKey, { value: () => Ref.getUnsafe(registrationAllowed) })
     // The delivery behind `send`, without its inspection event, for a relay that waits (SD-28)
     const waitingDelivery: WaitingDelivery = (event) => deliver(event as TEvent)
     Object.defineProperty(actor, WaitingDeliveryKey, { value: waitingDelivery })

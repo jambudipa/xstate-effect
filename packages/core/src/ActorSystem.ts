@@ -28,7 +28,7 @@ import type { EventObject } from "./Event.js"
 import type { InspectionEvent, InspectionEventInput } from "./inspection.js"
 import type { ActorSystemService, ScheduledEvent, SchedulerService } from "./ActorLogic.js"
 import { ActorError } from "./Errors.js"
-import { DrainKey, hasDrain, hasSettle, hasWaitingDelivery, type Settle, SettleKey, WaitingDeliveryKey } from "./internal/delivery.js"
+import { canRegister, DrainKey, hasDrain, hasSettle, hasWaitingDelivery, type Settle, SettleKey, WaitingDeliveryKey } from "./internal/delivery.js"
 import * as Outbox from "./internal/outbox.js"
 import { isolateCallback } from "./internal/reportError.js"
 import { SimulatedClock } from "./testing/SimulatedClock.js"
@@ -144,7 +144,9 @@ const removeActor = (registry: Registry, actor: ActorRefBase): Registry => ({
   sessions: HashMap.remove(registry.sessions, actor.sessionId),
   keyed: Option.match(HashMap.get(registry.systemIds, actor.sessionId), {
     onNone: () => registry.keyed,
-    onSome: (systemId) => Record.remove(registry.keyed, systemId),
+    onSome: (systemId) => Option.exists(Record.get(registry.keyed, systemId), (current) => current === actor)
+      ? Record.remove(registry.keyed, systemId)
+      : registry.keyed,
   }),
   systemIds: HashMap.remove(registry.systemIds, actor.sessionId),
 })
@@ -517,14 +519,17 @@ const makeSystem = (
       ),
 
       register: (sessionId, actor) =>
-        Ref.update(registry, (current) => ({ ...current, sessions: HashMap.set(current.sessions, sessionId, actor) })).pipe(
+        Ref.update(registry, (current) => canRegister(actor)
+          ? { ...current, sessions: HashMap.set(current.sessions, sessionId, actor) }
+          : current).pipe(
           Effect.as(sessionId)
         ),
 
       unregister: (actor) => Ref.update(registry, (current) => removeActor(current, actor)),
 
       _set: (systemId, actor) =>
-        Ref.modify(registry, (current) => setSystemId(current, systemId, actor)).pipe(
+        Ref.modify(registry, (current) =>
+          canRegister(actor) ? setSystemId(current, systemId, actor) : [Option.none(), current] as const).pipe(
           Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: Effect.fail }))
         ),
 
