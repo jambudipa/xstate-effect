@@ -69,3 +69,4 @@ The package behavior and its checks meet the owned initiative requirements witho
 
 - Decision: 2026-11-17 — Verify timer registration and cancellation races is the tracer; retry and native boundary stories follow because they share scheduling and adapter behavior.
 - Decision: 2026-11-17 — Test and compare callback boundaries here. Defer Callback or Observable refactors until the delivery epic prototypes Stream.callback.
+- Triage: 2026-11-18 — A root system outbox captures its creator's scheduler. A controlled clock installed a timer after that scheduler closed, then made the scheduler yield before invoking the clock callback. The existing main build and the startup-repair build both started the actor and installed the timer, but delivered zero events and left owner closure pending. Check this existing timer and callback ownership case under R27 and R28. The startup story does not change outbox scheduling.
