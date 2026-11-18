@@ -756,6 +756,70 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a repeated start returns while a later macrostep is blocked", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const logic = makeActorLogic<CountSnapshot, { readonly type: "GO" }, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => event.type === "GO"
+          ? Effect.as(Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)), snapshot)
+          : Effect.succeed(snapshot),
+      })
+      const actor = yield* createActor(logic)
+      yield* actor.start
+      const sending = yield* Effect.forkChild(actor.send({ type: "GO" }), { startImmediately: true })
+      const enteredMacrostep = yield* waitForStartupLatch(entered)
+      const restarting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      yield* settle
+      const returnedBeforeRelease = restarting.pollUnsafe() !== undefined
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.await(sending)
+      yield* Fiber.await(restarting)
+      yield* actor.stop
+
+      assert.isTrue(enteredMacrostep)
+      assert.isTrue(returnedBeforeRelease, "a completed startup is a no-op")
+    })
+  )
+
+  it.effect("[COV-1] [P0] starts that overlap the initial mailbox barrier wait for queued delivery", () =>
+    Effect.gen(function* () {
+      const startEntered = yield* Deferred.make<void>()
+      const startRelease = yield* Deferred.make<void>()
+      const eventEntered = yield* Deferred.make<void>()
+      const eventRelease = yield* Deferred.make<void>()
+      const logic = makeActorLogic<CountSnapshot, { readonly type: "GO" }, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(Deferred.succeed(startEntered, undefined), Deferred.await(startRelease)),
+        transition: (snapshot, event: EventObject) => event.type === "GO"
+          ? Effect.as(Effect.andThen(Deferred.succeed(eventEntered, undefined), Deferred.await(eventRelease)), snapshot)
+          : Effect.succeed(snapshot),
+      })
+      const actor = yield* createActor(logic)
+      yield* actor.send({ type: "GO" })
+      const first = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startEntered)
+      const second = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      yield* Deferred.succeed(startRelease, undefined)
+      const reachedEvent = yield* waitForStartupLatch(eventEntered)
+      const third = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      yield* settle
+      const allWaited = [first, second, third].every((fiber) => fiber.pollUnsafe() === undefined)
+      yield* Fiber.interrupt(first)
+      yield* Deferred.succeed(eventRelease, undefined)
+      const remainingReturned = yield* eventually(Effect.sync(() => second.pollUnsafe() !== undefined && third.pollUnsafe() !== undefined))
+      yield* Fiber.interrupt(second)
+      yield* Fiber.interrupt(third)
+      yield* actor.stop
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(reachedEvent)
+      assert.isTrue(allWaited, "all external starts wait for the initial queued event")
+      assert.isTrue(remainingReturned, "the barrier survives interruption of its first caller")
+    })
+  )
+
   it.effect("[COV-1] [P0] AC-3 stopping during startup releases starts and sends before the startup latch opens", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
