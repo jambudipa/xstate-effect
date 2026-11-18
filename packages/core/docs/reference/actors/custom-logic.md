@@ -1,7 +1,7 @@
 ---
 title: Custom actor logic and createEmptyActor
 doc-type: reference
-sources: [packages/core/src/ActorLogic.ts, packages/core/src/actors/index.ts]
+sources: [packages/core/src/ActorLogic.ts, packages/core/src/OwnerClose.ts, packages/core/src/actors/index.ts]
 ---
 
 # Custom actor logic and createEmptyActor
@@ -30,6 +30,7 @@ namespace `ActorLogic`, so `ActorLogic.make` is `makeActorLogic`.
 | [`isActorLogic`](#isactorlogic) | function | Whether a value is actor logic. |
 | [`ActorLogicTypeId`](#actorlogictypeid) | symbol | The marker that every logic carries. |
 | [`ActorScope`](#actorscope) | service tag | The actor that runs the logic, its system, and its engine hooks. |
+| [`makeOwnerCloseRequest`](#makeownercloserequest) | function | Creates an owned request to close an actor's owner scope. |
 | [`createEmptyActor`](#createemptyactor) | function | Creates an actor that does nothing. |
 | [Other module members](#other-module-members) | functions and types | The machine engine's helpers, reachable through the `ActorLogic` namespace. |
 
@@ -131,6 +132,12 @@ A self-interruption handler must initiate resource cleanup before it waits for t
 a closeable child with `Scope.fork(yield* Effect.scope, "sequential")` and register the dependent
 resource in that child. Close the child in the interruption handler before waiting. This leaves the
 owner scope open. Without that cooperation, both cleanup policies can deadlock.
+
+### Requesting owner closure from startup
+
+Use [`makeOwnerCloseRequest`](#makeownercloserequest) when startup must request closure of the
+scope that owns the actor. The request is an explicit opt-in. Awaiting `Scope.close` from startup,
+including from a raced child, can still deadlock.
 
 ### Example
 
@@ -237,6 +244,50 @@ export const counter = makeActorLogic<CounterSnapshot, CounterEvent, { readonly 
       Effect.mapError((cause) => new Errors.RestoreError({ message: "Not a persisted counter", cause }))
     )
 })
+```
+
+## makeOwnerCloseRequest
+
+`makeOwnerCloseRequest(owner, closeExit?)` creates a worker in the current Effect scope. That
+scope owns the worker and interrupts it when the scope closes. The optional exit defaults to
+`Exit.void` and is passed to the owner's finalizers. The worker uses an independent scheduler with
+the current execution mode. Application services remain available to their captured finalizers.
+
+If the supervisor is the owner or its descendant, every scope between them must close sequentially.
+The constructor fails with `Errors.OwnerCloseSupervisorError` when that path contains a parallel
+scope. Effect 4.0.0 can otherwise make a parallel scope wait for the worker that is closing it.
+Create the worker in the owner's parent or in another independently owned scope for a parallel
+owner. Keep the supervisor alive until the request is accepted.
+
+`request` returns `"accepted"` when the worker accepts the request. It returns `"unavailable"`
+if the worker ends before it accepts the request. An accepted request does not wait for cleanup.
+The owner close can interrupt startup before startup observes the acknowledgement. Repeated
+requests return the same acknowledgement.
+
+`completion` reports this worker's close attempt as `{ claimed, exit }`. When `claimed` is true,
+the worker claimed the owner close and `exit` records its finalizers' result. When `claimed` is
+false, another close may still be running. Its result and cleanup defects belong to that close, not
+to this worker. Observe that close separately when its result matters. Wait for `completion` outside
+startup; waiting for it inside startup can block the cleanup that interrupts startup.
+
+```ts
+import { Snapshot, createActor, makeActorLogic, makeOwnerCloseRequest } from "@jambudipa/xstate-effect"
+import { Effect, Scope } from "effect"
+
+export const requestOwnerClose = Effect.scoped(Effect.gen(function* () {
+  const owner = yield* Scope.fork(yield* Effect.scope, "sequential")
+  const closeRequest = yield* makeOwnerCloseRequest(owner)
+  const logic = makeActorLogic<Snapshot, { readonly type: "PING" }, void>({
+    getInitialSnapshot: () => Effect.succeed(Snapshot.active()),
+    transition: (snapshot) => Effect.succeed(snapshot),
+    getPersistedSnapshot: (snapshot) => Effect.succeed(snapshot),
+    start: () => Effect.flatMap(closeRequest.request, (result) =>
+      result === "accepted" ? Effect.void : Effect.die("owner close worker unavailable"))
+  })
+  const actor = yield* Scope.provide(createActor(logic), owner)
+  yield* actor.start
+  return yield* closeRequest.completion
+}))
 ```
 
 ## Type helpers
