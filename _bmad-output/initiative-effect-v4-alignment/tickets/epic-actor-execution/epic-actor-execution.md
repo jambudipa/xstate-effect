@@ -76,3 +76,4 @@ The package behavior and its checks meet the owned initiative requirements witho
 ## Notes
 
 - Decision: 2026-11-17 — Verify child lifetimes and start order is the tracer; fork and macrostep ownership follow because both use actor scopes and execution paths.
+- Follow-up for story 5.2: A start forked into another owner from an actor finalizer inherits the finalizer context and can return before cleanup. The baseline and startup repair both have this behavior. Review the independent-owner contract under R6 and R47 without introducing a finalizer re-entry deadlock. The [startup plan](../epic-lifecycle-handoffs/tickets/story-make-startup-independent-of-its-caller-plan.md) records the probes and the compatibility boundary.

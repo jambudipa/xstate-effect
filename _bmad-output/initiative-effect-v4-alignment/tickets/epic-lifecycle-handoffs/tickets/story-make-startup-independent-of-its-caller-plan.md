@@ -52,6 +52,13 @@ deferred:
     location: >-
       packages/core/src/Actor.ts:1527
     severity: medium
+  - summary: >-
+      An independent start forked from a finalizer can return before cleanup ends.
+    evidence: |-
+      The baseline and current builds both return that start while the finalizer is held. The public start contract says an already started or stopped actor is a no-op. Effect 4.0.0 and 4.1.4 expose no supported distinction between this fork and raced finalizer re-entry. Story 5.2 owns the broader fork-ownership review; reassess whether an independent owner can wait without deadlocking re-entry.
+    location: >-
+      packages/core/src/Actor.ts:1888
+    severity: high
 ---
 
 <intent-contract>
@@ -131,6 +138,14 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Retain the finalizer-context compatibility boundary
+
+The user requested, "Unblock the startup story." The original review treated a start forked from a finalizer as a new failure of this change. The same start returns before cleanup on the baseline build, and the public `Actor.start` contract says an already started or stopped actor is a no-op. The requested startup repair does not introduce that timing.
+
+Retain the baseline non-waiting behavior for calls that inherit the actor's finalizer context, including a fork into a separate owner. Such a fork can return before cleanup. Keep unrelated external callers behind the shared startup and cleanup barrier. Keep direct and raced finalizer re-entry non-blocking. Reassess the independent-fork contract in story 5.2 with R6 and R47. This explicitly supersedes the independent-fork wait requirement in the older repair entry below; it does not change the intent contract or claim the stronger guarantee is implemented.
+
+Effect 4.0.0 and 4.1.4 expose the same marker, context, cache, scope service, pending state and operation count for the raced and independent fibers, even after suspension. No supported parent or owner is exposed. Do not add a timing heuristic, detach actor work, or weaken unrelated startup barriers.
 
 ### 2026-11-18 — Resume the startup repair
 
@@ -282,6 +297,12 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Correction for the independent finalizer fork
+
+- verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[defer]` An independent start forked from a finalizer can return before cleanup — the baseline probe and the public repeated-start contract show that the timing predates this change. This corrects the earlier `bad_plan` route. Story 5.2 must assess the independent-owner case; this story keeps the known limitation visible.
 
 ### 2026-11-18 — Third extended review pass
 
@@ -442,7 +463,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The user requested another attempt to unblock the startup story. The independent-fork probe still returns before cleanup ends. The direct and raced finalizer re-entry cases must also remain non-blocking. Iteration 9 remains incomplete, and iteration 10 has not started. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The independent finalizer fork keeps its documented baseline timing and is deferred to story 5.2. The two iteration 9 repairs passed their focused checks. A fresh review remains. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
