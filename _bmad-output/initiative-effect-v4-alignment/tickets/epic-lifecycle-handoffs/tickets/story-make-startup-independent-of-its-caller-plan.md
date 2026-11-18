@@ -3,7 +3,9 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-progress
+status: blocked
+blocking_condition: >-
+  review repair loop exceeded 5 iterations (non-convergence)
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -11,7 +13,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 5
+review_loop_iteration: 6
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -122,6 +124,8 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the second follow-up repair, COV-1 and P14 passed 142 tests; actor and CONC-2 passed 13; and the affected upstream files passed 134. Typecheck, build, lint, Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. All 27 review probes passed on Effect 4.1.4 and 4.0.0. The failure-versus-stop probe used an adapted Effect 4.0.0 scheduler and preserved the original error at 25 sampled boundaries.
 - After the third follow-up repair, COV-1 passed 129 tests, P14 passed 16, actor and CONC-2 passed 13, and the affected upstream files passed 134. Build, typecheck, targeted lint, Effect diagnostics, docs audit and the settlement gate passed. All 30 review probes passed on Effect 4.1.4 and 4.0.0.
 - After the fourth follow-up repair, COV-1 and P14 passed 146 tests, actor and CONC-2 passed 13, and the affected upstream files passed 134. Typecheck, build, lint, Effect diagnostics, docs audit and the settlement gate passed. All 31 review probes passed on Effect 4.1.4 and 4.0.0; the stop-first floor probe used an adapted scheduler. The failure-first regression observes an error committed before stop, rather than a signal inside a user finalizer that has not completed.
+- The final matrix audit maps interrupted callers to COV-1 AC-1; concurrent starts to AC-2 and the interrupted-overlap case; explicit stop to AC-3; owner closure to AC-4 and child-cleanup cases; re-entry to the ordered child-start case; and failure or interruption to the original-error and self-interruption cases. These cases were in the 157-test passing run. Changed-file Effect diagnostics also passed.
+
 - After the fifth follow-up repair, COV-1, P14 and CONC-2 passed 157 tests, and the affected upstream files passed 134. Typecheck, build, targeted lint, docs audit and the settlement gate passed. The new publication and stop-first probes passed on Effect 4.1.4 and 4.0.0; the two scheduler-controlled floor probes used adapted dispatchers. The adapter probe returned success in windows 0–2 and preserved the original defect in windows 3–24. A flag inside its finalizer does not by itself establish that the callback Effect exit has been observed.
 
 ## Plan Change Log
@@ -227,6 +231,13 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Sixth follow-up review pass
+
+- verdicts: 2 findings — high 1, medium 1, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A custom startup failure with a defective finalizer returns success instead of the cleanup defect — the same controlled probe returned `Success` on this branch and `Failure` with `cleanup defect` on the baseline; both ran the finalizer once and retained the original actor error snapshot. The intent forbids changing cleanup-defect behavior. This sixth loopback exceeds the review limit, so the build stops before another repair.
+  - `[medium]` `[defer]` Owner closure delays emissions completion until child cleanup — carried: the earlier latch probe established the changed timing and assigned its contract to stories 1.2 and 2.1. Emissions termination is outside this story.
 
 ### 2026-11-18 — Fifth follow-up review pass
 
@@ -357,6 +368,8 @@ Protect only the claim, worker installation and cleanup registration with an int
 - In an isolated Effect 4.0.0 installation: source type check and focused startup runtime probe — the new APIs compile and preserve the handoff.
 
 ## Auto Run Result
+
+**Blocked:** The sixth follow-up review found a cleanup-defect regression. The review repair loop exceeded five iterations. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
