@@ -259,10 +259,10 @@ scope. Effect 4.0.0 can otherwise make a parallel scope wait for the worker that
 Create the worker in the owner's parent or in another independently owned scope for a parallel
 owner. Keep the supervisor alive until the request is accepted.
 
-The worker preserves a closing actor's context only when that actor's lifetime contains the
-supervisor. Updated package copies share the lifetime with the worker. An older copy can supply a
-closing actor without its lifetime. In that case, the constructor fails with
-`OwnerCloseSupervisorError`; its `unknownActors` field contains the missing actor identities.
+Updated actors identify the worker by its fiber and supervisor scope. An independent fork cannot
+inherit that worker's closing exemption. An older copy can supply a closing actor without its
+lifetime. In that case, the constructor fails with `OwnerCloseSupervisorError`; its `unknownActors`
+field contains the missing actor identities.
 
 Pass an `OwnerCloseScopeWitness` for each missing actor in the optional third argument. Each entry
 contains `{ actor, scope }`, where `scope` is that actor's actual lifetime. During actor startup,
@@ -273,8 +273,11 @@ current `Effect.scope` is not necessarily the actor's lifetime.
 The constructor accepts extra pairs, but rejects duplicate actors and pairs that conflict with a
 known lifetime. It trusts the supplied scope. An incorrect pair can make completion return early or
 leave the worker waiting. An older copy's processing-only context keeps its existing behavior unless
-the caller supplies a witness for that actor. This example captures the lifetime before it registers
-a finalizer in a child scope:
+the caller supplies a witness for that actor. If a witnessed older actor owns the supervisor, the
+worker retains its closing marker. That older actor cannot identify the worker's fiber. An independent
+fork can inherit the marker, so the application must coordinate that fork separately.
+
+This example captures the lifetime before it registers a finalizer in a child scope:
 
 ```ts
 import { ActorScope, Snapshot, makeActorLogic, makeOwnerCloseRequest } from "@jambudipa/xstate-effect"
