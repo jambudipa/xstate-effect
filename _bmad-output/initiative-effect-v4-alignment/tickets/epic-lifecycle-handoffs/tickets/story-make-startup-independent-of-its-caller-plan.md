@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-progress
+status: blocked
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -87,6 +87,8 @@ deferred:
     location: >-
       packages/core/src/Actor.ts:2425
     severity: high
+blocked_at: "2026-11-18"
+blocked_reason: "intent gap: owner decision on cyclic stop requests pending"
 ---
 
 <intent-contract>
@@ -860,7 +862,9 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The terminal callback overlap repair requires independent review. The opted-in owner-close request implements the user-selected boundary. An unmarked raced `Scope.close` remains unsupported. The startup-first resource dependency, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork and cross-copy stop remain assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
+**Blocked:** An owner decision is pending on cyclic stop requests. A context-cleared finalizer can await its own raced stop and leave startup pending. Independent stops must also wait for terminal callback cleanup. On both Effect peers, the same stop can begin before the finalizer decides which dependency to await. Supported fiber APIs do not expose that later decision. The actor source remains unchanged while the decision is pending. The terminal callback repair still needs an independent review.
+
+**Earlier in progress:** The terminal callback overlap repair requires independent review. The opted-in owner-close request implements the user-selected boundary. An unmarked raced `Scope.close` remains unsupported. The startup-first resource dependency, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork and cross-copy stop remain assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
