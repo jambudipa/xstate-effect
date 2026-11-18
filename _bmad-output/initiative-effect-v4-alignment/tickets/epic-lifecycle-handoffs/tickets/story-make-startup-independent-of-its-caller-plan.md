@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 6
+review_loop_iteration: 7
 review_loop_limit: 10
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -126,9 +126,19 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - The final matrix audit maps interrupted callers to COV-1 AC-1; concurrent starts to AC-2 and the interrupted-overlap case; explicit stop to AC-3; owner closure to AC-4 and child-cleanup cases; re-entry to the ordered child-start case; and failure or interruption to the original-error and self-interruption cases. These cases were in the 157-test passing run. Changed-file Effect diagnostics also passed.
 
 - After the fifth follow-up repair, COV-1, P14 and CONC-2 passed 157 tests, and the affected upstream files passed 134. Typecheck, build, targeted lint, docs audit and the settlement gate passed. The new publication and stop-first probes passed on Effect 4.1.4 and 4.0.0; the two scheduler-controlled floor probes used adapted dispatchers. The adapter probe returned success in windows 0–2 and preserved the original defect in windows 3–24. A flag inside its finalizer does not by itself establish that the callback Effect exit has been observed.
-- After the sixth follow-up repair, COV-1, P14 and CONC-2 passed 158 tests, and the affected upstream files passed 134. Typecheck, build, targeted lint, Effect diagnostics, docs audit and the settlement gate passed. The cleanup defect and overlapping-caller probes passed on Effect 4.1.4 and 4.0.0. The baseline and repaired build both return the cleanup defect through owner closure when that owner closes first. The initial regression run failed one new test and passed 133.
+- After the sixth follow-up repair, COV-1, P14 and CONC-2 passed 158 tests, and the affected upstream files passed 134. Typecheck, build, targeted lint, Effect diagnostics, docs audit and the settlement gate passed. The cleanup defect and overlapping-caller probes passed on Effect 4.1.4 and 4.0.0. The baseline and repaired build both return the cleanup defect through owner closure when that owner closes first. The initial regression run failed one new test and passed 133. The final COV-1 run also covered a stop during defective cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Interruptible error reporting and owner closure repair
+
+The first extended review found two owner-closure failures. Repair the current implementation incrementally. Keep the cleanup-defect result, original actor error, stop-first arbitration, shared startup result, mailbox barrier, child order and previous regressions.
+
+- Keep user inspection callbacks interruptible during both an initial action failure and a custom-start failure. When parent stop or owner closure occurs while inspection is held, cancel the owned callback, release startup and stop callers, close child resources and unregister the actors. Preserve the original actor error and normal error relay order when termination does not interrupt it. Protect only the error-publication handoff needed to keep current and late `changes` readers from being stranded.
+- Restore the previous emissions termination behavior for owner closure. A child finalizer that drains its parent's `emissions` must finish, so owner closure and startup waiters can return. Keep the existing ordering observed on the baseline, while preserving the startup and cleanup guarantees owned by this story. The emissions API simplification remains in story 2.1.
+- Add deterministic regressions for both failure paths, both external stop and owner closure, and the child finalizer that awaits parent emissions. Re-run the affected checks, peer-floor probes and settlement gate. Refresh the certificate only when source changes invalidate it.
+
+The user authorized five additional repair iterations, numbered 6 through 10. This is iteration 7. Do not revert unaffected commits or change the intent contract.
 
 ### 2026-11-18 — Cleanup defect outcome repair
 
@@ -241,6 +251,13 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — First extended review pass
+
+- verdicts: 2 findings — high 2, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A blocked inspection callback can prevent owner closure or parent stop after a child startup error — controlled probes covered custom-start failure and an initial action failure. Before releasing inspection, the worktree left stop or closure pending; the baseline returned. The repair must keep user callbacks interruptible and complete the protected error handoff.
+  - `[high]` `[bad_plan]` A child finalizer that drains its parent's emissions can deadlock owner closure — the child finalizer entered but did not finish on the worktree, while the baseline finished the child and owner close. The earlier review deferred the timing difference; this newly verified wait cycle violates the startup story's owner-closure contract and requires a repair here.
 
 ### 2026-11-18 — Sixth follow-up review pass
 
@@ -379,7 +396,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The sixth follow-up review found a cleanup-defect regression. The user authorized five more repair iterations. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The first extended review found two owner-closure failures. The user authorized five more repair iterations. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
