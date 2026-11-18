@@ -1783,15 +1783,16 @@ const build = <
       // events (SD-23); the caller's marker is read before `start` sets its own
       start: Effect.flatMap(ProcessingActors, (callers) =>
         Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
-          const starting = yield* Ref.modify(processingStatus, (status) =>
-            status === Types.ProcessingStatus.NotStarted && lifetime.state._tag !== "Closed"
-              ? [true, Types.ProcessingStatus.Running] as const
-              : [false, status] as const
-          )
+          // Classify the caller at the claim, before a completed result can become a later no-op.
+          const [starting, overlapping] = yield* Ref.modify(processingStatus, (status) => {
+            const pending = !Deferred.isDoneUnsafe(startup)
+            const starting = status === Types.ProcessingStatus.NotStarted && lifetime.state._tag !== "Closed"
+            return [[starting, pending] as const, starting ? Types.ProcessingStatus.Running : status] as const
+          })
           const caller = callers[callers.length - 1]
           const token = {}
           let registered = false
-          if (caller !== undefined && (starting || !(yield* Deferred.isDone(startup)))) {
+          if (caller !== undefined && overlapping) {
             registered = yield* Ref.modify(startupWaits, (waits) =>
               startupWouldCycle(waits, callers, actor)
                 ? [false, waits] as const
@@ -2002,7 +2003,7 @@ const build = <
               }
               return
             }
-            if (!starting && (yield* Deferred.isDone(startup))) {
+            if (!starting && !overlapping) {
               const outcome = yield* Effect.exit(Deferred.await(startup))
               if (Exit.isFailure(outcome) || (yield* Deferred.isDone(startupBarrier))) {
                 // A later start is a no-op, including after a startup defect.
