@@ -100,6 +100,14 @@ flowchart TD
 - **Self-interruption boundary:** A self-interruption handler that waits for resource cleanup must close a closeable child resource scope before it waits. The provided actor scope is not itself publicly closeable. The actor cannot observe the dependency through the supported Effect API while the handler is pending.
 - **Source:** The user directed, "Full fidelity. do whatever is best for the cleanest architecture," after the cleanup trade-off was presented. This is an additive public API change; the startup plan records the tests and remaining limitation.
 
+### AD-12 — Opt-in owner close request [PROPOSED]
+
+- **Binds:** custom startup that must request closure of its actor's owner scope.
+- **Rule:** `makeOwnerCloseRequest` creates a worker in an explicitly owned supervisor scope. Startup can request the close without joining it. The acknowledgement confirms acceptance; the worker's completion reports its own close attempt and says whether it claimed the owner. An independently winning close retains its own outcome. Existing unmarked closes keep their behavior.
+- **Ownership boundary:** If the supervisor is the owner or its descendant, every scope between them must use sequential closure. The constructor rejects a parallel path with `Errors.OwnerCloseSupervisorError`. Effect 4.0.0 can otherwise make the close worker wait for itself. A parallel owner can use its parent or another independently owned supervisor. The application must not add a separate cycle in which owner cleanup waits for that supervisor to close.
+- **Scheduler boundary:** The worker uses an independent Effect scheduler with the supervisor creator's execution mode. It preserves application services captured by scope finalizers and remains owned when its creator's scheduler stops.
+- **Source:** The user chose, "Add an explicit close marker; callers opt in." The startup plan records the peer tests, the parallel-scope trade-off and the remaining unmarked race.
+
 ## Consistency Conventions
 
 | Concern | Convention |
