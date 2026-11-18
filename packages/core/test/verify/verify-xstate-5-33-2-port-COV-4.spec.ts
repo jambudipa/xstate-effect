@@ -15,7 +15,7 @@
 import { assert, describe, it, vi } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Logger, Option, Scope } from "effect"
 import { makeActorSystem } from "../../src/ActorSystem.js"
-import { DrainKey, hasDrain, hasSettle, SettleKey } from "../../src/internal/delivery.js"
+import { canRegister, DrainKey, hasDrain, hasSettle, RegistrationAllowedKey, SettleKey } from "../../src/internal/delivery.js"
 import * as Outbox from "../../src/internal/outbox.js"
 import type { ActorLogic, AnyActorLogic, AnyLogicSlot } from "../../src/ActorLogic.js"
 import { raise } from "../../src/actions/raise.js"
@@ -289,6 +289,13 @@ describe("COV-4 shared private helpers (src/internal)", () => {
       )
     })
   )
+
+  it("[COV-4] registration guard allows ordinary references and honors a runtime revocation", () => {
+    assert.isTrue(canRegister({}))
+    assert.isTrue(canRegister({ [RegistrationAllowedKey]: () => true }))
+    assert.isFalse(canRegister({ [RegistrationAllowedKey]: () => false }))
+    assert.isTrue(canRegister({ [RegistrationAllowedKey]: "not a guard" }))
+  })
 
   it.effect("[COV-4] delivery guards: an actor keeps a drain that gives its processed count, a system keeps a settle; other objects keep neither", () =>
     Effect.gen(function* () {
