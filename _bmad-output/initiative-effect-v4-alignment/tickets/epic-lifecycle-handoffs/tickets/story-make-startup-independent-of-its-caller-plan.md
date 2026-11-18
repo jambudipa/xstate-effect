@@ -126,6 +126,7 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - The final matrix audit maps interrupted callers to COV-1 AC-1; concurrent starts to AC-2 and the interrupted-overlap case; explicit stop to AC-3; owner closure to AC-4 and child-cleanup cases; re-entry to the ordered child-start case; and failure or interruption to the original-error and self-interruption cases. These cases were in the 157-test passing run. Changed-file Effect diagnostics also passed.
 
 - After the fifth follow-up repair, COV-1, P14 and CONC-2 passed 157 tests, and the affected upstream files passed 134. Typecheck, build, targeted lint, docs audit and the settlement gate passed. The new publication and stop-first probes passed on Effect 4.1.4 and 4.0.0; the two scheduler-controlled floor probes used adapted dispatchers. The adapter probe returned success in windows 0–2 and preserved the original defect in windows 3–24. A flag inside its finalizer does not by itself establish that the callback Effect exit has been observed.
+- After the sixth follow-up repair, COV-1, P14 and CONC-2 passed 158 tests, and the affected upstream files passed 134. Typecheck, build, targeted lint, Effect diagnostics, docs audit and the settlement gate passed. The cleanup defect and overlapping-caller probes passed on Effect 4.1.4 and 4.0.0. The baseline and repaired build both return the cleanup defect through owner closure when that owner closes first. The initial regression run failed one new test and passed 133.
 
 ## Plan Change Log
 
