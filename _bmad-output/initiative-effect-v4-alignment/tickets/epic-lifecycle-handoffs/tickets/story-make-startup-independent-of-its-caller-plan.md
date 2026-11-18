@@ -141,6 +141,10 @@ The third extended review found three startup and cleanup failures. Repair the c
 - An independent start forked into a separate owner from a finalizer must wait for cleanup, even though its context inherited the finalizer marker. Keep direct and raced finalizer re-entry non-blocking and preserve captured application services. Do not equate an inherited marker alone with a dependency on the finalizer.
 - Add deterministic regressions for the three cases, including held cleanup and current and late readers. Re-run affected checks and peer-floor probes; refresh settlement certificates when source changes invalidate them. If the finalizer and independent-fork cases cannot be distinguished without changing an accepted contract, report the precise unresolved conflict; do not weaken either case silently.
 
+**Implementation status:** The error-waiter and direct-finalizer-stop repairs pass their COV-1 regressions. COV-1 passed 140 tests, P14 and CONC-2 passed 24, and the affected upstream files passed 134. Typecheck, build, targeted lint, Effect 4.0.0 compilation and the settlement gate passed. The corresponding owner, stop and re-entry probes passed on Effect 4.0.0 and 4.1.4.
+
+**Unresolved independent-fork conflict:** A finalizer can fork an independent `actor.start` into another owner. That start currently returns while cleanup is held. The existing direct and raced finalizer starts must return to avoid waiting for their own closure. On Effect 4.0.0 and 4.1.4, `raceFirst` and `forkIn` with immediate start give their new fibers the same captured context and cache, with no public parent. The current marker alone therefore cannot distinguish those cases. No safe distinction using the public fiber API was found. The independent-fork probe remains the failing regression; it was not added to the passing COV-1 suite. The raced re-entry behavior remains unchanged.
+
 The user authorized five additional repair iterations, numbered 6 through 10. This is iteration 9. Do not revert unaffected commits or edit the intent contract.
 
 ### 2026-11-18 — Captured finalizer re-entry repair
