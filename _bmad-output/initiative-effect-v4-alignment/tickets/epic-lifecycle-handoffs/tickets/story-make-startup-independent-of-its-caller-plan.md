@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 19
+review_loop_iteration: 20
 review_loop_limit: 20
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -166,6 +166,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Preserve raced finalizer stop re-entry
+
+The terminal stop barrier introduced a further re-entry regression. A terminal callback interruption finalizer can replace its Effect context and await `Effect.raceFirst(self.stop, Effect.never)`. On Effect 4.0.0 and 4.1.4, startup then remains pending and the finalizer does not return. An isolated build with the exact prior `Actor.ts` from `7458ba63` returned both successfully. The probe is `/tmp/effect-alignment-review-probes/terminal-finalizer-cleared-context-race.mjs` (SHA-256 `6e5a03a774db1a6c2116e393194290970565af0f595aff41bdf84f9112eff3d8`).
+
+A paired finalizer clears the same context, forks `self.stop` into an independent observer scope, and holds cleanup. On both peers the independent stop correctly stays pending until cleanup is released; the earlier source returned it early. The paired probe is `/tmp/effect-alignment-review-probes/terminal-finalizer-cleared-independent-stop.mjs` (SHA-256 `cb148a87b7540077f521e37c1933ead1c0da31b22190120eba8c72e192cfacfa`). The outer owner close returned while that finalizer was held on both the current and earlier source; do not treat it as proof of callback completion.
+
+- Seek a design that preserves both the raced re-entry and the independent stop barrier. Do not infer a dependency from inherited context alone, add scheduler timing heuristics, detach work, or weaken existing cleanup assertions. Preserve the opted-in owner-close request and all other completed repairs.
+- Add deterministic coverage and verify both Effect peers if a safe design is found. If the public Effect APIs cannot distinguish the cases without another contract change, record the exact conflict and report it; do not silently extend the user's owner-close marker decision to stop.
+
 
 ### 2026-11-18 — Wait for the overlapping terminal callback
 
@@ -545,6 +555,12 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Raced terminal finalizer verification
+
+- verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A context-cleared terminal finalizer can deadlock when it races a stop — the current source stranded startup on both peers, while the exact preceding source completed. A paired independently forked stop must still wait for held cleanup. The plan now requires a design that preserves both.
 
 ### 2026-11-18 — Opted-in owner-close follow-up review
 
