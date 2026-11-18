@@ -1513,7 +1513,33 @@ const build = <
       Effect.gen(function* () {
         const fiber = yield* Effect.fiberId
         yield* Ref.update(closingFibers, (fibers) => [...fibers, fiber])
-        yield* Scope.close(lifetime, exit).pipe(
+        const close = resourceFirst
+          ? Effect.suspend(() => {
+            // Claim closure before interrupting: re-entry must not wait for its own worker.
+            const finalizers = Scope.closeUnsafe(lifetime, exit)
+            if (finalizers === undefined) return Effect.void
+            const request = Effect.gen(function* () {
+              const startupHandle = yield* Ref.get(startupFiber)
+              if (Option.isNone(startupHandle) || startupHandle.value.id === fiber ||
+                (yield* Deferred.isDone(startup))) {
+                return Option.none<Fiber.Fiber<void>>()
+              }
+              const interrupting = yield* Effect.forkChild(
+                Fiber.interruptAs(startupHandle.value, fiber),
+                { startImmediately: true }
+              )
+              return Option.some(interrupting)
+            })
+            // Run the claimed finalizers even if setting up interruption defects.
+            return Effect.asVoid(Effect.onExit(request, (setupExit) => Effect.ensuring(
+              finalizers,
+              Exit.isSuccess(setupExit)
+                ? Option.match(setupExit.value, { onNone: () => Effect.void, onSome: Fiber.join })
+                : Effect.void
+            )))
+          })
+          : Scope.close(lifetime, exit)
+        yield* close.pipe(
           Effect.provideService(closingActor, true),
           Effect.ensuring(Ref.update(closingFibers, (fibers) => {
             const index = fibers.lastIndexOf(fiber)
