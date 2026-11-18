@@ -3,9 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: blocked
-blocking_condition: >-
-  review repair loop exceeded 5 iterations (non-convergence)
+status: in-progress
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -14,6 +12,7 @@ review: quick
 review_source: pinned
 lenses_ran: [quick]
 review_loop_iteration: 6
+review_loop_limit: 10
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -53,8 +52,6 @@ deferred:
     location: >-
       packages/core/src/Actor.ts:1527
     severity: medium
-blocked_at: "2026-11-18"
-blocked_reason: "review repair loop exceeded 5 iterations (non-convergence); startup cleanup defect needs a new route"
 ---
 
 <intent-contract>
@@ -131,6 +128,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the fifth follow-up repair, COV-1, P14 and CONC-2 passed 157 tests, and the affected upstream files passed 134. Typecheck, build, targeted lint, docs audit and the settlement gate passed. The new publication and stop-first probes passed on Effect 4.1.4 and 4.0.0; the two scheduler-controlled floor probes used adapted dispatchers. The adapter probe returned success in windows 0–2 and preserved the original defect in windows 3–24. A flag inside its finalizer does not by itself establish that the callback Effect exit has been observed.
 
 ## Plan Change Log
+
+### 2026-11-18 — Cleanup defect outcome repair
+
+The sixth follow-up review found that custom startup can return success after its scope finalizer defects. The same controlled probe returns the cleanup defect on the baseline. The user said, "Please continue to iterate, 5 more times"; this permits five additional repair iterations, numbered 6 through 10, without resetting the recorded count. Stop again if a further bad-plan repair would exceed that limit.
+
+- Preserve a completed cleanup defect for all overlapping startup callers when custom startup fails and cleanup defects. Keep the original actor error in the snapshot, run each finalizer once, and release callers without hanging.
+- Add a deterministic regression for the baseline failure. Cover overlapping callers and retain the existing successful cleanup, stop-first, devTools and self-interruption behavior. Compare the relevant exit and snapshot against the baseline.
+- Preserve the passing actor-owned startup, mailbox, ordered child starts, owner-closure and peer-floor behavior. Re-run only the affected checks and peer-floor probes; refresh settlement certificates if a source change invalidates them.
+
+The user requires incremental repair of passing work. Do not revert unaffected implementation commits or rewrite the intent contract.
 
 ### 2026-11-18 — Startup defect publication repair
 
@@ -371,7 +378,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**Blocked:** The sixth follow-up review found a cleanup-defect regression. The review repair loop exceeded five iterations. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The sixth follow-up review found a cleanup-defect regression. The user authorized five more repair iterations. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
