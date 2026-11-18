@@ -1195,6 +1195,9 @@ const build = <
       Ref.get(terminalAdapterPending),
       (pending) => pending ? Effect.void : Scope.close(enclosing, exit)
     ))
+    // Resource-first startup owns a child scope registered before user resources.
+    const resourceFirst = logic.startupCleanupOrder === "resource-first"
+    const startupLifetime = resourceFirst ? yield* Scope.fork(lifetime, "sequential") : lifetime
     // The caller's services: the logic's work after creation reads them too (SD-8)
     const services = yield* Effect.context<R>()
 
@@ -1551,7 +1554,9 @@ const build = <
           yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
           yield* Deferred.done(ended, Exit.void)
         })
-        yield* closeLifetime(Exit.void)
+        const closeExit = yield* (resourceFirst
+          ? Effect.exit(closeLifetime(Exit.void))
+          : Effect.as(closeLifetime(Exit.void), Exit.void))
         if (!(yield* Deferred.isDone(closed))) {
           // An owner close ends emissions before its children run their finalizers.
           yield* endEmissions
@@ -1560,9 +1565,12 @@ const build = <
           if (yield* Deferred.isDone(closed)) {
             yield* publishAfterClose
           }
-          return
+        } else {
+          yield* publish
         }
-        yield* publish
+        if (Exit.isFailure(closeExit)) {
+          return yield* Effect.failCause(closeExit.cause)
+        }
       }).pipe(Effect.uninterruptible)
 
     /** Counts an observer of `kind` as attached until the caller's scope closes. */
@@ -1756,6 +1764,37 @@ const build = <
         return Option.isNone(deferredFailure) && snapshot.status !== "done" && snapshot.status !== "error"
       })
 
+    /** Interrupts startup and finishes, with the requested resource order. */
+    const interruptStartupAndFinish = Effect.fnUntraced(function* (stopProcessing: boolean) {
+      const startupHandle = yield* Ref.get(startupFiber)
+      const interruptProcessing = stopProcessing
+        ? Effect.flatMap(
+          Ref.get(processingFiber),
+          Option.match({ onNone: () => Effect.void, onSome: Fiber.interrupt })
+        )
+        : Effect.void
+      if (resourceFirst && Option.isSome(startupHandle) && !(yield* Deferred.isDone(startup))) {
+        // The helper stays owned by this stop while resources close in the actor scope.
+        const interruptor = yield* Effect.fiberId
+        const interrupting = yield* Effect.forkChild(
+          Fiber.interruptAs(startupHandle.value, interruptor),
+          { startImmediately: true }
+        )
+        yield* interruptProcessing
+        const finishExit = yield* Effect.exit(finish(true))
+        yield* Fiber.await(interrupting)
+        if (Exit.isFailure(finishExit)) {
+          return yield* Effect.failCause(finishExit.cause)
+        }
+      } else {
+        // The default order waits for startup cleanup before closing resources.
+        yield* Option.match(startupHandle, { onNone: () => Effect.void, onSome: Fiber.interrupt })
+        // An in-progress macrostep commits before its processing fiber ends.
+        yield* interruptProcessing
+        yield* finish(true)
+      }
+    })
+
     /**
      * Stops the actor (D12, upstream `_stop`). The queued events are dropped and later sends
      * warn. A running actor's processing fiber ends after the macrostep in progress commits;
@@ -1782,11 +1821,7 @@ const build = <
             yield* Scope.close(enclosing, Exit.void)
           } else {
             // Error and done states can precede the terminal startup handoff.
-            yield* Effect.flatMap(
-              Ref.get(startupFiber),
-              Option.match({ onNone: () => Effect.void, onSome: Fiber.interrupt })
-            )
-            yield* finish(true)
+            yield* interruptStartupAndFinish(false)
           }
         }
         if (fromFinalizer) {
@@ -1807,18 +1842,12 @@ const build = <
           yield* finish(true)
         }
         return
-      } else {
-        // A pending custom start must end before cleanup can close its resources.
-        yield* Effect.flatMap(
-          Ref.get(startupFiber),
-          Option.match({ onNone: () => Effect.void, onSome: Fiber.interrupt })
-        )
-        // The macrostep in progress is uninterruptible, so the interrupt waits for its commit.
-        yield* Effect.flatMap(
-          Ref.get(processingFiber),
-          Option.match({ onNone: () => Effect.void, onSome: Fiber.interrupt })
-        )
+      } else if (fromFinalizer && resourceFirst) {
+        // Let the closing scope run resources before it waits for the startup scope.
         yield* finish(true)
+        return
+      } else {
+        yield* interruptStartupAndFinish(true)
       }
       if (!fromFinalizer) {
         yield* Deferred.await(ended)
@@ -2209,8 +2238,16 @@ const build = <
                 })),
                 Effect.updateService(ProcessingActors, () => [actor])
               )
-              const fiber = yield* Effect.forkIn(work, lifetime)
-              yield* Ref.set(startupFiber, Option.some(fiber))
+              if (resourceFirst) {
+                // Register the worker before user startup can add resource finalizers.
+                const installed = yield* Deferred.make<void>()
+                const fiber = yield* Effect.forkIn(Effect.andThen(Deferred.await(installed), work), startupLifetime)
+                yield* Ref.set(startupFiber, Option.some(fiber))
+                yield* Deferred.done(installed, Exit.void)
+              } else {
+                const fiber = yield* Effect.forkIn(work, startupLifetime)
+                yield* Ref.set(startupFiber, Option.some(fiber))
+              }
             }
             if (caller !== undefined) {
               // Internal callers wait for startup unless that wait would form a cycle.

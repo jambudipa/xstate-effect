@@ -511,6 +511,18 @@ export interface ActorLogic<
   readonly config?: unknown
 
   /**
+   * Controls cleanup when stop interrupts the logic's `start`.
+   *
+   * The default `"startup-first"` waits for startup interruption cleanup before the stop
+   * transition and actor-scope finalizers. Use `"resource-first"` when startup interruption
+   * cleanup waits for an actor-scope resource finalizer. Without it, that dependency can
+   * deadlock. Resource-first cleanup can also close resources while uninterruptible startup
+   * work is still running, so the logic must tolerate resources closing at that point.
+   * External callers wait for both startup and resource cleanup.
+   */
+  readonly startupCleanupOrder?: "startup-first" | "resource-first"
+
+  /**
    * Computes the next snapshot given the current snapshot and an event.
    *
    * This is the core transition function that defines how the actor
@@ -716,6 +728,8 @@ export interface AnyActorLogic {
   readonly restoreSnapshot?: (persisted: never, ...capability: ReadonlyArray<LogicCapability>) => Effect.Effect<Snapshot, unknown, unknown>
   /** {@link ActorLogic}'s optional `start`; absent when the logic needs no start step. */
   readonly start?: (snapshot: never, ...capability: ReadonlyArray<LogicCapability>) => Effect.Effect<void, unknown, unknown>
+  /** {@link ActorLogic}'s optional startup cleanup order. */
+  readonly startupCleanupOrder?: "startup-first" | "resource-first"
 }
 
 /**
@@ -747,6 +761,8 @@ export interface AnyLogicSlot {
   readonly restoreSnapshot?: (persisted: never, capability: LogicCapability) => Effect.Effect<Snapshot, unknown, unknown>
   /** {@link ActorLogic}'s optional `start`; absent when the logic needs no start step. */
   readonly start?: (snapshot: never, capability: LogicCapability) => Effect.Effect<void, unknown, unknown>
+  /** {@link ActorLogic}'s optional startup cleanup order. */
+  readonly startupCleanupOrder?: "startup-first" | "resource-first"
 }
 
 /**
@@ -1074,7 +1090,7 @@ const makeActorLogicVariance = <
 /**
  * Creates an ActorLogic from a config object (exported as `makeActorLogic`): the functions
  * as given, with the type ID added. An absent optional member (`restoreSnapshot`, `start`,
- * `config`) stays absent on the result, so an actor treats the logic as one without it.
+ * `config`, `startupCleanupOrder`) stays absent on the result, so an actor treats the logic as one without it.
  *
  * @since 0.1.0
  * @category Constructors
@@ -1110,12 +1126,19 @@ export const make = <
   ) => Effect.Effect<void, StartError, ActorScope | Scope.Scope | R>
 
   readonly config?: unknown
+
+  /** See {@link ActorLogic.startupCleanupOrder}. */
+  readonly startupCleanupOrder?: "startup-first" | "resource-first"
 }): ActorLogic<TSnapshot, TEvent, TInput, TEmitted, R> => {
   const result: ActorLogic<TSnapshot, TEvent, TInput, TEmitted, R> = {
     [ActorLogicTypeId]: makeActorLogicVariance<TSnapshot, TEvent, TInput, TEmitted, R>(),
     transition: config.transition,
     getInitialSnapshot: config.getInitialSnapshot,
     getPersistedSnapshot: config.getPersistedSnapshot,
+    ...Option.match(Option.fromNullishOr(config.startupCleanupOrder), {
+      onNone: () => ({}),
+      onSome: (startupCleanupOrder) => ({ startupCleanupOrder }),
+    }),
   }
   const restoreSnapshotOption = Option.fromNullishOr(config.restoreSnapshot)
   if (Option.isSome(restoreSnapshotOption)) {
