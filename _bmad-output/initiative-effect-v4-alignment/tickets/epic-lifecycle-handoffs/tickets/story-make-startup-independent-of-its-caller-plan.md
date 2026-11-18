@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 8
+review_loop_iteration: 9
 review_loop_limit: 10
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -131,6 +131,17 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Error waiters and finalizer re-entry repair
+
+The third extended review found three startup and cleanup failures. Repair the current implementation incrementally. Preserve the earlier cleanup-defect, interruptible inspection, emissions-order, captured-service, actor-key and peer-floor checks.
+
+- When owner closure interrupts error inspection after a child startup failure, complete the child's terminal handoff. Release a send already waiting on that child and both current and late `emissions` readers after cleanup. Preserve the original actor error and keep the explicit-stop path working. Do not make user inspection uninterruptible.
+- When a scope finalizer calls its own actor's `stop` during owner closure, do not let it wait for the closure that runs it. Keep an unrelated external stop waiting for cleanup and release startup and send waiters after the finalizer returns.
+- An independent start forked into a separate owner from a finalizer must wait for cleanup, even though its context inherited the finalizer marker. Keep direct and raced finalizer re-entry non-blocking and preserve captured application services. Do not equate an inherited marker alone with a dependency on the finalizer.
+- Add deterministic regressions for the three cases, including held cleanup and current and late readers. Re-run affected checks and peer-floor probes; refresh settlement certificates when source changes invalidate them. If the finalizer and independent-fork cases cannot be distinguished without changing an accepted contract, report the precise unresolved conflict; do not weaken either case silently.
+
+The user authorized five additional repair iterations, numbered 6 through 10. This is iteration 9. Do not revert unaffected commits or edit the intent contract.
 
 ### 2026-11-18 — Captured finalizer re-entry repair
 
@@ -263,6 +274,15 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Third extended review pass
+
+- verdicts: 4 findings — high 3, medium 0, low 0, false 1, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` Owner closure can strand a pending child send and current and late emissions readers after interrupting error inspection — the controlled custom-start probe returned owner closure while all three waiters remained pending, even after releasing inspection. The baseline released them after inspection resumed. The explicit-stop variant released them before inspection resumed. The repair must complete the owner-close handoff.
+  - `[high]` `[bad_plan]` A finalizer that calls its own actor's stop can wait for itself — with startup and a send pending, the finalizer entered but the finalizer, owner close and both waiters stayed pending. The baseline finalizer and owner close returned. The repair must distinguish re-entry from external stops.
+  - `[high]` `[bad_plan]` An independent start forked from a finalizer can return before cleanup — the controlled probe forked `start` into a separate observer scope without awaiting it. That start returned success while the finalizer, original start and owner close were still held. The new per-actor marker alone cannot distinguish that independent fork from a dependent re-entry.
+  - `[false]` `[reject]` External interruption of initial inspection is changed into self-interruption — direct `isolateCallback` probes on Effect 4.0.0 and 4.1.4 retained the external caller's fiber ID. Actor probes for stop and owner close returned success to both starts while inspection was interrupted. The claimed cause replacement did not occur on the reported path.
 
 ### 2026-11-18 — Second extended review pass
 
@@ -414,7 +434,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The second extended review found a captured-finalizer deadlock. The user authorized five more repair iterations. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The third extended review found three startup and cleanup failures. The user authorized five more repair iterations. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
