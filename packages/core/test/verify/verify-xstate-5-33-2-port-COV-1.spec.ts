@@ -2388,6 +2388,49 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] owner closure releases startup after terminal finish is claimed", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const finishing = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const calls = { unregister: 0 }
+      const actor = yield* Scope.provide(createActor(createMachine({
+        initial: "done",
+        states: { done: { type: "final" } },
+      })), owner)
+      const unregister = actor.system.unregister
+      Object.defineProperty(actor.system, "unregister", {
+        configurable: true,
+        value: (...args: Parameters<typeof unregister>) => Effect.gen(function* () {
+          yield* unregister(...args)
+          calls.unregister += 1
+          if (calls.unregister === 2) {
+            yield* Deferred.succeed(finishing, undefined)
+            yield* Deferred.await(release)
+          }
+        }),
+      })
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const reachedFinish = yield* waitForStartupLatch(finishing)
+      const closing = yield* Effect.forkChild(Scope.close(owner, Exit.void), { startImmediately: true })
+      yield* settle
+      const closingWaited = closing.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      const bothReturned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && closing.pollUnsafe() !== undefined))
+      const ownerClosed = owner.state._tag === "Closed"
+      const snapshot = yield* actor.getSnapshot
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(closing)
+
+      assert.isTrue(reachedFinish)
+      assert.isTrue(closingWaited)
+      assert.isTrue(bothReturned, "owner closure releases startup after cleanup")
+      assert.isTrue(ownerClosed)
+      assert.strictEqual(snapshot.status, "done")
+    })
+  )
+
   it.effect("[COV-1] [P0] a delayed terminal devTools callback completes while its owner is open", () =>
     Effect.gen(function* () {
       for (const defective of [false, true]) {
