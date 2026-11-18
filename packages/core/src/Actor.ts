@@ -1399,10 +1399,9 @@ const build = <
      */
     const enqueue = (event: TEvent): Effect.Effect<void> =>
       Effect.gen(function* () {
-        const status = yield* Ref.get(processingStatus)
-        const accepted = status === Types.ProcessingStatus.Stopped
-          ? false
-          : yield* Queue.offer(mailbox, { kind: "event", event, processed: Option.none() })
+        const accepted = yield* Effect.sync(() =>
+          Ref.getUnsafe(processingStatus) !== Types.ProcessingStatus.Stopped &&
+          Queue.offerUnsafe(mailbox, { kind: "event", event, processed: Option.none() }))
         if (!accepted && (yield* Deferred.isDone(closed))) {
           yield* warnStopped(event)
         }
@@ -1439,7 +1438,9 @@ const build = <
       Effect.gen(function* () {
         const processed = yield* Deferred.make<void>()
         yield* Ref.update(pendingSends, (pending) => [...pending, processed])
-        const accepted = yield* Queue.offer(mailbox, makeEntry(processed))
+        const accepted = yield* Effect.sync(() =>
+          Ref.getUnsafe(processingStatus) !== Types.ProcessingStatus.Stopped &&
+          Queue.offerUnsafe(mailbox, makeEntry(processed)))
         if (!accepted) {
           // A registered send belongs to the termination that shut down its offer.
           yield* Deferred.await(ended)
@@ -1914,7 +1915,7 @@ const build = <
      * stop returns at once and the processing fiber finishes the stop after its macrostep.
      * A not-started actor keeps its snapshot and never runs its initial actions.
      */
-    const stopActor = (fromFinalizer: boolean): Effect.Effect<void> => Effect.gen(function* () {
+    const stopActor = (fromFinalizer: boolean, claimed?: ProcessingStatus): Effect.Effect<void> => Effect.gen(function* () {
       const closers = Ref.getUnsafe(closingFibers)
       if (!fromFinalizer && closers.length > 0 && closers.includes(yield* Effect.fiberId)) {
         // A scope finalizer cannot wait for the closure that is running it.
@@ -1923,7 +1924,7 @@ const build = <
       const callers = yield* ProcessingActors
       // A startup awaited by this actor must not wait for this actor's stop.
       const inside = callers.includes(actor) || startupWouldCycle(yield* Ref.get(startupWaits), callers, actor)
-      const previous = yield* Ref.getAndSet(processingStatus, Types.ProcessingStatus.Stopped)
+      const previous = claimed ?? (yield* Ref.getAndSet(processingStatus, Types.ProcessingStatus.Stopped))
       yield* Ref.set(registrationAllowed, false)
       if (previous === Types.ProcessingStatus.Stopped) {
         if (!fromFinalizer && !inside && !(yield* Deferred.isDone(startup))) {
@@ -2546,16 +2547,21 @@ const build = <
       stopping,
       revokeRegistration: Ref.set(registrationAllowed, false),
       stop,
-      stopAfterQueued: Effect.gen(function* () {
-        const status = yield* Ref.get(processingStatus)
-        if (status === Types.ProcessingStatus.NotStarted ||
-          (status === Types.ProcessingStatus.Running &&
-            Option.isNone(yield* Ref.get(processingFiber)) &&
-            (yield* Queue.size(mailbox)) === 0)) {
-          // Startup has no queued work to preserve before stopping.
+      stopAfterQueued: Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+        if (Ref.getUnsafe(closingFibers).includes(yield* Effect.fiberId)) {
           return yield* stop
         }
-        if (status === Types.ProcessingStatus.Running) {
+        const claimed = yield* Ref.modify(processingStatus, (status) => {
+          const idle = status === Types.ProcessingStatus.NotStarted ||
+            (status === Types.ProcessingStatus.Running &&
+              Option.isNone(Ref.getUnsafe(processingFiber)) && Queue.sizeUnsafe(mailbox) === 0)
+          // A send and this claim cannot both pass the empty-mailbox boundary.
+          return idle ? [Option.some(status), Types.ProcessingStatus.Stopped] as const : [Option.none(), status] as const
+        })
+        if (Option.isSome(claimed)) {
+          return yield* stopActor(false, claimed.value)
+        }
+        if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
           // A mailbox that is shut down refuses it: the actor is stopping anyway
           yield* Queue.offer(mailbox, stopEnvelope)
         }
@@ -2567,14 +2573,14 @@ const build = <
         const caller = callers[callers.length - 1]
         const callerInternals = Option.flatMap(Option.fromNullishOr(caller), internalsOf)
         if (Option.isSome(callerInternals)) {
-          yield* Effect.raceFirst(
+          yield* restore(Effect.raceFirst(
             Effect.interruptible(Deferred.await(ended)),
             Effect.interruptible(Deferred.await(callerInternals.value.stopping))
-          )
+          ))
         } else {
-          yield* Deferred.await(ended)
+          yield* restore(Deferred.await(ended))
         }
-      }),
+      })),
     }
     Object.defineProperty(actor, ActorInternalsKey, { value: internals })
     Object.defineProperty(actor, RegistrationAllowedKey, { value: () => Ref.getUnsafe(registrationAllowed) })
