@@ -2150,6 +2150,38 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] owner closure waits for a terminal devTools callback", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const adapterEntered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const defect = new Error("terminal adapter defect during owner closure")
+      const actor = yield* Scope.provide(createActor(createMachine({
+        entry: () => { throw new Error("initial entry failure") },
+      }), {
+        devTools: () => Effect.uninterruptible(Effect.andThen(
+          Deferred.succeed(adapterEntered, undefined),
+          Effect.andThen(Deferred.await(release), Effect.die(defect))
+        )),
+      }), owner)
+      yield* listenForErrors(actor)
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const reachedAdapter = yield* waitForStartupLatch(adapterEntered)
+      const closing = yield* Effect.forkChild(Scope.close(owner, Exit.void), { startImmediately: true })
+      const ownerWaits = closing.pollUnsafe() === undefined
+      const startWaits = starting.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      const startExit = yield* Fiber.await(starting)
+      const closeExit = yield* Fiber.await(closing)
+
+      assert.isTrue(reachedAdapter)
+      assert.isTrue(ownerWaits, "the owner keeps the callback until it finishes")
+      assert.isTrue(startWaits)
+      assert.isTrue(Exit.isFailure(startExit) && Cause.squash(startExit.cause) === defect)
+      assert.isTrue(Exit.isSuccess(closeExit))
+    })
+  )
+
   it.effect("[COV-1] [P0] terminal devTools runs after cleanup and not after a cleanup defect", () =>
     Effect.gen(function* () {
       for (const defectiveCleanup of [false, true]) {
