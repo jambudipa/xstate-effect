@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-review
+status: in-progress
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 24
+review_loop_iteration: 25
 review_loop_limit: 25
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -166,6 +166,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Close construction registration races
+
+The quick review found that construction registers a system ID before it installs the actor stop finalizer. If owner closure occurs while the initial snapshot is held, the registry retains the actor after closure. If inspection is held before registration, the resumed constructor can register after closure. If the creator is interrupted during the snapshot, that entry persists even after the owner closes. The previous creation test releases the snapshot before checking the registry, so it cannot establish the required ordering.
+
+On Effect 4.0.0 and 4.1.4, `/tmp/effect-alignment-review-probes/construction-registry-close.mjs` (SHA-256 `9b35d0e82342e3b5ea9595fc3c519b415b7f55d805c08d062ede1d1d171e3b9a`) reproduced both closure orders under both cleanup policies. In the inspection case registration appeared after close and remained after creator interruption. In the snapshot case registration remained throughout. `/tmp/effect-alignment-review-probes/construction-registry-interrupt-open.mjs` (SHA-256 `381414a5194c56af9f68de965c261b63ae2ea1997993c03bd4a8e24d2b3d7277`) interrupted creation while the owner remained open; the registration still existed after the owner subsequently closed on both peers. The unchanged baseline exhibited the closure race too, but the existing plan explicitly requires creation to prevent later registration after owner closure.
+
+- Revoke and remove the actor registration when its owner closes during construction, without waiting for the held snapshot or inspection callback. Prevent registration after closure, including when inspection resumes later. Remove the registration when construction is interrupted before returning the actor, even if the owner is still open; preserve the original interruption. Ensure that a later close cannot remove a replacement actor using the same system ID.
+- Preserve registration before the initial snapshot while the owner is open, so initial actions can find the actor. Preserve duplicate-ID behavior, child ownership, captured services, both cleanup policies, synchronous creation, and the existing owner-close ordering. Do not run a finalizer that relies on an uninitialised snapshot. Preserve the existing contract for creation that resumes after its owner closes.
+- Add deterministic COV-1 regressions for closure during held inspection, closure during a held snapshot, and interruption during a held snapshot with an open owner. Check the registry before releasing held work and after interruption. Cover both cleanup policies and reuse of the same system ID. Run the affected checks, both Effect peer probes, the documented certificate regeneration, and the package gates invalidated by source changes. Retain every passing repair and its tests.
 
 ### 2026-11-18 — Preserve error delivery and independent close ownership
 
@@ -676,6 +686,12 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Construction registration review
+
+- verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` Actor construction can leave a system ID registered after owner closure or creator interruption — the two controlled probes above reproduce the registry leak on both Effect peers and both cleanup policies. The baseline also has the leak, but this plan already requires creation to prevent registration after closure. The amended plan adds cleanup and registration guards at construction, while preserving open-owner registration and prior repairs.
 
 ### 2026-11-18 — Owner scope follow-up review
 
