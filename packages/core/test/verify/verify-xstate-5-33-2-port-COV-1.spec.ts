@@ -2352,6 +2352,42 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a terminal devTools callback stops when it closes its owner", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const rescue = yield* Deferred.make<void>()
+      const activity = { afterClose: false }
+      const actor = yield* Scope.provide(createActor(createMachine({
+        entry: () => { throw new Error("initial entry failure") },
+      }), {
+        devTools: () => Effect.gen(function* () {
+          yield* Deferred.succeed(entered, undefined)
+          yield* Effect.yieldNow
+          yield* Scope.close(owner, Exit.void)
+          activity.afterClose = true
+          yield* Deferred.await(rescue)
+        }),
+      }), owner)
+      yield* listenForErrors(actor)
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const reachedAdapter = yield* waitForStartupLatch(entered)
+      const returned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const ownerClosed = owner.state._tag === "Closed"
+      const afterClose = activity.afterClose
+      const snapshot = yield* actor.getSnapshot
+      yield* Deferred.succeed(rescue, undefined)
+      yield* Fiber.interrupt(starting)
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(reachedAdapter)
+      assert.isTrue(ownerClosed)
+      assert.isFalse(afterClose, "the callback cannot continue after it closes the owner")
+      assert.isTrue(returned, "owner closure releases startup")
+      assert.strictEqual(snapshot.status, "error")
+    })
+  )
+
   it.effect("[COV-1] [P0] a delayed terminal devTools callback completes while its owner is open", () =>
     Effect.gen(function* () {
       for (const defective of [false, true]) {
