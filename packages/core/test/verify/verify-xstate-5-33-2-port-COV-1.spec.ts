@@ -2050,6 +2050,63 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] startup callers share a cleanup defect after a custom start fails", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const startupRelease = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const cleanupRelease = yield* Deferred.make<void>()
+      const error = new Errors.StartError({ message: "original startup error", actorId: "cleanup-defect" })
+      const defect = new Error("startup cleanup defect")
+      const cleanup = { count: 0 }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.gen(function* () {
+            cleanup.count += 1
+            yield* Deferred.succeed(cleanupEntered, undefined)
+            yield* Deferred.await(cleanupRelease)
+            return yield* Effect.die(defect)
+          }))
+          yield* Deferred.succeed(startupEntered, undefined)
+          yield* Deferred.await(startupRelease)
+          return yield* Effect.fail(error)
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      yield* listenForErrors(actor)
+      const first = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const second = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      yield* settle
+      const secondWaited = second.pollUnsafe() === undefined
+      yield* Deferred.succeed(startupRelease, undefined)
+      const reachedCleanup = yield* waitForStartupLatch(cleanupEntered)
+      const bothWaitedForCleanup = first.pollUnsafe() === undefined && second.pollUnsafe() === undefined
+      const snapshot = yield* actor.getSnapshot
+      yield* Deferred.succeed(cleanupRelease, undefined)
+      const bothReturned = yield* eventually(Effect.sync(() => first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined))
+      const firstExit = first.pollUnsafe()
+      const secondExit = second.pollUnsafe()
+      yield* Fiber.interrupt(first)
+      yield* Fiber.interrupt(second)
+      const ownerExit = yield* Effect.exit(Scope.close(owner, Exit.void))
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(secondWaited)
+      assert.isTrue(reachedCleanup)
+      assert.isTrue(bothWaitedForCleanup)
+      assert.isTrue(bothReturned)
+      assert.isTrue(firstExit !== undefined && Exit.isFailure(firstExit) && Cause.squash(firstExit.cause) === defect)
+      assert.isTrue(secondExit !== undefined && Exit.isFailure(secondExit) && Cause.squash(secondExit.cause) === defect)
+      assert.strictEqual(snapshot.status, "error")
+      assert.strictEqual(Option.getOrUndefined(snapshot.error), error)
+      assert.strictEqual(cleanup.count, 1)
+      assert.isTrue(Exit.isSuccess(ownerExit))
+    })
+  )
+
   it.effect("[COV-1] [P0] a stop claim wins over a later startup failure", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
