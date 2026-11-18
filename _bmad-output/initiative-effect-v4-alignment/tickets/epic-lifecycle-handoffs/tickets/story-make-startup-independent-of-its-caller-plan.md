@@ -149,6 +149,10 @@ The opt-in can also close resources while uninterruptible startup work is still 
 
 Update the existing resource-only regression to opt in, and keep the external-release and self-interruption order regressions on the default. Add coverage for root and child use, owner closure and explicit stop, cleanup defects and interruption causes. Verify that terminal signals and external callers wait for both resource and startup cleanup. Preserve macrostep order, captured services, actor ownership, emissions behavior and the Effect 4.0.0 peer floor. Do not detach actor work or use scheduler timeouts.
 
+**Implementation status:** The optional `startupCleanupOrder` logic property now selects the existing `startup-first` default or an explicit `resource-first` policy. The resource-first worker belongs to an actor-owned child scope that is registered before actor resources. Stop requests interruption before closing resources, then waits for startup cleanup. The same handoff covers an actor already marked stopped. The policy documentation warns that resource finalizers can run while uninterruptible startup still uses those resources.
+
+COV-1 passed 149 tests, P14 and CONC-2 passed 24, and the affected upstream files passed 134. Typecheck, targeted lint, build, docs audit, Effect 4.0.0 compilation and the settlement gate passed. Effect 4.0.0 and 4.1.4 probes passed for initial-snapshot resources, child termination, uninterruptible startup, cleanup defects and the default cleanup order. The existing finalizer-context boundary remains deferred to story 5.2.
+
 ### 2026-11-18 — Preserve both startup cleanup rules
 
 The user chose, "Keep both rules and continue the design." Preserve the existing cleanup order for ordinary startup interruption while allowing a finalizer that depends on actor-resource cleanup to finish. Reuse the committed red regression, the passing subscriber repair and all unaffected verification results. Do not weaken either behavior silently or use a scheduler timeout as a dependency signal.
