@@ -873,6 +873,10 @@ const unregisterRecursively = (
  *   (SD-8).
  * - With `syncSnapshot`, a child sends each active snapshot to its parent as
  *   `xstate.snapshot.<id>`, from the snapshot it starts with.
+ * - Startup and mailbox event processing use the actor's asynchronous Effect scheduler.
+ *   A scheduler supplied to creation or `start` does not control those fibers. Application
+ *   services from creation remain available. Initial snapshot creation uses the creator's
+ *   context; an explicit stop transition can run in the stopping context.
  * - After `start` it processes its events in its own fiber in that scope, one macrostep at
  *   a time (D12). `stop`, or a macrostep that ends `done` or `error`, ends that fiber and
  *   closes the scope.
@@ -1163,7 +1167,8 @@ const build = <
       "sequential"
     )
     const lifetime = yield* Scope.fork(enclosing, "sequential")
-    const ownerScheduler = yield* Scheduler.Scheduler
+    // Actor work must outlive the schedulers of its creator and start callers.
+    const actorScheduler = new Scheduler.MixedScheduler("async")
     const resourceFirst = logic.startupCleanupOrder === "resource-first"
     // The finish claim also records the stop-transition outcome for scope closure.
     const finished = yield* Ref.make<Option.Option<{
@@ -1251,7 +1256,7 @@ const build = <
     // Resource-first startup owns a child scope registered before user resources.
     const startupLifetime = resourceFirst ? yield* Scope.fork(lifetime, "sequential") : lifetime
     // The caller's services: the logic's work after creation reads them too (SD-8)
-    const services = Context.omit(ClosingActors)(yield* Effect.context<R>())
+    const services = Context.omit(ClosingActors, Scheduler.Scheduler)(yield* Effect.context<R>())
 
     // A root actor owns its system, on its clock and with its logger; a child joins its
     // parent's (upstream `createSystem`). A root's `inspect` option is the system's first
@@ -2389,13 +2394,13 @@ const build = <
                 const fiber = yield* Effect.provideService(
                   Effect.forkIn(Effect.andThen(Deferred.await(installed), work), startupLifetime, { startImmediately: true }),
                   Scheduler.Scheduler,
-                  ownerScheduler
+                  actorScheduler
                 )
                 yield* Ref.set(startupFiber, Option.some(fiber))
                 yield* Effect.sync(() => {
                   let returned = false
                   let invoked = false
-                  ownerScheduler.makeDispatcher().scheduleTask(() => {
+                  actorScheduler.makeDispatcher().scheduleTask(() => {
                     if (returned) {
                       Deferred.doneUnsafe(installed, Exit.void)
                     } else {
