@@ -1846,6 +1846,11 @@ describe("COV-1 actor-owned startup", () => {
         task?.run()
         yield* Effect.yieldNow
       }
+      // A guarded handoff may prevent the mailbox from taking the event before installation.
+      for (let step = 0; step < 3000 && !(yield* Deferred.isDone(entered)); step++) {
+        tasks.shift()?.run()
+        yield* Effect.yieldNow
+      }
       const reachedEvent = yield* Deferred.isDone(entered)
       const sending = yield* Effect.forkChild(parent.send({ type: "HALT" }), { startImmediately: true })
       yield* settle
