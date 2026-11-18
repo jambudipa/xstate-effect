@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 17
+review_loop_iteration: 18
 review_loop_limit: 20
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -166,6 +166,14 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Repair default owner interruption and child stop waits
+
+The user asked to unblock the startup story and to keep both cleanup rules. Repair the two verified cycles incrementally. Preserve the resource-first opt-in, the default cleanup order, actor-owned work, original interruption and defect outcomes, synchronous execution, terminal publication, and all prior child-order and mailbox regressions. Do not change the intent contract.
+
+- Under the default startup-first policy, owner closure must interrupt startup before it runs actor-resource finalizers. If a resource finalizer waits for the startup interruption handler, owner close, startup, pending sends and unregistering must complete without a manual signal. Keep the resource open until the startup interruption finalizer ends; preserve the separate resource-first behavior for logic that opts in. The opposite default dependency, where startup interruption cleanup waits for an actor resource, remains recorded for story 1.2.
+- A parent can queue a stop for an installed child while that child's macrostep waits on an independently owned actor's already-pending startup. If the parent then stops externally, release the child wait, finish the parent macrostep and child cleanup, and complete the parent send and stop without releasing or stopping the independent actor. When the parent does not stop, retain the queued child-stop order and let the child's macrostep finish first.
+- Add deterministic regressions for both cases. Verify the default and resource-first cleanup orders, both Effect peer versions, previously passing stop-first and owner-first races, synchronous workflows, child stop transitions, cross-copy startup and emissions timing. Run the affected package checks and full coverage after the source change; refresh the settlement certificate as required.
 
 ### 2026-11-18 — Repair owner-first closure and synchronous execution
 
@@ -463,6 +471,13 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Owner interruption and child-stop review
+
+- verdicts: 2 findings — high 2, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` Default owner closure can run a resource finalizer before interrupting startup — on Effect 4.0.0 and 4.1.4, a resource finalizer waiting for the interruption handler left owner close, start and send pending and the actor registered. The resource-first policy completed the same controlled case. The main build also stalled, but the intent requires owner closure to interrupt startup and release waiters, and the user requires the default cleanup order to remain intact.
+  - `[high]` `[bad_plan]` An installed child can block its parent's external stop while waiting for another startup — with the other actor already starting, both Effect versions left the parent send, parent stop and child send pending until that independent startup was released. The main build completed the parent and child operations before release. The plan now requires this stop chain to finish while preserving normal queued delivery.
 
 ### 2026-11-18 — Owner-first and synchronous execution review
 
