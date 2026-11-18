@@ -1279,7 +1279,12 @@ const build = <
 
     // The mailbox is unbounded, so a send never waits for room (D12). Stop, done and error
     // shut it down, which drops the queued events and refuses later ones.
-    const mailbox = yield* Queue.unbounded<Envelope<TEvent>>()
+    // Effect queues retain their creation dispatcher, so the mailbox must use the actor's.
+    const mailbox = yield* Effect.provideService(
+      Queue.unbounded<Envelope<TEvent>>(),
+      Scheduler.Scheduler,
+      actorScheduler
+    )
 
     // The external sends that wait for their macrostep (SD-23). Each one returns at the
     // latest when the actor finishes, so no sender waits for a stopped actor.

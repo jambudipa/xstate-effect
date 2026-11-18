@@ -2600,6 +2600,7 @@ describe("COV-1 actor-owned startup", () => {
           )
         }))
         const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+        const startupReturned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
         const sending = yield* Effect.forkIn(actor.send({ type: "PING" }), observers, { startImmediately: true })
         const returned = yield* eventually(Effect.sync(() =>
           starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
@@ -2611,6 +2612,7 @@ describe("COV-1 actor-owned startup", () => {
           yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
         }
         assert.isTrue(closed)
+        assert.isTrue(startupReturned, "startup completes before the later send")
         assert.isTrue(returned, "startup and delivery do not depend on the closed scheduler")
         assert.strictEqual(starts, 1)
         assert.strictEqual(events, 1)
