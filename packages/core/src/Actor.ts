@@ -2085,7 +2085,8 @@ const build = <
                               if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
                                 const error = Cause.squash(exit.cause)
                                 return Ref.update(startupFailure, (previous) =>
-                                  Ref.getUnsafe(processingStatus) === Types.ProcessingStatus.Running
+                                  Ref.getUnsafe(processingStatus) === Types.ProcessingStatus.Running &&
+                                      lifetime.state._tag !== "Closed"
                                     ? Option.some(error)
                                     : previous
                                 )
