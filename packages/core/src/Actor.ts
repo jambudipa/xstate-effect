@@ -1802,11 +1802,8 @@ const build = <
       if (previous === Types.ProcessingStatus.NotStarted) {
         yield* finish(false)
       } else if (inside) {
-        const currentFiber = yield* Effect.fiberId
-        const closingStartup = fromFinalizer &&
-          Option.exists(yield* Ref.get(startupFiberId), (id) => id === currentFiber)
-        if (closingStartup) {
-          // The startup fiber cannot wait for its own scope finalizer.
+        if (fromFinalizer) {
+          // The owner can close from an actor callback running in another fiber.
           yield* finish(true)
         }
         return
