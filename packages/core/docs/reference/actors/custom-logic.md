@@ -348,6 +348,9 @@ worker ends first. Repeated requests return the same result. Acceptance does not
 or cleanup has completed. A finalizer in the actor's cleanup cycle can await `request`, but it
 must return without awaiting `completion`.
 
+A request for a child can be accepted. The worker then defects because `actor.stop` only stops
+root actors, and the child continues running. The worker's `completion` reports that defect.
+
 `completion` returns the worker's actual `Exit` after its child cleanup. It includes the worker's
 defect or interruption. It does not report the result of a competing stop. Observe it outside the
 cleanup cycle. Closing the supervisor can interrupt its worker; the supervisor must stay alive

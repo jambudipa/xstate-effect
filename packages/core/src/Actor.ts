@@ -757,6 +757,8 @@ export interface StopRequest {
  * The current scope owns the worker and must outlive the finalizer that requests the stop.
  * A finalizer in the stop's cleanup cycle can await `request`, but must not await
  * `completion`. The completion is this worker's exit, not a competing stop's outcome.
+ * A child request can be accepted, but the worker then defects because `actor.stop`
+ * only stops root actors. The child continues running.
  *
  * The constructor rejects a supervisor inside the actor's enclosing scope and actors
  * from another package copy. The application must avoid other scope dependencies.
