@@ -1958,27 +1958,45 @@ const build = <
                 // it throws, fails or dies with is the actor's error (upstream `start` catch). A
                 // snapshot that is already `done` (its initial microsteps reached a top-level final
                 // state, or it was restored so) skips it (upstream `start`, case 'done')
-                const startFailure = yield* pipe(
-                  Option.fromNullishOr(logic.start),
-                  Option.filter(() => startSnapshot.status !== "done"),
-                  Option.match({
-                    onNone: () => Effect.succeed(Option.none<unknown>()),
-                    onSome: (logicStart) =>
-                      failureOf(
-                        Effect.suspend(() => logicStart(startSnapshot, ...capabilityFor(logic))).pipe(
-                          Effect.provideService(ProcessingActors, [actor]),
-                          Effect.provide(actorScopeLayer),
-                          Scope.provide(lifetime),
-                          Effect.provideContext(services)
-                        )
-                      ),
-                  })
-                )
-                if (!(yield* continueStartup)) {
+                const startFailed = yield* Effect.uninterruptibleMask((restoreStart) => Effect.gen(function* () {
+                  const startExit = yield* pipe(
+                    Option.fromNullishOr(logic.start),
+                    Option.filter(() => startSnapshot.status !== "done"),
+                    Option.match({
+                      onNone: () => Effect.succeed(Exit.void),
+                      onSome: (logicStart) =>
+                        Effect.exit(restoreStart(
+                          Effect.suspend(() => logicStart(startSnapshot, ...capabilityFor(logic))).pipe(
+                            Effect.provideService(ProcessingActors, [actor]),
+                            Effect.provide(actorScopeLayer),
+                            Scope.provide(lifetime),
+                            Effect.provideContext(services)
+                          )
+                        )),
+                    })
+                  )
+                  if (Exit.isSuccess(startExit)) {
+                    return false
+                  }
+                  if (Cause.hasInterruptsOnly(startExit.cause)) {
+                    const interruptions: Array<Cause.Interrupt> = []
+                    for (const reason of startExit.cause.reasons) {
+                      if (Cause.isInterruptReason(reason)) {
+                        interruptions.push(reason)
+                      }
+                    }
+                    return yield* Effect.failCause(Cause.fromReasons<never>(interruptions))
+                  }
+                  // Once the callback fails, stop must preserve its actor error through cleanup.
+                  yield* errorAtStart(startSnapshot, Cause.squash(startExit.cause))
+                  yield* Ref.set(startupExitAfterClose, Option.some(Exit.void))
+                  if (yield* Deferred.isDone(closed)) {
+                    yield* Deferred.done(startup, Exit.void)
+                  }
+                  return true
+                }))
+                if (startFailed || !(yield* continueStartup)) {
                   return
-                }
-                if (Option.isSome(startFailure)) {
-                  return yield* errorAtStart(startSnapshot, startFailure.value)
                 }
 
                 // Upstream `update` with the init event: the custom actions, emits and sends queued at
@@ -2006,20 +2024,19 @@ const build = <
                       Effect.gen(function* () {
                         // Preserve upstream's cleanup-before-adapter order, including cleanup defects.
                         yield* finishStartup
-                        if (enclosing.state._tag === "Closed") {
+                        const ownerClosed = () => enclosing.state._tag === "Closed"
+                        if (ownerClosed()) {
                           return
                         }
                         const callback = yield* Effect.forkIn(
-                          Effect.orDie(Effect.suspend(() =>
-                            enclosing.state._tag === "Closed" ? Effect.void : adapter(actor)
-                          )),
+                          Effect.orDie(Effect.suspend(() => ownerClosed() ? Effect.void : adapter(actor))),
                           enclosing,
                           { startImmediately: true }
                         )
                         // An open owner lets the adapter finish; closing it interrupts the callback.
                         const outcome = yield* Fiber.await(callback)
                         if (Exit.isFailure(outcome) &&
-                          (!Cause.hasInterruptsOnly(outcome.cause) || enclosing.state._tag !== "Closed")) {
+                          (!Cause.hasInterruptsOnly(outcome.cause) || !ownerClosed())) {
                           yield* outcome
                         }
                       }),
@@ -2080,7 +2097,7 @@ const build = <
                       Cause.isInterruptReason(reason) && reason.fiberId === currentFiber)
                     if (selfInterrupted) {
                       // External interruption can follow a self-interruption before this handler runs.
-                      yield* Ref.set(startupExitAfterClose, Option.some(exit))
+                      yield* Ref.update(startupExitAfterClose, (previous) => Option.isSome(previous) ? previous : Option.some(exit))
                     }
                   }
                   const selfFinishing = yield* Ref.get(startupFinishing)
@@ -2088,7 +2105,7 @@ const build = <
                     const running = (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running
                     if (Cause.hasInterruptsOnly(exit.cause) && (running || selfInterrupted)) {
                       // Preserve the original interruption through the last scope finalizer.
-                      yield* Ref.set(startupExitAfterClose, Option.some(exit))
+                      yield* Ref.update(startupExitAfterClose, (previous) => Option.isSome(previous) ? previous : Option.some(exit))
                       yield* Ref.set(startupFinishing, true)
                       yield* Effect.onExit(
                         Effect.andThen(stop, finish(true)),
