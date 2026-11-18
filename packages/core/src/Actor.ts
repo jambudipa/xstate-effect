@@ -1153,7 +1153,7 @@ const build = <
     // Identity is recorded inside the worker before it can close its owner.
     const startupFiberId = yield* Ref.make<Option.Option<number>>(Option.none())
     // The scope-owned startup may need interruption before the mailbox exists.
-    const startupFiber = yield* Ref.make<Option.Option<Fiber.Fiber<void>>>(Option.none())
+    const startupFiber = yield* Ref.make<Option.Option<Fiber.Fiber<unknown, unknown>>>(Option.none())
     // A close already in progress publishes terminal signals in its last finalizer.
     const terminalAfterClose = yield* Ref.make<Option.Option<Effect.Effect<void>>>(Option.none())
     const publishAfterClose = Effect.flatMap(
@@ -1876,7 +1876,11 @@ const build = <
                 if (scopeClosed()) {
                   return
                 }
-                yield* Ref.set(startupFiberId, Option.some(yield* Effect.fiberId))
+                // The worker may run before its caller receives the handle from forkIn.
+                yield* Effect.withFiber((fiber) => Effect.andThen(
+                  Ref.set(startupFiberId, Option.some(fiber.id)),
+                  Ref.set(startupFiber, Option.some(fiber))
+                ))
                 if (scopeClosed() || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
                   return
                 }
