@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-progress
+status: in-review
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -180,6 +180,8 @@ Effect 4.0.0 could also close the supervisor between the two installation checks
 For each peer, run `node --input-type=module < /tmp/effect-alignment-review-probes/<name>.mjs` from that peer's package root. The final asserted probe names are `owner-close-worker-installation`, `owner-close-parallel-safe`, `owner-close-parallel-parent`, `owner-close-actor-owned-worker`, `owner-close-independent-supervisor`, `owner-close-async-actor-sync-call`, and `owner-close-peer-exit`. All seven exited 0 on both Effect 4.1.4 and the isolated 4.0.0 peer. The last probe confirmed that the original supplied exit reaches the owner finalizer. The floor build used `./node_modules/.bin/tsc -p tsconfig.build.json` in `/tmp/effect-alignment-peer-floor.EIdZQw` after copying the three changed source files; it exited 0.
 
 The COV-1 suite passed 199 tests after test commit `59256419`. It covers direct and raced requests, both cleanup orders, held interruption and resource cleanup, actor-owned and independent workers, competing closure, interruption, cleanup defects, closed scopes, installation, supplied close exits, creator scheduler closure and synchronous operation. The upstream export suite passed 24 tests. Targeted ESLint, `tsc -p tsconfig.test.green.json --noEmit`, and `pnpm run docs:audit` passed. `pnpm test:coverage` passed 160 files and 4,014 tests, with 98.35% lines and 95.29% branches. The filtered COV-1 command initially exited 1 because the no-skip guard rejected its 187 filtered-out tests; the complete COV-1 run passed.
+
+After the assertion-only test commit `23a1218e`, COV-1 again passed 199 tests and the test TypeScript check passed. The actor source and coverage inputs did not change. The affected upstream actor, spawn, spawnChild and invoke files passed 134 tests with the upstream Vitest configuration.
 
 The documented procedure in `packages/core/test/settlement/README.md` regenerated the certificate: `pnpm build`, then `node dist/scripts/certify.js scripts/settlement.config.mjs`. The generator returned `{"passed":true,"failures":[]}`. Certificate commit `c2e082ac` records the output. `pnpm check` exited 0 on the same source and test commits. It passed Effect diagnostics for 348 files, TypeScript, the settlement gate, and all 14 binary tests. Keep the story in progress for independent review.
 
