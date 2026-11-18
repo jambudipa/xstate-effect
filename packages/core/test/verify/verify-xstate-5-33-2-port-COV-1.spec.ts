@@ -729,6 +729,89 @@ const waitForStartupLatch = (entered: Deferred.Deferred<void>) =>
   })
 
 describe("COV-1 actor-owned startup", () => {
+  it.effect("[COV-1] [P0] a supervised owner close preserves the selected cleanup order", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
+      Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const supervisor = yield* Scope.make()
+        const observers = yield* Scope.make()
+        const closeRequested = yield* Deferred.make<void>()
+        const startupEntered = yield* Deferred.make<void>()
+        const requestClose = yield* Deferred.make<void>()
+        const interruptEntered = yield* Deferred.make<void>()
+        const interruptRelease = yield* Deferred.make<void>()
+        const resourceClosed = yield* Deferred.make<void>()
+        const order: Array<string> = []
+        const closing = yield* Effect.forkIn(
+          Effect.andThen(Deferred.await(closeRequested), Scope.close(owner, Exit.void)),
+          supervisor,
+          { startImmediately: true }
+        )
+        const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+          ...counterMembers,
+          startupCleanupOrder,
+          start: () => Effect.gen(function* () {
+            yield* Effect.addFinalizer(() => Effect.gen(function* () {
+              order.push("resource")
+              yield* Deferred.succeed(resourceClosed, undefined)
+            }))
+            return yield* Effect.onInterrupt(
+              Effect.gen(function* () {
+                yield* Deferred.succeed(startupEntered, undefined)
+                yield* Deferred.await(requestClose)
+                yield* Deferred.succeed(closeRequested, undefined)
+                return yield* Effect.never
+              }),
+              () => Effect.gen(function* () {
+                order.push("interrupt-enter")
+                yield* Deferred.succeed(interruptEntered, undefined)
+                yield* Deferred.await(interruptRelease)
+                order.push("interrupt-exit")
+              })
+            )
+          }),
+        })
+        const actor = yield* Scope.provide(createActor(logic, { systemId: "supervised-owner-close" }), owner)
+        const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+        const started = yield* waitForStartupLatch(startupEntered)
+        const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+        yield* settle
+        const waitingForStartup = starting.pollUnsafe() === undefined && sending.pollUnsafe() === undefined
+        yield* Deferred.succeed(requestClose, undefined)
+        const interrupted = yield* waitForStartupLatch(interruptEntered)
+        if (startupCleanupOrder === "resource-first") {
+          yield* eventually(Deferred.isDone(resourceClosed))
+        }
+        yield* settle
+        const resourceBeforeRelease = yield* Deferred.isDone(resourceClosed)
+        const waitingForCleanup = closing.pollUnsafe() === undefined && starting.pollUnsafe() === undefined &&
+          sending.pollUnsafe() === undefined
+        yield* Deferred.succeed(interruptRelease, undefined)
+        const returned = yield* eventually(Effect.sync(() =>
+          closing.pollUnsafe() !== undefined && starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+        const results = [closing.pollUnsafe(), starting.pollUnsafe(), sending.pollUnsafe()]
+        const registered = yield* actor.system.get("supervised-owner-close")
+        if (returned) {
+          yield* Scope.close(supervisor, Exit.void)
+          yield* Scope.close(observers, Exit.void)
+        }
+
+        assert.isTrue(started)
+        assert.isTrue(waitingForStartup)
+        assert.isTrue(interrupted)
+        assert.isTrue(waitingForCleanup)
+        assert.strictEqual(resourceBeforeRelease, startupCleanupOrder === "resource-first")
+        assert.isTrue(returned)
+        assert.isTrue(results.every((result) => result !== undefined && Exit.isSuccess(result)))
+        assert.isTrue(Option.isNone(registered))
+        if (startupCleanupOrder === "startup-first") {
+          assert.deepStrictEqual(order, ["interrupt-enter", "interrupt-exit", "resource"])
+        } else {
+          assert.isBelow(order.indexOf("resource"), order.indexOf("interrupt-exit"))
+        }
+      }), { discard: true })
+  )
+
   it.effect("[COV-1] [P0] AC-1 interrupting a startup caller leaves the actor able to process a queued event", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
