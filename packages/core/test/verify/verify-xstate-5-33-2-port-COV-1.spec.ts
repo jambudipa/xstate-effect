@@ -2050,6 +2050,107 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a startup failure before stop survives cleanup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const failed = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const cleanupRelease = yield* Deferred.make<void>()
+      const error = new Errors.StartError({ message: "original startup failure", actorId: "failure-before-stop" })
+      const tasks: Array<{ readonly id: number | undefined; readonly run: () => void }> = []
+      const ids: Array<number> = []
+      let lastId: number | undefined
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: (fiber) => {
+          lastId = fiber.id
+          let index = ids.indexOf(fiber.id)
+          if (index < 0) {
+            ids.push(fiber.id)
+            index = ids.length - 1
+          }
+          return index < 2
+        },
+        makeDispatcher: () => ({
+          scheduleTask: (run) => { tasks.push({ id: lastId, run }) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) {
+                return
+              }
+              task.run()
+            }
+          },
+        }),
+      }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => Effect.succeed(
+          event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot
+        ),
+        start: () => Effect.andThen(
+          Effect.addFinalizer(() => Effect.andThen(
+            Deferred.succeed(cleanupEntered, undefined),
+            Deferred.await(cleanupRelease)
+          )),
+          Effect.onExit(Effect.fail(error), () => Deferred.succeed(failed, undefined))
+        ),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      yield* listenForErrors(actor)
+      const starting = yield* Effect.forkIn(
+        Effect.provideService(actor.start, Scheduler.Scheduler, scheduler),
+        owner,
+        { startImmediately: true }
+      )
+      for (let step = 0; step < 1000 && !(yield* Deferred.isDone(failed)); step++) {
+        const index = ids.length > 1 ? tasks.findIndex((task) => task.id !== ids[0]) : 0
+        if (index >= 0) tasks.splice(index, 1)[0]?.run()
+        yield* Effect.yieldNow
+      }
+      const failedBeforeStop = yield* Deferred.isDone(failed)
+      for (let step = 0; step < 18; step++) {
+        const index = tasks.findIndex((task) => task.id !== ids[0])
+        if (index >= 0) tasks.splice(index, 1)[0]?.run()
+        yield* Effect.yieldNow
+      }
+      const stopping = yield* Effect.forkChild(actor.stop, { startImmediately: true })
+      for (let step = 0; step < 1000 && !(yield* Deferred.isDone(cleanupEntered)); step++) {
+        const index = tasks.findIndex((task) => task.id !== ids[0])
+        if (index >= 0) tasks.splice(index, 1)[0]?.run()
+        yield* Effect.yieldNow
+      }
+      const reachedCleanup = yield* Deferred.isDone(cleanupEntered)
+      const waitedForCleanup = starting.pollUnsafe() === undefined && stopping.pollUnsafe() === undefined
+      yield* Deferred.succeed(cleanupRelease, undefined)
+      for (let step = 0; step < 2000 && (starting.pollUnsafe() === undefined || stopping.pollUnsafe() === undefined); step++) {
+        tasks.shift()?.run()
+        yield* Effect.yieldNow
+      }
+      const startExit = starting.pollUnsafe()
+      const stopExit = stopping.pollUnsafe()
+      const snapshot = yield* actor.getSnapshot
+      const rescue = yield* Effect.forkChild(
+        Effect.andThen(Fiber.interrupt(starting), Fiber.interrupt(stopping)),
+        { startImmediately: true }
+      )
+      for (let step = 0; step < 1000 && rescue.pollUnsafe() === undefined; step++) {
+        tasks.shift()?.run()
+        yield* Effect.yieldNow
+      }
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(failedBeforeStop)
+      assert.isTrue(reachedCleanup)
+      assert.isTrue(waitedForCleanup)
+      assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit), "startup returns after cleanup")
+      assert.isTrue(stopExit !== undefined && Exit.isSuccess(stopExit))
+      assert.strictEqual(snapshot.status, "error")
+      assert.strictEqual(Option.getOrUndefined(snapshot.error), error)
+    })
+  )
+
   it.effect("[COV-1] [P0] a devTools defect leaves sends pending until the active actor stops", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
