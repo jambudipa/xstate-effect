@@ -1211,6 +1211,26 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a self-stopping startup can close its owner without leaving a registration", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      let stopSelf: Effect.Effect<void> = Effect.void
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(stopSelf, Scope.close(owner, Exit.void)),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "startup-stop-close" }), owner)
+      stopSelf = actor.stop
+      const exit = yield* Effect.exit(actor.start)
+      const registered = yield* actor.system.get("startup-stop-close")
+      const snapshot = yield* actor.getSnapshot
+
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+      assert.strictEqual(snapshot.status, "stopped")
+      assert.isTrue(Option.isNone(registered))
+    })
+  )
+
   it.effect("[COV-1] [P0] a custom start that stops itself performs no later initial update", () =>
     Effect.gen(function* () {
       const seen = { updates: 0, adapters: 0 }
