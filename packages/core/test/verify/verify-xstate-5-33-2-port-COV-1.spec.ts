@@ -1129,6 +1129,51 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] an independently starting child can re-enter its waiting parent", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const childRef = allocateChild()
+      let startParent: Effect.Effect<void> = Effect.void
+      const childLogic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(
+          Deferred.succeed(entered, undefined),
+          Effect.andThen(Deferred.await(release), Effect.suspend(() => startParent))
+        ),
+      })
+      const parentLogic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.flatMap(ActorScope, (scope) => scope.startChild(childRef)),
+      })
+      const parent = yield* createActor(parentLogic)
+      startParent = parent.start
+      const child = yield* buildChild(childRef, {
+        logic: childLogic,
+        src: childLogic,
+        id: Option.some("startup-reentrant-child"),
+        systemId: Option.none(),
+        input: undefined,
+        syncSnapshot: false,
+      }, parent)
+      const childStart = yield* Effect.forkChild(child.start, { startImmediately: true })
+      const reachedChild = yield* waitForStartupLatch(entered)
+      const parentStart = yield* Effect.forkChild(parent.start, { startImmediately: true })
+      yield* settle
+      const parentWaited = parentStart.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      const completed = yield* eventually(Effect.sync(() =>
+        childStart.pollUnsafe() !== undefined && parentStart.pollUnsafe() !== undefined))
+      yield* Fiber.interrupt(childStart)
+      yield* Fiber.interrupt(parentStart)
+      yield* parent.stop
+
+      assert.isTrue(reachedChild)
+      assert.isTrue(parentWaited, "the parent waits for its independently starting child")
+      assert.isTrue(completed, "child re-entry does not wait on its parent")
+    })
+  )
+
   it.effect("[COV-1] [P0] a parent can stop a child before its mailbox is installed", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
