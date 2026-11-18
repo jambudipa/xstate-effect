@@ -1204,6 +1204,44 @@ describe("COV-1 actor-owned startup", () => {
     }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] creation can return while an owner finalizer is held", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const snapshotEntered = yield* Deferred.make<void>()
+      const snapshotRelease = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const cleanupRelease = yield* Deferred.make<void>()
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        getInitialSnapshot: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() =>
+            Effect.andThen(Deferred.succeed(cleanupEntered, undefined), Deferred.await(cleanupRelease)))
+          yield* Deferred.succeed(snapshotEntered, undefined)
+          yield* Deferred.await(snapshotRelease)
+          return yield* counterMembers.getInitialSnapshot(undefined)
+        }),
+      })
+      const creating = yield* Effect.forkIn(Scope.provide(createActor(logic), owner), observers, { startImmediately: true })
+      assert.isTrue(yield* waitForStartupLatch(snapshotEntered))
+      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      assert.isTrue(yield* waitForStartupLatch(cleanupEntered))
+      yield* Deferred.succeed(snapshotRelease, undefined)
+      assert.isTrue(yield* eventually(Effect.sync(() => creating.pollUnsafe() !== undefined)))
+      assert.isUndefined(closing.pollUnsafe())
+      const actor = yield* Fiber.join(creating)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      yield* settle
+      assert.isUndefined(starting.pollUnsafe(), "external start waits for the held cleanup")
+      yield* Deferred.succeed(cleanupRelease, undefined)
+      assert.isTrue(yield* eventually(Effect.sync(() => closing.pollUnsafe() !== undefined && starting.pollUnsafe() !== undefined)))
+      yield* Fiber.join(closing)
+      yield* Fiber.join(starting)
+      yield* Scope.close(observers, Exit.void)
+    })
+  )
+
   it.effect("[COV-1] [P0] resource-first cleanup releases startup and its callers", () =>
     Effect.forEach([
       { registration: "initial", termination: "stop" },
