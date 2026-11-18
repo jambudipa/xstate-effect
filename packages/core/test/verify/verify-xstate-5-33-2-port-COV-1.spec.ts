@@ -2062,6 +2062,52 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a terminal devTools defect completed during cleanup reaches startup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const adapterFiber = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>()
+      const adapterRelease = yield* Deferred.make<void>()
+      const finishEntered = yield* Deferred.make<void>()
+      const finishRelease = yield* Deferred.make<void>()
+      const defect = new Error("late terminal adapter defect")
+      const actor = yield* Scope.provide(createActor(createMachine({
+        entry: () => { throw new Error("initial entry failure") },
+      }), {
+        devTools: () => Effect.gen(function* () {
+          yield* Effect.withFiber((fiber) => Deferred.succeed(adapterFiber, fiber))
+          yield* Deferred.await(adapterRelease)
+          return yield* Effect.die(defect)
+        }),
+      }), owner)
+      yield* listenForErrors(actor)
+      const unregister = actor.system.unregister
+      Object.defineProperty(actor.system, "unregister", {
+        configurable: true,
+        value: (...args: Parameters<typeof unregister>) => Effect.gen(function* () {
+          yield* unregister(...args)
+          if (yield* Deferred.isDone(adapterFiber)) {
+            yield* Deferred.succeed(finishEntered, undefined)
+            yield* Deferred.await(finishRelease)
+          }
+        }),
+      })
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const reachedFinish = yield* waitForStartupLatch(finishEntered)
+      const callback = yield* Deferred.await(adapterFiber)
+      yield* Deferred.succeed(adapterRelease, undefined)
+      const callbackExit = yield* Fiber.await(callback)
+      const waitingForFinish = starting.pollUnsafe() === undefined
+      yield* Deferred.succeed(finishRelease, undefined)
+      const startExit = yield* Fiber.await(starting)
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(reachedFinish)
+      assert.isTrue(Exit.isFailure(callbackExit) && Cause.squash(callbackExit.cause) === defect)
+      assert.isTrue(waitingForFinish)
+      assert.isTrue(Exit.isFailure(startExit) && Cause.squash(startExit.cause) === defect)
+    })
+  )
+
   it.effect("[COV-1] [P0] a pending devTools callback cannot outlive failed initial startup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
