@@ -1732,6 +1732,10 @@ const build = <
       const previous = yield* Ref.getAndSet(processingStatus, Types.ProcessingStatus.Stopped)
       yield* Ref.set(registrationAllowed, false)
       if (previous === Types.ProcessingStatus.Stopped) {
+        if (!fromFinalizer && !inside && (yield* Ref.get(terminalAdapterPending))) {
+          // A terminal adapter remains owned until it completes or the actor is stopped.
+          yield* Scope.close(enclosing, Exit.void)
+        }
         if (fromFinalizer && inside) {
           const currentFiber = yield* Effect.fiberId
           if (Option.exists(yield* Ref.get(startupFiberId), (id) => id === currentFiber)) {
@@ -2008,11 +2012,10 @@ const build = <
                           enclosing,
                           { startImmediately: true }
                         )
-                        const completed = callback.pollUnsafe()
-                        // Join interruption so a defect during cancellation is not lost.
-                        yield* Fiber.interrupt(callback)
-                        const outcome = completed ?? (yield* Fiber.await(callback))
-                        if (Exit.isFailure(outcome) && (completed !== undefined || !Cause.hasInterruptsOnly(outcome.cause))) {
+                        // An open owner lets the adapter finish; closing it interrupts the callback.
+                        const outcome = yield* Fiber.await(callback)
+                        if (Exit.isFailure(outcome) &&
+                          (!Cause.hasInterruptsOnly(outcome.cause) || enclosing.state._tag !== "Closed")) {
                           yield* outcome
                         }
                       }),
