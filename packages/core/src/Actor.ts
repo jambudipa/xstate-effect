@@ -2305,20 +2305,10 @@ const build = <
       Object.getOwnPropertyDescriptors(members)
     )
     // Direct scope finalizers inherit the closing marker when an owner closes this actor.
-    yield* Scope.addFinalizerExit(enclosing, (exit) => Effect.gen(function* () {
-      const inside = (yield* ClosingActors).includes(actor) || (yield* ProcessingActors).includes(actor)
-      const alreadyClosing = lifetime.state._tag === "Closed" && !(yield* Deferred.isDone(closed))
-      if (alreadyClosing) {
-        // An owner can overtake a stop whose child is waiting for parent emissions.
-        yield* endEmissions
-      }
-      yield* Scope.close(lifetime, exit).pipe(
+    yield* Scope.addFinalizerExit(enclosing, (exit) =>
+      Scope.close(lifetime, exit).pipe(
         Effect.updateService(ClosingActors, (actors) => [...actors, actor])
-      )
-      if (alreadyClosing && !inside) {
-        yield* Deferred.await(closed)
-      }
-    }))
+      ))
 
     // What the creation of its children reads (D12), under a module-private key
     const internals: ActorInternals = {
