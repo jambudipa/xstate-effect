@@ -1915,10 +1915,12 @@ const build = <
                   lifetime.state._tag !== "Closed" &&
                   (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
                   if (Cause.hasInterruptsOnly(exit.cause)) {
-                    // Preserve the interruption until cleanup completes.
+                    // Preserve the original interruption even if cleanup defects.
                     yield* Ref.set(startupFinishing, true)
-                    yield* stop
-                    yield* finish(true)
+                    yield* Effect.ensuring(
+                      Effect.andThen(stop, finish(true)),
+                      Deferred.done(startup, exit)
+                    )
                   } else {
                     // A devTools defect leaves the actor active until an explicit stop.
                     // Its mailbox cannot start, so release the deliveries it cannot process.
