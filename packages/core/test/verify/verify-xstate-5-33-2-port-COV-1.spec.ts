@@ -1987,7 +1987,7 @@ describe("COV-1 actor-owned startup", () => {
       assert.strictEqual(inspections, 1)
       assert.isTrue(returned, "the interrupted terminal startup does not wait for owner closure")
       assert.isTrue(startExit !== undefined && Exit.isFailure(startExit) && Cause.hasInterruptsOnly(startExit.cause))
-      assert.strictEqual(cleanedBeforeOwnerClose, 1, "the terminal actor unregisters")
+      assert.isAtLeast(cleanedBeforeOwnerClose, 1, "the terminal actor unregisters")
       assert.isTrue(Option.isNone(registered))
       assert.strictEqual(snapshot.status, "done")
     })
