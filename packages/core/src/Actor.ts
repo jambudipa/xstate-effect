@@ -724,6 +724,48 @@ interface ActorInternals {
   readonly stopAfterQueued: Effect.Effect<void>
 }
 
+/** One actor's active wait for another actor's startup. */
+interface StartupWait {
+  /** The actor whose processing waits. */
+  readonly caller: AR.ActorRefBase
+  /** The actor whose startup it waits for. */
+  readonly target: AR.ActorRefBase
+  /** A unique key for removing this wait after completion or interruption. */
+  readonly token: object
+}
+
+/**
+ * Active startup waits across actor systems. Each wait is removed when its caller leaves, so
+ * actors from separate systems can detect a cycle without retaining finished actor work.
+ */
+const startupWaits = Ref.makeUnsafe<ReadonlyArray<StartupWait>>([])
+
+/** Finds whether waiting for target would reach any actor already in the caller's context. */
+const startupWouldCycle = (
+  waits: ReadonlyArray<StartupWait>,
+  callers: ReadonlyArray<AR.ActorRefBase>,
+  target: AR.ActorRefBase
+): boolean => {
+  let remaining: ReadonlyArray<AR.ActorRefBase> = [target]
+  let visited: ReadonlyArray<AR.ActorRefBase> = []
+  while (remaining.length > 0) {
+    const current = remaining[0]
+    if (current === undefined) {
+      return false
+    }
+    remaining = remaining.slice(1)
+    if (callers.includes(current)) {
+      return true
+    }
+    if (visited.includes(current)) {
+      continue
+    }
+    visited = [...visited, current]
+    remaining = [...remaining, ...waits.filter((wait) => wait.caller === current).map((wait) => wait.target)]
+  }
+  return false
+}
+
 /** The key of an actor's internals: module-private, so only this module reads them. */
 const ActorInternalsKey: unique symbol = Symbol("@jambudipa/xstate-effect/Actor/internals")
 
@@ -1746,216 +1788,238 @@ const build = <
               ? [true, Types.ProcessingStatus.Running] as const
               : [false, status] as const
           )
-          if (starting) {
-            // The final scope callback must leave a self-closing startup to publish its own exit.
-            const finishStartup = Effect.andThen(Ref.set(startupFinishing, true), finish(true)).pipe(Effect.uninterruptible)
-            const continueStartup = Effect.gen(function* () {
-              if (lifetime.state._tag !== "Closed" && (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
-                return true
-              }
-              if (lifetime.state._tag !== "Closed") {
-                yield* finishStartup
-              }
-              return false
-            })
-            const work = Effect.gen(function* () {
-              // A closed scope can reject the worker before it executes on Effect 4.1.
-              // Effect 4.0 can execute a prefix, so check before any registration.
-              /** Rechecks scope state after an Effect suspension. */
-              const scopeClosed = () => lifetime.state._tag === "Closed"
-              if (scopeClosed()) {
-                return
-              }
-              yield* Ref.set(startupFiberId, Option.some(yield* Effect.fiberId))
-              if (scopeClosed() || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
-                return
-              }
-              const startSnapshot = yield* SubscriptionRef.get(snapshotRef)
-
-              // Register with the system under the session id, and again under the systemId while
-              // the snapshot is active (upstream `start`: `_register`, then `_set`). Another actor
-              // that took the systemId since creation is a defect, as upstream's `_set` throws from
-              // `start`; a parent that starts this actor turns it into its own error (SD-4)
-              yield* system.register(sessionId, actor)
-              if (Option.isSome(systemId) && startSnapshot.status === "active") {
-                yield* Effect.orDie(system._set(systemId.value, actor))
-              }
-
-              // A child that syncs its snapshot relays each active snapshot it publishes from now
-              // on, the one it starts from included, to its parent as `xstate.snapshot.<id>`
-              // (upstream `start`); the subscription ends with the actor's scope. Upstream gives
-              // that observer an empty error listener, so it counts as one with an error listener.
-              if (options?.syncSnapshot === true && Option.isSome(parent)) {
-                const parentRef = parent.value
-                yield* observe(
-                  (snapshot) =>
-                    snapshot.status === "active"
-                      ? system.relay(actor, parentRef, new SnapshotEvent({ actorId: id, snapshot }))
-                      : Effect.void,
-                  "withErrorListener"
-                ).pipe(Scope.provide(lifetime))
-              }
-
-              // Upstream `start`: the inspection functions see the init event, with the parent as its
-              // source (none for a root actor), also for an actor that ends at start
-              const initEvent: EventObject = new InitEvent({ input: options?.input })
-              yield* system._sendInspectionEvent({ type: "@xstate.event", sourceRef: parent, actorRef: actor, event: initEvent })
-              if (!(yield* continueStartup)) {
-                return
-              }
-
-              // The error of an actor that ends at start (upstream `_error`; no `@xstate.snapshot`)
-              const errorAtStart = (snapshot: TSnapshot, error: unknown) =>
-                Effect.andThen(failWith(snapshot, error), finishStartup)
-
-              // A snapshot that already has status `error` (its computation failed, or it was
-              // restored so) errors the actor at once (upstream `start`, case 'error'): no
-              // `logic.start`, no initial action, no child spawned at creation starts, and no
-              // processing fiber runs; the scope closes, so those children stop (SD-27)
-              if (startSnapshot.status === "error") {
-                return yield* errorAtStart(startSnapshot, Option.getOrUndefined(startSnapshot.error))
-              }
-
-              // The delayed events of a restored active snapshot resume before `logic.start` starts
-              // its children (upstream `system.start`), so each child resumes its own after them (P4)
-              if (startSnapshot.status === "active") {
-                yield* resumeRestoredEvents(startSnapshot)
-              }
-
-              if (!(yield* continueStartup)) {
-                return
-              }
-
-              // Call logic.start if defined, in the actor's scope with the caller's services. What
-              // it throws, fails or dies with is the actor's error (upstream `start` catch). A
-              // snapshot that is already `done` (its initial microsteps reached a top-level final
-              // state, or it was restored so) skips it (upstream `start`, case 'done')
-              const startFailure = yield* pipe(
-                Option.fromNullishOr(logic.start),
-                Option.filter(() => startSnapshot.status !== "done"),
-                Option.match({
-                  onNone: () => Effect.succeed(Option.none<unknown>()),
-                  onSome: (logicStart) =>
-                    failureOf(
-                      Effect.suspend(() => logicStart(startSnapshot, ...capabilityFor(logic))).pipe(
-                        Effect.provideService(ProcessingActors, [actor]),
-                        Effect.provide(actorScopeLayer),
-                        Scope.provide(lifetime),
-                        Effect.provideContext(services)
-                      )
-                    ),
-                })
-              )
-              if (!(yield* continueStartup)) {
-                return
-              }
-              if (Option.isSome(startFailure)) {
-                return yield* errorAtStart(startSnapshot, startFailure.value)
-              }
-
-              // Upstream `update` with the init event: the custom actions, emits and sends queued at
-              // creation run, in order (the first one that fails is the actor's error, and the ones
-              // after it never run); then every observer receives the snapshot the actor starts from,
-              // so a subscriber added before `start` receives it once (SD-24; the `changes` streams
-              // hold it since the creation, so a stream read before `start` sees it only once); then
-              // the inspection functions see `@xstate.snapshot`. A done actor ends at start (upstream
-              // `update`, case 'done'): no processing fiber runs, its parent hears of it, and it
-              // finishes, so its scheduled events are cancelled and its scope closes (SD-27). An
-              // initial action that fails errors the actor, which ends here too (upstream `_error`
-              // inside `update`)
-              // With the caller's services of `createActor`, as `logic.start` and the processing fiber
-              // (SD-8): an initial action that returns an Effect reads them
-              const goesOn = yield* update(yield* SubscriptionRef.get(snapshotRef), initEvent, true).pipe(
-                Effect.provideContext(services)
-              )
-              if (!goesOn) {
-                yield* finishStartup
-              } else if (!(yield* continueStartup)) {
-                return
-              }
-
-              // The devTools option (upstream `attachDevTools`, after `update` and before
-              // `mailbox.start`), also for an actor that an initial action errored; upstream returns
-              // before it for a snapshot that is done at start. `true` registers the actor through
-              // `devToolsAdapter`, a function is called instead. What the adapter fails or dies with
-              // leaves `start` as a defect before the processing fiber forks, as upstream's throw
-              // leaves `start` before `mailbox.start`, so the actor processes no event then
-              const devTools = options?.devTools
-              if (startSnapshot.status !== "done" && devTools !== undefined && devTools !== false) {
-                const adapter = devTools === true ? devToolsAdapter : devTools
-                yield* Effect.orDie(Effect.suspend(() => adapter(actor)))
-              }
-              if (!goesOn) {
-                return
-              }
-              if (!(yield* continueStartup)) {
-                return
-              }
-
-              // Install the mailbox worker as one interrupt-protected handoff.
-              yield* Effect.uninterruptible(Effect.gen(function* () {
-                if (lifetime.state._tag === "Closed" || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
+          const caller = callers[callers.length - 1]
+          const token = {}
+          let registered = false
+          if (caller !== undefined && (starting || !(yield* Deferred.isDone(startup)))) {
+            registered = yield* Ref.modify(startupWaits, (waits) =>
+              startupWouldCycle(waits, callers, actor)
+                ? [false, waits] as const
+                : [true, [...waits, { caller, target: actor, token }]] as const
+            )
+          }
+          const operation = Effect.gen(function* () {
+            if (starting) {
+              // The final scope callback must leave a self-closing startup to publish its own exit.
+              const finishStartup = Effect.andThen(Ref.set(startupFinishing, true), finish(true)).pipe(Effect.uninterruptible)
+              const continueStartup = Effect.gen(function* () {
+                if (lifetime.state._tag !== "Closed" && (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
+                  return true
+                }
+                if (lifetime.state._tag !== "Closed") {
+                  yield* finishStartup
+                }
+                return false
+              })
+              const work = Effect.gen(function* () {
+                // A closed scope can reject the worker before it executes on Effect 4.1.
+                // Effect 4.0 can execute a prefix, so check before any registration.
+                /** Rechecks scope state after an Effect suspension. */
+                const scopeClosed = () => lifetime.state._tag === "Closed"
+                if (scopeClosed()) {
                   return
                 }
-                const fiber = yield* processLoop.pipe(
-                  Effect.provideService(ProcessingActors, [actor]),
-                  Scope.provide(lifetime),
-                  Effect.provideContext(services),
-                  Effect.forkIn(lifetime)
+                yield* Ref.set(startupFiberId, Option.some(yield* Effect.fiberId))
+                if (scopeClosed() || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
+                  return
+                }
+                const startSnapshot = yield* SubscriptionRef.get(snapshotRef)
+
+                // Register with the system under the session id, and again under the systemId while
+                // the snapshot is active (upstream `start`: `_register`, then `_set`). Another actor
+                // that took the systemId since creation is a defect, as upstream's `_set` throws from
+                // `start`; a parent that starts this actor turns it into its own error (SD-4)
+                yield* system.register(sessionId, actor)
+                if (Option.isSome(systemId) && startSnapshot.status === "active") {
+                  yield* Effect.orDie(system._set(systemId.value, actor))
+                }
+
+                // A child that syncs its snapshot relays each active snapshot it publishes from now
+                // on, the one it starts from included, to its parent as `xstate.snapshot.<id>`
+                // (upstream `start`); the subscription ends with the actor's scope. Upstream gives
+                // that observer an empty error listener, so it counts as one with an error listener.
+                if (options?.syncSnapshot === true && Option.isSome(parent)) {
+                  const parentRef = parent.value
+                  yield* observe(
+                    (snapshot) =>
+                      snapshot.status === "active"
+                        ? system.relay(actor, parentRef, new SnapshotEvent({ actorId: id, snapshot }))
+                        : Effect.void,
+                    "withErrorListener"
+                  ).pipe(Scope.provide(lifetime))
+                }
+
+                // Upstream `start`: the inspection functions see the init event, with the parent as its
+                // source (none for a root actor), also for an actor that ends at start
+                const initEvent: EventObject = new InitEvent({ input: options?.input })
+                yield* system._sendInspectionEvent({ type: "@xstate.event", sourceRef: parent, actorRef: actor, event: initEvent })
+                if (!(yield* continueStartup)) {
+                  return
+                }
+
+                // The error of an actor that ends at start (upstream `_error`; no `@xstate.snapshot`)
+                const errorAtStart = (snapshot: TSnapshot, error: unknown) =>
+                  Effect.andThen(failWith(snapshot, error), finishStartup)
+
+                // A snapshot that already has status `error` (its computation failed, or it was
+                // restored so) errors the actor at once (upstream `start`, case 'error'): no
+                // `logic.start`, no initial action, no child spawned at creation starts, and no
+                // processing fiber runs; the scope closes, so those children stop (SD-27)
+                if (startSnapshot.status === "error") {
+                  return yield* errorAtStart(startSnapshot, Option.getOrUndefined(startSnapshot.error))
+                }
+
+                // The delayed events of a restored active snapshot resume before `logic.start` starts
+                // its children (upstream `system.start`), so each child resumes its own after them (P4)
+                if (startSnapshot.status === "active") {
+                  yield* resumeRestoredEvents(startSnapshot)
+                }
+
+                if (!(yield* continueStartup)) {
+                  return
+                }
+
+                // Call logic.start if defined, in the actor's scope with the caller's services. What
+                // it throws, fails or dies with is the actor's error (upstream `start` catch). A
+                // snapshot that is already `done` (its initial microsteps reached a top-level final
+                // state, or it was restored so) skips it (upstream `start`, case 'done')
+                const startFailure = yield* pipe(
+                  Option.fromNullishOr(logic.start),
+                  Option.filter(() => startSnapshot.status !== "done"),
+                  Option.match({
+                    onNone: () => Effect.succeed(Option.none<unknown>()),
+                    onSome: (logicStart) =>
+                      failureOf(
+                        Effect.suspend(() => logicStart(startSnapshot, ...capabilityFor(logic))).pipe(
+                          Effect.provideService(ProcessingActors, [actor]),
+                          Effect.provide(actorScopeLayer),
+                          Scope.provide(lifetime),
+                          Effect.provideContext(services)
+                        )
+                      ),
+                  })
                 )
-                yield* Ref.set(processingFiber, Option.some(fiber))
-                yield* Ref.update(pendingSends, (pending) => [...pending, startupBarrier])
-                const accepted = yield* Queue.offer(mailbox, { kind: "barrier", processed: startupBarrier })
-                if (!accepted) {
-                  yield* releaseWaiter(startupBarrier)
+                if (!(yield* continueStartup)) {
+                  return
                 }
-              }))
-            }).pipe(
-              Effect.onExit((exit) => Effect.gen(function* () {
-                const selfFinishing = yield* Ref.get(startupFinishing)
-                if (Exit.isFailure(exit) && !selfFinishing &&
-                  lifetime.state._tag !== "Closed" &&
-                  (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
-                  if (Cause.hasInterruptsOnly(exit.cause)) {
-                    // Preserve the original interruption even if cleanup defects.
-                    yield* Ref.set(startupFinishing, true)
-                    yield* Effect.ensuring(
-                      Effect.andThen(stop, finish(true)),
-                      Deferred.done(startup, exit)
-                    )
-                  } else {
-                    // A devTools defect leaves the actor active until an explicit stop.
-                    // Its mailbox cannot start, so release the deliveries it cannot process.
-                    yield* Queue.shutdown(mailbox)
-                    const waiting = yield* Ref.getAndSet(pendingSends, [])
-                    yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
+                if (Option.isSome(startFailure)) {
+                  return yield* errorAtStart(startSnapshot, startFailure.value)
+                }
+
+                // Upstream `update` with the init event: the custom actions, emits and sends queued at
+                // creation run, in order (the first one that fails is the actor's error, and the ones
+                // after it never run); then every observer receives the snapshot the actor starts from,
+                // so a subscriber added before `start` receives it once (SD-24; the `changes` streams
+                // hold it since the creation, so a stream read before `start` sees it only once); then
+                // the inspection functions see `@xstate.snapshot`. A done actor ends at start (upstream
+                // `update`, case 'done'): no processing fiber runs, its parent hears of it, and it
+                // finishes, so its scheduled events are cancelled and its scope closes (SD-27). An
+                // initial action that fails errors the actor, which ends here too (upstream `_error`
+                // inside `update`)
+                // With the caller's services of `createActor`, as `logic.start` and the processing fiber
+                // (SD-8): an initial action that returns an Effect reads them
+                const goesOn = yield* update(yield* SubscriptionRef.get(snapshotRef), initEvent, true).pipe(
+                  Effect.provideContext(services)
+                )
+                if (!goesOn) {
+                  yield* finishStartup
+                } else if (!(yield* continueStartup)) {
+                  return
+                }
+
+                // The devTools option (upstream `attachDevTools`, after `update` and before
+                // `mailbox.start`), also for an actor that an initial action errored; upstream returns
+                // before it for a snapshot that is done at start. `true` registers the actor through
+                // `devToolsAdapter`, a function is called instead. What the adapter fails or dies with
+                // leaves `start` as a defect before the processing fiber forks, as upstream's throw
+                // leaves `start` before `mailbox.start`, so the actor processes no event then
+                const devTools = options?.devTools
+                if (startSnapshot.status !== "done" && devTools !== undefined && devTools !== false) {
+                  const adapter = devTools === true ? devToolsAdapter : devTools
+                  yield* Effect.orDie(Effect.suspend(() => adapter(actor)))
+                }
+                if (!goesOn) {
+                  return
+                }
+                if (!(yield* continueStartup)) {
+                  return
+                }
+
+                // Install the mailbox worker as one interrupt-protected handoff.
+                yield* Effect.uninterruptible(Effect.gen(function* () {
+                  if (lifetime.state._tag === "Closed" || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
+                    return
                   }
-                }
-                if ((yield* Ref.get(startupFinishing)) ||
-                  (lifetime.state._tag !== "Closed" &&
-                    (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running)) {
-                  yield* Deferred.done(startup, exit)
-                }
-              })),
-              Effect.updateService(ProcessingActors, () => [actor])
-            )
-            const fiber = yield* Effect.forkIn(work, lifetime)
-            yield* Ref.set(startupFiber, Option.some(fiber))
-          } else if (callers.length > 0) {
-            // An actor already starting may be waiting for this caller's macrostep.
-            return
-          } else if (yield* Deferred.isDone(startup)) {
-            const outcome = yield* Effect.exit(Deferred.await(startup))
-            if (Exit.isFailure(outcome) || (yield* Deferred.isDone(startupBarrier))) {
-              // A later start is a no-op, including after a startup defect.
+                  const fiber = yield* processLoop.pipe(
+                    Effect.provideService(ProcessingActors, [actor]),
+                    Scope.provide(lifetime),
+                    Effect.provideContext(services),
+                    Effect.forkIn(lifetime)
+                  )
+                  yield* Ref.set(processingFiber, Option.some(fiber))
+                  yield* Ref.update(pendingSends, (pending) => [...pending, startupBarrier])
+                  const accepted = yield* Queue.offer(mailbox, { kind: "barrier", processed: startupBarrier })
+                  if (!accepted) {
+                    yield* releaseWaiter(startupBarrier)
+                  }
+                }))
+              }).pipe(
+                Effect.onExit((exit) => Effect.gen(function* () {
+                  const selfFinishing = yield* Ref.get(startupFinishing)
+                  if (Exit.isFailure(exit) && !selfFinishing &&
+                    lifetime.state._tag !== "Closed" &&
+                    (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
+                    if (Cause.hasInterruptsOnly(exit.cause)) {
+                      // Preserve the original interruption even if cleanup defects.
+                      yield* Ref.set(startupFinishing, true)
+                      yield* Effect.ensuring(
+                        Effect.andThen(stop, finish(true)),
+                        Deferred.done(startup, exit)
+                      )
+                    } else {
+                      // A devTools defect leaves the actor active until an explicit stop.
+                      // Its mailbox cannot start, so release the deliveries it cannot process.
+                      yield* Queue.shutdown(mailbox)
+                      const waiting = yield* Ref.getAndSet(pendingSends, [])
+                      yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
+                    }
+                  }
+                  if ((yield* Ref.get(startupFinishing)) ||
+                    (lifetime.state._tag !== "Closed" &&
+                      (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running)) {
+                    yield* Deferred.done(startup, exit)
+                  }
+                })),
+                Effect.updateService(ProcessingActors, () => [actor])
+              )
+              const fiber = yield* Effect.forkIn(work, lifetime)
+              yield* Ref.set(startupFiber, Option.some(fiber))
+            }
+            if (caller !== undefined) {
+              // Internal callers wait for startup unless that wait would form a cycle.
+              if (registered) {
+                yield* restore(Deferred.await(startup))
+              }
               return
             }
-          }
+            if (!starting && (yield* Deferred.isDone(startup))) {
+              const outcome = yield* Effect.exit(Deferred.await(startup))
+              if (Exit.isFailure(outcome) || (yield* Deferred.isDone(startupBarrier))) {
+                // A later start is a no-op, including after a startup defect.
+                return
+              }
+            }
 
-          // Caller waits stay interruptible; they do not own the startup worker.
-          yield* restore(Deferred.await(startup))
-          if (callers.length === 0 && (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
-            yield* restore(Deferred.await(startupBarrier))
+            // Caller waits stay interruptible; they do not own the startup worker.
+            yield* restore(Deferred.await(startup))
+            if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
+              yield* restore(Deferred.await(startupBarrier))
+            }
+          })
+          if (registered) {
+            yield* Effect.ensuring(operation, Ref.update(startupWaits, (waits) => waits.filter((wait) => wait.token !== token)))
+          } else {
+            yield* operation
           }
         }))),
 
