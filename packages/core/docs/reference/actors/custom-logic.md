@@ -265,12 +265,43 @@ closing actor without its lifetime. In that case, the constructor fails with
 `OwnerCloseSupervisorError`; its `unknownActors` field contains the missing actor identities.
 
 Pass an `OwnerCloseScopeWitness` for each missing actor in the optional third argument. Each entry
-contains `{ actor, scope }`. Capture the actor reference and `Effect.scope` inside that actor's
-startup or finalizer, before providing the worker's supervisor. Keep those pairs when nested actors
-can close. The constructor accepts extra pairs, but rejects duplicate actors and pairs that conflict
-with a known lifetime. It trusts the supplied scope. An incorrect pair can make completion return
-early or leave the worker waiting. An older copy's processing-only context keeps its existing
-behavior unless the caller supplies a witness for that actor.
+contains `{ actor, scope }`, where `scope` is that actor's actual lifetime. During actor startup,
+capture `ActorScope.self` and `Effect.scope` before entering a child scope or providing a different
+scope. Keep those pairs when nested actors can close. A finalizer can inherit a child scope, so its
+current `Effect.scope` is not necessarily the actor's lifetime.
+
+The constructor accepts extra pairs, but rejects duplicate actors and pairs that conflict with a
+known lifetime. It trusts the supplied scope. An incorrect pair can make completion return early or
+leave the worker waiting. An older copy's processing-only context keeps its existing behavior unless
+the caller supplies a witness for that actor. This example captures the lifetime before it registers
+a finalizer in a child scope:
+
+```ts
+import { ActorScope, Snapshot, makeActorLogic, makeOwnerCloseRequest } from "@jambudipa/xstate-effect"
+import { Effect, Exit, Scope } from "effect"
+
+export const makeWitnessedLogic = (owner: Scope.Closeable, supervisor: Scope.Scope) =>
+  makeActorLogic<Snapshot, { readonly type: "PING" }, void>({
+    startupCleanupOrder: "resource-first",
+    getInitialSnapshot: () => Effect.succeed(Snapshot.active()),
+    transition: (snapshot) => Effect.succeed(snapshot),
+    getPersistedSnapshot: (snapshot) => Effect.succeed(snapshot),
+    start: () => Effect.gen(function* () {
+      const actor = (yield* ActorScope).self
+      const lifetime = yield* Effect.scope
+      const child = yield* Scope.fork(lifetime, "sequential")
+
+      yield* Scope.provide(Effect.addFinalizer(() => Effect.gen(function* () {
+        const request = yield* Effect.orDie(Scope.provide(
+          makeOwnerCloseRequest(owner, Exit.void, [{ actor, scope: lifetime }]),
+          supervisor
+        ))
+        const accepted = yield* request.request
+        if (accepted === "unavailable") yield* Effect.logWarning("Owner close worker unavailable")
+      })), child)
+    })
+  })
+```
 
 `request` returns `"accepted"` when the worker accepts the request. It returns `"unavailable"`
 if the worker ends before it accepts the request. An accepted request does not wait for cleanup.

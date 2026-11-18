@@ -53,7 +53,7 @@ export interface OwnerCloseRequest {
 export interface OwnerCloseScopeWitness {
   /** The actor identity present in the inherited context. */
   readonly actor: ActorRefBase
-  /** The scope captured from that actor's startup or finalizer. */
+  /** The actor's lifetime, captured during startup before providing another scope. */
   readonly scope: Scope.Scope
 }
 
