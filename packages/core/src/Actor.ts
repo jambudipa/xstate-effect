@@ -2033,6 +2033,10 @@ const build = <
             if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
               yield* restore(Deferred.await(startupBarrier))
             }
+            // A stop that overtakes the barrier still owes this caller its cleanup.
+            if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Stopped) {
+              yield* restore(Deferred.await(ended))
+            }
           })
           if (registered) {
             yield* Effect.ensuring(operation, Ref.update(startupWaits, (waits) => waits.filter((wait) => wait.token !== token)))
