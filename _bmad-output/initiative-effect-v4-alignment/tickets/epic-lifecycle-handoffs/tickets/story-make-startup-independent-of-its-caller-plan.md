@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: in-review
+status: in-progress
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 21
+review_loop_iteration: 22
 review_loop_limit: 25
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -166,6 +166,14 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Preserve the Actor namespace for stop requests
+
+The independent review found that the new module function is missing from the root `Actor` class and that its type is missing from the root `Actor` namespace. The `Actor` class documents that its static members expose this module's functions; DEV-56 records the same compatibility contract. A runtime check on the reviewed build reported `makeStopRequest` as a function and `Actor.makeStopRequest` as `undefined`.
+
+- Add the existing `makeStopRequest` function to `ActorStatics` and the `Actor` class as the same function. Expose `Actor.StopRequest` as an alias of the root `StopRequest` type in the root namespace. Keep the existing root exports and do not duplicate the worker implementation.
+- Add runtime and TypeScript checks in the appropriate existing coverage and compatibility specs. Verify that the static function is identical to the root function and that the namespace type matches the root type. Document the namespace where the public actor entry point is described.
+- Preserve the supervised request, acceptance and completion semantics, all existing startup and termination behavior, the user's opt-in boundaries, and the recorded story 1.2 and 5.2 deferrals. Do not revert passing work. Check the affected TypeScript, coverage, compatibility and Effect peer-floor behavior. Refresh the settlement certificate and run package gates invalidated by source changes.
 
 ### 2026-11-18 — Add an opt-in stop request
 
@@ -593,6 +601,13 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Supervised stop request review
+
+- verdicts: 2 findings — high 1, medium 1, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[defer]` Carried: default startup-first cleanup can deadlock when an interruption handler waits for an actor resource — the prior triage records the same dependency and the resource-first opt-in. Story 1.2 owns the remaining default termination policy.
+  - `[medium]` `[bad_plan]` The root `Actor` class and namespace omit the new stop request — the Actor static contract and DEV-56 require module functions on the class, while the reviewed runtime reports `Actor.makeStopRequest` as `undefined`. The root namespace also omits `Actor.StopRequest`. The plan now requires matching value and type exports with compatibility coverage.
 
 ### 2026-11-18 — Raced terminal finalizer verification
 
