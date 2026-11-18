@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 2
+review_loop_iteration: 3
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -119,8 +119,19 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the fourth repair, COV-1 passed 115 tests; the related actor, CONC-2 and P14 files passed 29; and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes passed on Effect 4.1.4 and 4.0.0. The 16 startup probes were also run on the final Effect 4.0.0 build; scheduler-controlled probes used their peer-floor dispatchers. A child continuation can be interrupted when its owning scope closes; the separate re-entry test verifies that parent stop does not wait for the child.
 - After the fifth repair, COV-1, COV-4 and P14 passed 152 tests; actor and CONC-2 passed 13; and the affected upstream files passed 156. Typecheck, build, targeted lint, Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes and 16 earlier probes passed on Effect 4.1.4 and 4.0.0; two new peer-floor probes used adapted dispatchers. The terminal devTools check preserves completed callback defects and cancels a callback still pending at actor closure.
 - After the follow-up repair, COV-1 passed 124 tests, P14 passed 16, actor and CONC-2 passed 13, and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes and 21 earlier probes passed on Effect 4.1.4 and 4.0.0. A terminal callback that is explicitly uninterruptible can delay owner closure until it finishes.
+- After the second follow-up repair, COV-1 and P14 passed 142 tests; actor and CONC-2 passed 13; and the affected upstream files passed 134. Typecheck, build, lint, Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. All 27 review probes passed on Effect 4.1.4 and 4.0.0. The failure-versus-stop probe used an adapted Effect 4.0.0 scheduler and preserved the original error at 25 sampled boundaries.
 
 ## Plan Change Log
+
+### 2026-11-18 — Terminal startup closure repair
+
+The third follow-up review exposed three races in terminal startup and scope closure. Repair the existing implementation incrementally and preserve the earlier passing tests.
+
+- An external stop must cancel pending terminal startup even after the actor status becomes stopped but before a terminal devTools callback is installed. It must not allow a callback to begin after stop wins.
+- A terminal devTools callback that closes its own owner must not continue running beyond owner closure or strand the startup caller.
+- Owner closure that races a claimed terminal finish must always release the shared startup outcome after cleanup, including when the worker cannot finish the claim itself.
+
+Add deterministic regressions for the inspection-to-adapter gap, self-closing callback and finish-to-owner-close gap. Preserve delayed adapter completion while the owner remains open, DEV-52, startup error payloads and the shared barrier. Re-run affected checks and peer-floor probes; refresh settlement certificates when source changes invalidate them.
 
 ### 2026-11-18 — Owned adapter and failed-start handoff repair
 
@@ -197,6 +208,16 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Third follow-up review pass
+
+- verdicts: 3 findings — high 3, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A stop can miss terminal startup before the adapter is installed — a held init inspection let stop return, then the adapter began and start remained pending. The repair must cover the complete terminal handoff.
+  - `[high]` `[bad_plan]` A terminal adapter can continue after closing its own owner — a controlled callback closed its owner, continued afterward and left start pending. The repair must cancel self-closing work and release the caller.
+  - `[high]` `[bad_plan]` Owner closure can leave startup incomplete after terminal finish is claimed — a controlled unregister latch let owner closure finish while the start caller remained pending. The repair must make the final outcome independent of which closer wins.
+
+The user requires incremental repair of passing work, so no implementation commits are reverted.
 
 ### 2026-11-18 — Second follow-up review pass
 
