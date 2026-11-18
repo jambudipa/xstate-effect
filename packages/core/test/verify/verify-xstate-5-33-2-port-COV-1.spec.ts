@@ -1268,6 +1268,70 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a stopped child cannot reclaim a system ID during startup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const setEntered = yield* Deferred.make<void>()
+      const setRelease = yield* Deferred.make<void>()
+      const setFinished = yield* Deferred.make<void>()
+      const oldRef = allocateChild()
+      const replacement = allocateChild()
+      const childLogic = makeActorLogic<CountSnapshot, Inc, unknown>(counterMembers)
+      const request = {
+        logic: childLogic,
+        src: childLogic,
+        id: Option.some("old"),
+        systemId: Option.some("startup-shared-child"),
+        input: undefined,
+        syncSnapshot: false,
+      }
+      const parentLogic = makeActorLogic<CountSnapshot, { readonly type: "GO" }, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => event.type !== "GO"
+          ? Effect.succeed(snapshot)
+          : Effect.gen(function* () {
+            const scope = yield* ActorScope
+            yield* scope.stopChild(oldRef)
+            yield* Deferred.succeed(setRelease, undefined)
+            yield* Deferred.await(setFinished)
+            yield* scope.spawnChild(replacement, { ...request, id: Option.some("new") })
+            return snapshot
+          }),
+      })
+      const parent = yield* Scope.provide(createActor(parentLogic), owner)
+      yield* listenForErrors(parent)
+      yield* parent.start
+      const child = yield* Scope.provide(buildChild(oldRef, request, parent), owner)
+      const set = parent.system._set
+      Object.defineProperty(parent.system, "_set", {
+        configurable: true,
+        value: (...args: Parameters<typeof set>) => args[1] === child
+          ? Effect.andThen(
+            Deferred.succeed(setEntered, undefined),
+            Effect.andThen(Deferred.await(setRelease), Effect.tap(set(...args), () => Deferred.succeed(setFinished, undefined)))
+          )
+          : set(...args),
+      })
+      const starting = yield* Effect.forkChild(child.start, { startImmediately: true })
+      const reachedSet = yield* waitForStartupLatch(setEntered)
+      const sending = yield* Effect.forkChild(parent.send({ type: "GO" }), { startImmediately: true })
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      const parentSnapshot = yield* parent.getSnapshot
+      const registered = yield* parent.system.get("startup-shared-child")
+      yield* parent.system.unregister(child)
+      const afterOldCleanup = yield* parent.system.get("startup-shared-child")
+      yield* Deferred.succeed(setRelease, undefined)
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(reachedSet)
+      assert.isTrue(returned)
+      assert.strictEqual(parentSnapshot.status, "active")
+      assert.isTrue(Option.exists(registered, (ref) => ref.id === "new"), "the replacement owns the ID")
+      assert.isTrue(Option.exists(afterOldCleanup, (ref) => ref.id === "new"), "old cleanup keeps the replacement")
+    })
+  )
+
   it.effect("[COV-1] [P0] closing the owner before its startup worker runs releases the caller", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
