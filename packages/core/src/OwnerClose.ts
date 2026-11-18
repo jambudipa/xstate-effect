@@ -1,8 +1,18 @@
-/** An owned, acknowledged request to close an actor's owner scope. */
+/**
+ * An owned, acknowledged request to close an actor's owner scope.
+ *
+ * @since 0.4.2
+ * @module OwnerClose
+ */
 import { Deferred, Effect, Exit, Fiber, Scheduler, Scope } from "effect"
 import * as Errors from "./Errors.js"
 
-/** The result of this request worker's own close attempt. */
+/**
+ * The result of this request worker's own close attempt.
+ *
+ * @since 0.4.2
+ * @category Actors
+ */
 export interface OwnerCloseCompletion {
   /** Whether this worker changed the owner from open to closed. */
   readonly claimed: boolean
@@ -10,7 +20,12 @@ export interface OwnerCloseCompletion {
   readonly exit: Exit.Exit<void>
 }
 
-/** A request and the result of the worker that handles it. */
+/**
+ * A request and the result of the worker that handles it.
+ *
+ * @since 0.4.2
+ * @category Actors
+ */
 export interface OwnerCloseRequest {
   /** Acknowledges acceptance, or reports that the worker ended before acceptance. */
   readonly request: Effect.Effect<"accepted" | "unavailable">
@@ -25,6 +40,9 @@ export interface OwnerCloseRequest {
  * completion describes only this worker's attempt. If another close claimed
  * the owner first, `claimed` is false and its cleanup may still be running.
  * A supervisor inside the owner cannot use parallel closure along that path.
+ *
+ * @since 0.4.2
+ * @category Actors
  */
 export const makeOwnerCloseRequest = (
   owner: Scope.Closeable,

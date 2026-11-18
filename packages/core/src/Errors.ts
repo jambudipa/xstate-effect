@@ -172,7 +172,12 @@ export class StartError extends Data.TaggedError("StartError")<{
   readonly cause?: unknown
 }> {}
 
-/** The owner close worker cannot use a supervisor inside a parallel owner close. */
+/**
+ * The owner close worker cannot use a supervisor inside a parallel owner close.
+ *
+ * @since 0.4.2
+ * @category Errors
+ */
 export class OwnerCloseSupervisorError extends Data.TaggedError("OwnerCloseSupervisorError")<{
   readonly message: string
 }> {}
