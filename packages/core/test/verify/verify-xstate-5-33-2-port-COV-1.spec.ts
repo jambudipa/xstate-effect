@@ -1121,6 +1121,51 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a devTools defect releases callers but preserves the actor until stop", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const defect = new Error("devTools defect")
+      const actor = yield* createActor(createMachine({ id: "startup-devtools-defect" }), {
+        systemId: "startup-devtools-defect",
+        devTools: () => Effect.andThen(
+          Deferred.succeed(entered, undefined),
+          Effect.andThen(Deferred.await(release), Effect.die(defect))
+        ),
+      })
+      const emissions = yield* Effect.forkChild(Stream.runCollect(actor.emissions), { startImmediately: true })
+      const first = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const reachedAdapter = yield* waitForStartupLatch(entered)
+      const second = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const sending = yield* Effect.forkChild(actor.send({ type: "GO" }), { startImmediately: true })
+      yield* Deferred.succeed(release, undefined)
+      const callersReturned = yield* eventually(Effect.sync(() =>
+        first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      const firstExit = yield* Fiber.await(first)
+      const secondExit = yield* Fiber.await(second)
+      const activeSnapshot = yield* actor.getSnapshot
+      const stillRegistered = yield* actor.system.get("startup-devtools-defect")
+      const emissionsOpen = emissions.pollUnsafe() === undefined
+      yield* actor.stop
+      const stoppedSnapshot = yield* actor.getSnapshot
+      const emissionsEnded = yield* eventually(Effect.sync(() => emissions.pollUnsafe() !== undefined))
+      yield* Fiber.interrupt(first)
+      yield* Fiber.interrupt(second)
+      yield* Fiber.interrupt(sending)
+      yield* Fiber.interrupt(emissions)
+
+      assert.isTrue(reachedAdapter)
+      assert.isTrue(callersReturned)
+      assert.isTrue(Exit.isFailure(firstExit) && Cause.squash(firstExit.cause) === defect)
+      assert.isTrue(Exit.isFailure(secondExit) && Cause.squash(secondExit.cause) === defect)
+      assert.strictEqual(activeSnapshot.status, "active")
+      assert.isTrue(Option.isSome(stillRegistered), "the actor stays registered until stop")
+      assert.isTrue(emissionsOpen, "the defect does not end emissions")
+      assert.strictEqual(stoppedSnapshot.status, "stopped")
+      assert.isTrue(emissionsEnded, "stop ends emissions")
+    })
+  )
+
   it.effect("[COV-1] [P0] a custom start that stops itself performs no later initial update", () =>
     Effect.gen(function* () {
       const seen = { updates: 0, adapters: 0 }
