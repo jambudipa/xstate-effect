@@ -8,10 +8,10 @@ baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
-review_loop_iteration: 0
+review: quick
+review_source: pinned
+lenses_ran: [quick]
+review_loop_iteration: 1
 followup_review_recommended: false
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -47,7 +47,7 @@ deferred: []
 
 ## Code Map
 
-Use the worktree containing this plan as the project root. Resolve the paths below from that root.
+Use the worktree containing this plan as the project root. Resolve the paths below from that root. Follow `~/.agents/guidance/AGENTS.md` and its TypeScript Effect topic. Use Serena for code navigation and symbol edits, and inspect callers before changing symbols.
 
 - `packages/core/src/Actor.ts` — `build` owns `processingStatus`, `lifetime`, `pendingSends`, `ended`, `stop`, `finish`, `members.start` and `processLoop`. The current start claim precedes custom `logic.start` and mailbox installation. Preserve the existing `ProcessingActors` re-entry marker, service context, initial update and mailbox barrier.
 - `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — existing root coverage spec; reuse `CountSnapshot`, `Inc`, `counterMembers`, `makeActorLogic` and the self-interrupting-start regression near the existing lifecycle tests.
@@ -70,11 +70,40 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 
 ## Implementation Notes
 
+- The focused COV-1 red run on 2026-11-18 produced six expected startup failures and 76 passes. The existing self-re-entry test passes. The test-only type check passed before runtime changes.
+- The first regression set does not yet prove child resource cleanup, parent/child macrostep order, or the narrow claim-to-worker-installation race. Add those checks before declaring the matrix complete.
+
+- The package script passed a literal `--` to Vitest and selected the full suite. Use `CI=true pnpm exec vitest run <file>` for focused verification.
+
 - The worktree setup commit adds the ignored root project instructions to future worktrees. It does not change actor behavior.
 
 ## Plan Change Log
 
+### 2026-11-18 — Startup review repair
+
+The first review exposed five lifecycle races. Repair the existing implementation incrementally; do not revert passing work. Preserve the peer-floor guards, shared startup barrier, later-start no-op, devTools defect contract and existing regressions.
+
+- After a devTools callback stops its own actor, finish the actor and release startup waiters before returning from the mailbox handoff.
+- Make startup-fiber identity available before the worker can close its owner, including the interval before `forkIn` returns its handle. Preserve the Effect 4.0.0 closed-scope guard.
+- Complete the original startup outcome if cleanup defects during self-interruption. Do not broaden the remaining cleanup-defect refactor in this story.
+- Distinguish actual re-entry cycles from a parent starting an independently starting child. Preserve sequential child-start order without deadlocking a true cycle.
+- Preserve events sent to a running child before its deferred stop, including while startup has claimed the child but has not installed its mailbox. Also retain cancellation when no queued work needs delivery.
+
+Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
+
 ## Review Triage Log
+
+### 2026-11-18 — Review pass
+
+- verdicts: 5 findings — high 5, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A devTools callback that stops its actor strands startup and registration — a controlled probe returned `{returned:false, registered:true}`. The repair adds a terminal handoff after that callback.
+  - `[high]` `[bad_plan]` The worker can close its owner before its handle is stored — a controlled scheduler produced `{afterClose:1, registered:true, state:"active"}`. The repair makes worker identity available before its work.
+  - `[high]` `[bad_plan]` A defective finalizer can strand a self-interrupting startup — a controlled probe observed `{returned:false}`. The repair completes the startup result even when its cleanup defects.
+  - `[high]` `[bad_plan]` An independently starting first child can be overtaken — the probe observed `a-enter, b-start, a-exit`. The repair distinguishes true re-entry cycles from independent starts.
+  - `[high]` `[bad_plan]` A queued child event is dropped when stop occurs during startup — the probe observed only `stop`, not the earlier `ping`. The repair retains queued delivery before the deferred stop.
+
+The user requires preserving completed work and fixing the smallest affected step. The repair amends this plan and the current implementation without reverting passing changes.
 
 ## Design Notes
 
@@ -83,9 +112,9 @@ Protect only the claim, worker installation and cleanup registration with an int
 ## Verification
 
 **Commands:**
-- From `packages/core`: `pnpm test -- test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — all root coverage regressions pass.
-- From `packages/core`: `pnpm test -- test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts` — concurrency and actor-cycle checks pass.
+- From `packages/core`: `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — all root coverage regressions pass.
+- From `packages/core`: `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts` — concurrency and actor-cycle checks pass.
 - From `packages/core`: `pnpm test:upstream test/upstream/actor.test.ts test/upstream/spawn.test.ts test/upstream/spawnChild.test.ts test/upstream/invoke.test.ts` — affected upstream rewrites pass.
-- From `packages/core`: `pnpm test -- test/verify/verify-xstate-5-33-2-port-P14.spec.ts` — devTools compatibility checks pass.
+- From `packages/core`: `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-P14.spec.ts` — devTools compatibility checks pass.
 - From `packages/core`: `pnpm typecheck` and `pnpm run docs:audit` — source, tests and documentation checks pass.
 - In an isolated Effect 4.0.0 installation: source type check and focused startup runtime probe — the new APIs compile and preserve the handoff.
