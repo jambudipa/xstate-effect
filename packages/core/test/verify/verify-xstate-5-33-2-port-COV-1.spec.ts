@@ -787,6 +787,8 @@ describe("COV-1 owner close requests", () => {
           yield* Deferred.done(resourceRelease, Exit.void)
           const returned = yield* eventually(Effect.sync(() =>
             [starting, sending, completion].every((fiber) => fiber.pollUnsafe() !== undefined)))
+          const startupExit = starting.pollUnsafe()
+          const sendExit = sending.pollUnsafe()
           const outcome = yield* Fiber.join(completion)
           const registered = yield* actor.system.get("requested-owner-close")
           const repeated = yield* closer.request
@@ -800,6 +802,8 @@ describe("COV-1 owner close requests", () => {
           assert.isTrue(resourceStarted)
           assert.isTrue(waitingDuringResource)
           assert.isTrue(returned)
+          assert.isTrue(startupExit !== undefined && Exit.isSuccess(startupExit))
+          assert.isTrue(sendExit !== undefined && Exit.isSuccess(sendExit))
           assert.isTrue(outcome.claimed)
           assert.isTrue(Exit.isSuccess(outcome.exit))
           assert.isTrue(Option.isNone(registered))
