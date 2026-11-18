@@ -1684,7 +1684,10 @@ const build = <
      * actor errors (`enterError`). Upstream stores `{ ...snapshot, status: 'error', error }`.
      */
     const failWith = (snapshot: TSnapshot, error: unknown): Effect.Effect<void> =>
-      Effect.andThen(commit(Snap.withStatus(snapshot, { status: "error", error: Option.some(error) })), enterError(error))
+      Effect.andThen(commit(Snap.withStatus(snapshot, { status: "error", error: Option.some(error) })), enterError(error)).pipe(
+        // A held error snapshot must reach readers even if stop interrupts startup.
+        Effect.uninterruptible
+      )
 
     /**
      * What follows the hold of `snapshot` for `event` (upstream `update`): the deferred
