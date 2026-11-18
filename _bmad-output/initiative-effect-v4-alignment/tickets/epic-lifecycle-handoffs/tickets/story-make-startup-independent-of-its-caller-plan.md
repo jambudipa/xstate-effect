@@ -154,6 +154,10 @@ The user directed, "Unblock the startup story," and then, "Full fidelity. do wha
 - Preserve the startup-first default, cleanup-defect reporting, terminal outcomes, captured services, macrostep order, actor ownership and the Effect 4.0.0 peer floor. Add deterministic tests for the resource/interruption handshake on owner closure and explicit stop.
 - A self-interruption handler that waits for resource cleanup must initiate closure of a closeable child resource scope before waiting. The provided actor scope has type `Scope.Scope`, so do not cast it to `Scope.Closeable` or close the wider owner as a shortcut. Document this cooperative boundary for resource-first logic and test it on both Effect versions, including the interruption-only exit. Without that signal the same cycle exists on the baseline and is deferred to story 1.2; do not claim the policy detects it automatically.
 
+**Implementation status:** Resource-first owner closure claims the lifetime close before it requests startup interruption. Claimed finalizers run even if interruption-helper setup defects. Nested closure does not create another helper, and the startup worker does not interrupt itself when it closes its owner. The closer remains the interruptor.
+
+COV-1 passed 151 tests, P14 and CONC-2 passed 24, and the affected upstream files passed 134. Typecheck, both Effect builds, targeted lint, changed-file Effect diagnostics, the docs audit and the settlement gate passed. Effect 4.0.0 and 4.1.4 probes passed for the owner/stop handshake, cooperative self-interruption, captured services, child termination, cleanup defects and default order. The self-interruption and independent finalizer-fork boundaries remain deferred to stories 1.2 and 5.2 respectively.
+
 ### 2026-11-18 — Add an opt-in startup cleanup policy
 
 After the cleanup-order conflict was explained, the user directed, "Full fidelity. do whatever is best for the cleanest architecture." Choose an explicit opt-in policy rather than guessing a finalizer's dependencies. This records the proposed additive public contract change before implementation.
