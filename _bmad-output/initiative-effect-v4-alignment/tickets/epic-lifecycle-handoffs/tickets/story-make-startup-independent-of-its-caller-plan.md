@@ -3,7 +3,7 @@ title: Make startup independent of its caller
 type: bugfix
 ticket: 1
 created: '2026-11-17'
-status: blocked
+status: in-progress
 baseline_revision: cdf24d1f94ae08d807c452a25580247937a62644
 route: full
 route_source: auto
@@ -11,8 +11,8 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 20
-review_loop_limit: 20
+review_loop_iteration: 21
+review_loop_limit: 25
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -87,8 +87,6 @@ deferred:
     location: >-
       packages/core/src/Actor.ts:2425
     severity: high
-blocked_at: "2026-11-18"
-blocked_reason: "intent gap: owner decision on cyclic stop requests pending"
 ---
 
 <intent-contract>
@@ -168,6 +166,18 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the captured-finalizer repair, COV-1, P14 and CONC-2 passed 162 tests. Typecheck, build, targeted lint, docs audit, peer-floor compilation and the settlement gate passed. Direct and raced re-entry probes passed on Effect 4.1.4 and 4.0.0. The regression covers owner closure and stop, application services, outer re-entry, matching session IDs across root systems, and an independent caller that waits for cleanup.
 
 ## Plan Change Log
+
+### 2026-11-18 — Add an opt-in stop request
+
+The owner selected: “Add an opt-in stop request; change cyclic callers.” Preserve the normal external stop cleanup barrier. A finalizer whose stop would depend on that finalizer must opt in and wait only for request acceptance; it must not await stop completion from the same dependency cycle. Existing unmarked raced stop calls remain outside this opt-in boundary. Record the limitation without presenting the request acknowledgement as completed cleanup.
+
+- Design and implement a scoped, explicitly supervised stop request with distinct acceptance and completion observations. The completion observation must report the worker's actual final exit, including cleanup defects and interruption. Do not claim that it describes a competing stop or a stronger general stop guarantee than the actor provides.
+- Keep the worker owned by a scope that can outlive the cyclic finalizer. Do not detach it. Document the required supervisor relationship, the meaning of acceptance and unavailability, and the prohibition on awaiting completion inside the cycle. Reject an unsafe supervisor when it can be identified reliably; do not infer wait dependencies from inherited context or scheduler timing.
+- Keep repeated requests and observations well-defined. Preserve the existing `stop` behavior for independent callers and existing error unions. Do not alter unrelated public contracts or the opted-in owner-close helper.
+- Add deterministic coverage in the existing COV-1 spec for the terminal finalizer using the opt-in request, the independent stop barrier, repeated requests, supervisor closure, and worker exit or defect publication. Cover a cleared finalizer context. Preserve the existing direct re-entry checks. Check the new API on Effect 4.0.0 and 4.1.4, and run the affected package gates and settlement certificate after source changes.
+- Update the public entry-point and usage documentation. Record the user decision, the exact scope of the opt-in, and any remaining unsupported unmarked cycle. A fresh independent review must examine the new request and terminal callback handoff.
+
+The user also asked for five more iterations. The review limit is extended from 20 to 25 for that request. Do not use the old limit to end this repair.
 
 ### 2026-11-18 — Preserve raced finalizer stop re-entry
 
@@ -862,7 +872,9 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**Blocked:** An owner decision is pending on cyclic stop requests. A context-cleared finalizer can await its own raced stop and leave startup pending. Independent stops must also wait for terminal callback cleanup. On both Effect peers, the same stop can begin before the finalizer decides which dependency to await. Supported fiber APIs do not expose that later decision. The actor source remains unchanged while the decision is pending. The terminal callback repair still needs an independent review.
+**In progress:** The owner chose an opt-in stop request for cyclic finalizers. The plan above defines the request, completion, supervision, documentation and verification work. The previous block is resolved by that decision; the implementation and independent review remain unfinished.
+
+**Earlier blocked:** An owner decision is pending on cyclic stop requests. A context-cleared finalizer can await its own raced stop and leave startup pending. Independent stops must also wait for terminal callback cleanup. On both Effect peers, the same stop can begin before the finalizer decides which dependency to await. Supported fiber APIs do not expose that later decision. The actor source remains unchanged while the decision is pending. The terminal callback repair still needs an independent review.
 
 **Earlier in progress:** The terminal callback overlap repair requires independent review. The opted-in owner-close request implements the user-selected boundary. An unmarked raced `Scope.close` remains unsupported. The startup-first resource dependency, defective-finalizer send and cooperative self-interruption boundaries remain assigned to story 1.2. The independent finalizer fork and cross-copy stop remain assigned to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
