@@ -1764,6 +1764,11 @@ const build = <
      * A not-started actor keeps its snapshot and never runs its initial actions.
      */
     const stopActor = (fromFinalizer: boolean): Effect.Effect<void> => Effect.gen(function* () {
+      const closers = Ref.getUnsafe(closingFibers)
+      if (!fromFinalizer && closers.length > 0 && closers.includes(yield* Effect.fiberId)) {
+        // A scope finalizer cannot wait for the closure that is running it.
+        return
+      }
       const callers = yield* ProcessingActors
       // A startup awaited by this actor must not wait for this actor's stop.
       const inside = callers.includes(actor) || startupWouldCycle(yield* Ref.get(startupWaits), callers, actor)
