@@ -1721,12 +1721,8 @@ const build = <
       }
       yield* Queue.shutdown(mailbox)
       yield* Ref.set(deferredEffects, Chunk.empty())
-      if (inside) {
-        // Let a re-entrant stop return to its caller before its startup wait is released.
-        yield* Effect.forkIn(Effect.andThen(Effect.yieldNow, Deferred.done(stopping, Exit.void)), lifetime)
-      } else {
-        yield* Deferred.done(stopping, Exit.void)
-      }
+      // The actor's scope may interrupt a re-entrant caller after this signal.
+      yield* Deferred.done(stopping, Exit.void)
       if (previous === Types.ProcessingStatus.NotStarted) {
         yield* finish(false)
       } else if (inside) {
