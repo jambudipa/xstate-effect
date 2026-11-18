@@ -51,8 +51,9 @@ Emission readers retain their documented delivery and termination behavior.
 
 | Requirement | Outcome | Evidence and verification |
 | --- | --- | --- |
-| R23 | Pending | Pending |
+| R23 | Pending | `PubSub.end` peer API checked below; actor behavior remains pending. |
 
 ## Notes
 
 - Decision: 2026-11-17 — End emissions through PubSub is the tracer and follows the termination fix because both touch terminal publication.
+- Evidence: 2026-11-18 — Effect 4.0.0 and 4.1.4 both expose `PubSub.end`. A scoped probe published two values, ended with `Option.none()`, and read through `Stream.fromSubscription` with the sentinel check. Both versions returned the buffered values to the existing reader, an empty result to the late reader, and `false` for a later publish. The 4.1.4 declaration marks `end` stable; the 4.0.0 declaration records `@since 4.0.0` without a stability annotation. The probe is `/tmp/effect-alignment-review-probes/pubsub-end-peer.mjs`; the story still needs actor-level stop, done and error tests.
