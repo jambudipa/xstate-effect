@@ -1125,6 +1125,8 @@ const build = <
     const startupBarrier = yield* Deferred.make<void>()
     // A startup that closes its own scope completes its result after its final cleanup.
     const startupFinishing = yield* Ref.make(false)
+    // An earlier self-interruption survives a concurrent stop until scope cleanup ends.
+    const startupExitAfterClose = yield* Ref.make<Option.Option<Exit.Exit<void>>>(Option.none())
     // Identity is recorded inside the worker before it can close its owner.
     const startupFiberId = yield* Ref.make<Option.Option<number>>(Option.none())
     // The scope-owned startup may need interruption before the mailbox exists.
@@ -1146,7 +1148,10 @@ const build = <
         yield* Ref.set(startupFinishing, true)
         return yield* Effect.interrupt
       }
-      if (!finishing) {
+      const outcome = yield* Ref.get(startupExitAfterClose)
+      if (Option.isSome(outcome)) {
+        yield* Deferred.done(startup, outcome.value)
+      } else if (!finishing) {
         yield* Deferred.done(startup, Exit.void)
       }
     }))
@@ -1976,6 +1981,13 @@ const build = <
                 }))
               }).pipe(
                 Effect.onExit((exit) => Effect.gen(function* () {
+                  if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
+                    const currentFiber = yield* Effect.fiberId
+                    if (exit.cause.reasons.some((reason) => Cause.isInterruptReason(reason) && reason.fiberId === currentFiber)) {
+                      // External interruption can follow a self-interruption before this handler runs.
+                      yield* Ref.set(startupExitAfterClose, Option.some(exit))
+                    }
+                  }
                   const selfFinishing = yield* Ref.get(startupFinishing)
                   if (Exit.isFailure(exit) && !selfFinishing &&
                     lifetime.state._tag !== "Closed" &&
