@@ -107,7 +107,7 @@ import { and, not, or } from "../../src/guards/index.js"
 import { certify, explore, proveSettlement, timerFirings } from "../../src/graph/index.js"
 import * as Root from "../../src/index.js"
 import { markAgentLogic } from "../../src/internal/agentBrand.js"
-import type { ActorLogic as RootActorLogic, ActorRef as RootActorRef } from "../../src/index.js"
+import type { ActorLogic as RootActorLogic, ActorRef as RootActorRef, OwnerCloseSupervisorError as RootOwnerCloseSupervisorError, XStateError as RootXStateError } from "../../src/index.js"
 import * as Persistence from "../../src/persistence.js"
 import { resolveReferencedActor } from "../../src/spawn.js"
 import * as StateNode from "../../src/StateNode.js"
@@ -731,6 +731,40 @@ const waitForStartupLatch = (entered: Deferred.Deferred<void>) =>
   })
 
 describe("COV-1 owner close requests", () => {
+  it("[COV-1] [P0] owner-close errors preserve exhaustive XStateError handlers", () => {
+    const handleExistingError = (error: RootXStateError): string => {
+      switch (error._tag) {
+        case "TransitionError":
+        case "InitializationError":
+        case "ActorError":
+        case "GuardError":
+        case "ActionError":
+        case "StateNodeNotFoundError":
+        case "SerializationError":
+        case "RestoreError":
+        case "InvalidPersistedSnapshotError":
+        case "StartError":
+        case "InvokeError":
+        case "DelayError":
+        case "AgentSpawnError":
+        case "AgentRunError":
+        case "AgentProvideError":
+        case "ProgressDelayError":
+          return error._tag
+        default: {
+          const unhandled: never = error
+          return unhandled
+        }
+      }
+    }
+    typeHolds<Equals<Extract<RootXStateError, RootOwnerCloseSupervisorError>, never>>(true)
+    const helperError: RootOwnerCloseSupervisorError = new Errors.OwnerCloseSupervisorError({ message: "unsafe supervisor" })
+    const startError = new Errors.StartError({ message: "startup failed", actorId: "example" })
+    assert.strictEqual(handleExistingError(startError), "StartError")
+    assert.strictEqual(helperError._tag, "OwnerCloseSupervisorError")
+  })
+
+
   it.effect("[COV-1] [P0] direct and raced requests preserve both cleanup orders", () =>
     Effect.forEach(["sequential", "parallel"] as const, (strategy) =>
       Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
