@@ -1410,6 +1410,8 @@ const build = <
         yield* Ref.update(pendingSends, (pending) => [...pending, processed])
         const accepted = yield* Queue.offer(mailbox, makeEntry(processed))
         if (!accepted) {
+          // A registered send belongs to the termination that shut down its offer.
+          yield* Deferred.await(ended)
           yield* Ref.update(pendingSends, (pending) => pending.filter((waiting) => waiting !== processed))
           return false
         }
