@@ -798,9 +798,14 @@ describe("COV-1 actor-owned startup", () => {
         ),
         owner
       )
-      for (let step = 0; step < 12; step++) {
+      let waitingBeforeRelease = false
+      for (let step = 0; step < 1000; step++) {
         tasks.shift()?.()
         yield* Effect.yieldNow
+        if (secondEntered && tasks.length === 0 && second.pollUnsafe() === undefined) {
+          waitingBeforeRelease = true
+          break
+        }
       }
       const enteredBeforeRelease = secondEntered
       yield* Deferred.succeed(release, undefined)
@@ -814,6 +819,7 @@ describe("COV-1 actor-owned startup", () => {
 
       assert.isTrue(reachedStartup)
       assert.isTrue(enteredBeforeRelease, "the second caller enters while startup is pending")
+      assert.isTrue(waitingBeforeRelease, "the caller reached the startup wait before release")
       assert.isTrue(Exit.isFailure(firstExit) && Cause.hasInterruptsOnly(firstExit.cause))
       assert.isTrue(
         secondExit !== undefined && Exit.isFailure(secondExit) && Cause.hasInterruptsOnly(secondExit.cause),
@@ -4947,6 +4953,39 @@ describe("COV-1 actor-owned startup", () => {
       assert.strictEqual(cleanups, 1)
       assert.strictEqual(snapshot.status, "stopped")
     })
+  )
+
+  it.effect("[COV-1] [P0] a finalizer starts another actor when global key writes fail", () =>
+    Effect.scoped(Effect.gen(function* () {
+      const original = Reflect.set
+      const sequence = Symbol.for("@jambudipa/xstate-effect/Actor/ClosingActorSequence")
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          Reflect.set = (target: object, key: PropertyKey, value: unknown, receiver?: unknown) =>
+            target === globalThis && key === sequence ? false : original(target, key, value, receiver)
+        }),
+        () => Effect.sync(() => { Reflect.set = original })
+      )
+      const ownerA = yield* Scope.make()
+      const ownerB = yield* Scope.make()
+      const nextStart = yield* Deferred.make<Effect.Effect<void>>()
+      let startsB = 0
+      const first = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.addFinalizer(() => Effect.flatMap(Deferred.await(nextStart), (start) => start)),
+      })
+      const second = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.sync(() => { startsB += 1 }),
+      })
+      const actorA = yield* Scope.provide(createActor(first), ownerA)
+      const actorB = yield* Scope.provide(createActor(second), ownerB)
+      yield* Deferred.succeed(nextStart, actorB.start)
+      yield* actorA.start
+      yield* Scope.close(ownerA, Exit.void)
+      yield* Scope.close(ownerB, Exit.void)
+      assert.strictEqual(startsB, 1)
+    }))
   )
 
   it.effect("[COV-1] [P0] a captured finalizer re-enters its own actor during cleanup", () =>
