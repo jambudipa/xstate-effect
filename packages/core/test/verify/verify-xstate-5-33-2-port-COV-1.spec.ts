@@ -2501,6 +2501,96 @@ describe("COV-1 actor-owned startup", () => {
     }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] a startup fork defect cleans up and releases overlapping callers", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
+      Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const observers = yield* Scope.make()
+        const resourceEntered = yield* Deferred.make<void>()
+        const resourceRelease = yield* Deferred.make<void>()
+        const defect = new Error("startup fork scheduler defect")
+        const tasks: Array<() => void> = []
+        let yielding = true
+        let rejected = 0
+        const scheduler: Scheduler.Scheduler = {
+          executionMode: "async",
+          shouldYield: () => yielding,
+          makeDispatcher: () => ({
+            scheduleTask: (task) => {
+              if (!yielding) {
+                rejected += 1
+                throw defect
+              }
+              tasks.push(task)
+            },
+            flush: () => {},
+          }),
+        }
+        const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+          ...counterMembers,
+          startupCleanupOrder,
+          getInitialSnapshot: () => Effect.gen(function* () {
+            yield* Effect.addFinalizer(() => Effect.andThen(
+              Deferred.succeed(resourceEntered, undefined),
+              Deferred.await(resourceRelease)
+            ))
+            return { ...active(), count: 0 }
+          }),
+          transition: (snapshot, event: EventObject) =>
+            Effect.succeed(event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot),
+          start: () => Effect.never,
+        })
+        const actor = yield* Scope.provide(createActor(logic, { systemId: "failed-start-worker" }), owner)
+        const first = yield* Effect.forkIn(
+          Effect.exit(Effect.provideService(actor.start, Scheduler.Scheduler, scheduler)),
+          observers,
+          { startImmediately: true }
+        )
+        let sending: Fiber.Fiber<void> | undefined
+        for (let step = 0; step < 1000; step++) {
+          tasks.shift()?.()
+          const probe = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+          if (probe.pollUnsafe() === undefined) {
+            sending = probe
+            break
+          }
+        }
+        const claimed = sending !== undefined && tasks.length === 1
+        const second = yield* Effect.forkIn(Effect.exit(actor.start), observers, { startImmediately: true })
+        yielding = false
+        tasks.shift()?.()
+        const reachedCleanup = yield* waitForStartupLatch(resourceEntered)
+        const waited = first.pollUnsafe() === undefined && second.pollUnsafe() === undefined &&
+          sending !== undefined && sending.pollUnsafe() === undefined
+        yield* Deferred.succeed(resourceRelease, undefined)
+        const returned = yield* eventually(Effect.sync(() =>
+          first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined && sending?.pollUnsafe() !== undefined))
+        const firstExit = first.pollUnsafe()
+        const secondExit = second.pollUnsafe()
+        const snapshot = yield* actor.getSnapshot
+        const registered = yield* actor.system.get("failed-start-worker")
+        if (returned) {
+          yield* Scope.close(owner, Exit.void)
+          yield* Scope.close(observers, Exit.void)
+        } else {
+          yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+        }
+
+        const hasDefect = (exit: Exit.Exit<Exit.Exit<void>> | undefined) =>
+          exit !== undefined && Exit.isSuccess(exit) && Exit.isFailure(exit.value) &&
+          exit.value.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === defect)
+        assert.isTrue(claimed, "the second start and send overlap the worker installation")
+        assert.strictEqual(rejected, 1)
+        assert.isTrue(reachedCleanup)
+        assert.isTrue(waited, "both starts and the send wait for resource cleanup")
+        assert.isTrue(returned)
+        assert.isTrue(hasDefect(firstExit), "the first start retains the scheduler defect")
+        assert.isTrue(hasDefect(secondExit), "the overlapping start shares the scheduler defect")
+        assert.isTrue(Option.isNone(registered))
+        assert.strictEqual(snapshot.status, "stopped")
+      }), { discard: true })
+  )
+
   it.effect("[COV-1] [P0] owner closure between the startup claim and worker installation releases waiters", () =>
     Effect.gen(function* () {
       const tasks: Array<() => void> = []
