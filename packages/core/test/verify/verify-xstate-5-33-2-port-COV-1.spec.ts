@@ -886,6 +886,86 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] an initial barrier waits for an intervening stop and cleanup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const eventEntered = yield* Deferred.make<void>()
+      const eventRelease = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const cleanupRelease = yield* Deferred.make<void>()
+      const tasks: Array<() => void> = []
+      let callerId: number | undefined
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: (fiber) => {
+          callerId ??= fiber.id
+          return fiber.id === callerId
+        },
+        makeDispatcher: () => ({
+          scheduleTask: (task) => { tasks.push(task) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) {
+                return
+              }
+              task()
+            }
+          },
+        }),
+      }
+      const logic = makeActorLogic<CountSnapshot, { readonly type: "GO" }, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => {
+          if (event.type === "GO") {
+            return Effect.as(Effect.andThen(Deferred.succeed(eventEntered, undefined), Deferred.await(eventRelease)), snapshot)
+          }
+          const stopped: CountSnapshot = { ...snapshot, status: "stopped" }
+          return Effect.succeed(event.type === "xstate.stop" ? stopped : snapshot)
+        },
+        start: () => Effect.addFinalizer(() =>
+          Effect.andThen(Deferred.succeed(cleanupEntered, undefined), Deferred.await(cleanupRelease))),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      yield* actor.send({ type: "GO" })
+      const starting = yield* Effect.forkIn(
+        Effect.provideService(actor.start, Scheduler.Scheduler, scheduler),
+        owner,
+        { startImmediately: true }
+      )
+      for (let step = 0; step < 1000 && !(yield* Deferred.isDone(eventEntered)); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const reachedEvent = yield* Deferred.isDone(eventEntered)
+      yield* settle
+      const stopping = yield* Effect.forkChild(actor.stop, { startImmediately: true })
+      yield* settle
+      for (let step = 0; step < 1000; step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const waitedForEvent = starting.pollUnsafe() === undefined && stopping.pollUnsafe() === undefined
+      yield* Deferred.succeed(eventRelease, undefined)
+      const reachedCleanup = yield* waitForStartupLatch(cleanupEntered)
+      const waitedForCleanup = starting.pollUnsafe() === undefined && stopping.pollUnsafe() === undefined
+      yield* Deferred.succeed(cleanupRelease, undefined)
+      for (let step = 0; step < 1000 && starting.pollUnsafe() === undefined; step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const startExit = yield* Fiber.await(starting)
+      yield* Fiber.await(stopping)
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(reachedEvent)
+      assert.isTrue(waitedForEvent, "start and stop wait for the active macrostep")
+      assert.isTrue(reachedCleanup)
+      assert.isTrue(waitedForCleanup, "start and stop wait for cleanup")
+      assert.isTrue(Exit.isSuccess(startExit))
+    })
+  )
+
   it.effect("[COV-1] [P0] AC-3 stopping during startup releases starts and sends before the startup latch opens", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
