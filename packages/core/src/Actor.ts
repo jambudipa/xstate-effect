@@ -1880,6 +1880,9 @@ const build = <
               if (!goesOn) {
                 return
               }
+              if (!(yield* continueStartup)) {
+                return
+              }
 
               // Install the mailbox worker as one interrupt-protected handoff.
               yield* Effect.uninterruptible(Effect.gen(function* () {
