@@ -150,8 +150,12 @@ export const makeOwnerCloseRequest = (
     )).pipe(
       Effect.provideService(OwnerCloseSupervisor, Option.some({ scope: supervisor, fiber })),
       Effect.updateService(ProcessingActors, (actors) => actors.filter(ownsSupervisor)),
-      Effect.updateService(ClosingActors, (actors) => actors.filter(ownsSupervisor)),
-      Effect.updateService(CapturedClosingActors, (actors) => actors.filter(ownsSupervisor))
+      // Updated actors use the worker's fiber and scope, so forks cannot inherit their exemption.
+      // A witnessed older actor still needs its marker because it does not know that identity.
+      Effect.updateService(ClosingActors, (actors) =>
+        actors.filter((actor) => Option.isNone(actorLifetime(actor)) && ownsSupervisor(actor))),
+      Effect.updateService(CapturedClosingActors, (actors) =>
+        actors.filter((actor) => Option.isNone(actorLifetime(actor)) && ownsSupervisor(actor)))
     ))
 
     const fiber = yield* Effect.provideService(

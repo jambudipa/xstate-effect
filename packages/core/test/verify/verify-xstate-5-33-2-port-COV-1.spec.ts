@@ -1310,6 +1310,67 @@ describe("COV-1 owner close requests", () => {
     }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] an independent close cannot inherit an owned worker's closing marker", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const actorOwner = yield* Scope.fork(owner, "sequential")
+      const observers = yield* Scope.make()
+      const ready = yield* Deferred.make<RootOwnerCloseRequest>()
+      const independentReady = yield* Deferred.make<Fiber.Fiber<void>>()
+      const release = yield* Deferred.make<void>()
+      let finalized = false
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        start: () => Effect.gen(function* () {
+          const lifetime = yield* Effect.scope
+          const supervisor = yield* Scope.fork(lifetime, "sequential")
+          yield* Effect.addFinalizer(() => Effect.gen(function* () {
+            const closer = yield* Scope.provide(Effect.orDie(makeOwnerCloseRequest(owner)), supervisor)
+            assert.strictEqual(yield* closer.request, "accepted")
+            yield* Deferred.succeed(ready, closer)
+            yield* Deferred.await(release)
+            finalized = true
+          }))
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), actorOwner)
+      yield* actor.start
+      yield* Scope.addFinalizer(owner, Effect.gen(function* () {
+        const independent = yield* Effect.forkIn(Scope.close(actorOwner, Exit.void), observers, {
+          startImmediately: true,
+        })
+        yield* Deferred.succeed(independentReady, independent)
+      }))
+      const stopped = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+      const reached = yield* eventually(Effect.sync(() => Deferred.isDoneUnsafe(ready)))
+      const forked = yield* eventually(Effect.sync(() => Deferred.isDoneUnsafe(independentReady)))
+      if (!reached || !forked) {
+        yield* Deferred.done(release, Exit.void)
+        return yield* Effect.die("the owned close worker did not reach its finalizer")
+      }
+      const independent = yield* Deferred.await(independentReady)
+      const closer = yield* Deferred.await(ready)
+      const completion = yield* Effect.forkIn(closer.completion, observers, { startImmediately: true })
+      yield* settle
+      const waited = independent.pollUnsafe() === undefined && stopped.pollUnsafe() === undefined && !finalized
+      const workerReturned = yield* eventually(Effect.sync(() => completion.pollUnsafe() !== undefined))
+      yield* Deferred.done(release, Exit.void)
+      const returned = yield* eventually(Effect.sync(() =>
+        stopped.pollUnsafe() !== undefined && independent.pollUnsafe() !== undefined))
+      const completed = completion.pollUnsafe()
+      const independentExit = independent.pollUnsafe()
+      if (returned && workerReturned) yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(waited, "the independent close waits for the actor finalizer")
+      assert.isTrue(workerReturned, "the actor-owned worker can re-enter its actor")
+      assert.isTrue(returned && finalized)
+      assert.isTrue(independentExit !== undefined && Exit.isSuccess(independentExit))
+      assert.isTrue(completed !== undefined && Exit.isSuccess(completed) &&
+        completed.value.claimed && Exit.isSuccess(completed.value.exit))
+    })
+  )
+
   it.effect("[COV-1] [P0] an independent fork cannot borrow a close worker's supervisor", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
