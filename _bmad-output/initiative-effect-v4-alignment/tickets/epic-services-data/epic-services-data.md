@@ -61,8 +61,9 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R34 | Pending | Pending |
 | R35 | Pending | Pending |
 | R39 | Pending | Pending |
-| R40 | Pending | Pending |
+| R40 | Pending | Preliminary boundary review recorded below; the story and final review remain pending. |
 
 ## Notes
 
 - Decision: 2026-11-17 — Verify service ownership and Effect conventions is the tracer; failure and persistence stories follow because they share actor service and data boundaries.
+- Evidence: 2026-11-18 — A preliminary review at `5c051dd8` found no runtime dependency declaration beyond the `effect` peer. The manifest lists the model SDK and RxJS as development dependencies. A Serena source scan found no imports of cluster, workflow, SQL, HTTP, AI-provider or UI packages. `fromAgent` accepts the application's `turn` Effect; it does not import a provider. The graph's `moduleClosure` uses supplied `FileSystem` and `Path` services to read certificate inputs, not actor storage. The public actor-model explanation states that actors live in one process and application transport handles cross-process events. No distributed actor adapter contract appeared in the reviewed source or documentation. The source tree was `bd29bb9709c0a5558f8665a81faf4fcc24cd158a`; the manifest blob was `6c10e535309ec8afd9b7ed4687d8081b033cc335`. Recheck only boundary changes before closing the story.
