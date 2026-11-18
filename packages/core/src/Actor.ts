@@ -1881,17 +1881,17 @@ const build = <
                 if (Exit.isFailure(exit) && !selfFinishing &&
                   lifetime.state._tag !== "Closed" &&
                   (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
-                  // Preserve interruption and defects for every caller without an actor error.
-                  yield* Ref.set(startupFinishing, true)
                   if (Cause.hasInterruptsOnly(exit.cause)) {
+                    // Preserve the interruption until cleanup completes.
+                    yield* Ref.set(startupFinishing, true)
                     yield* stop
                     yield* finish(true)
                   } else {
-                    // A devTools defect leaves the last snapshot active, as upstream does.
-                    yield* Ref.set(processingStatus, Types.ProcessingStatus.Stopped)
+                    // A devTools defect leaves the actor active until an explicit stop.
+                    // Its mailbox cannot start, so release the deliveries it cannot process.
                     yield* Queue.shutdown(mailbox)
-                    yield* Ref.set(deferredEffects, Chunk.empty())
-                    yield* finish(false)
+                    const waiting = yield* Ref.getAndSet(pendingSends, [])
+                    yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
                   }
                 }
                 if ((yield* Ref.get(startupFinishing)) ||
