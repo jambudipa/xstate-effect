@@ -1207,6 +1207,7 @@ describe("COV-1 actor-owned startup", () => {
         first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
       const firstExit = yield* Fiber.await(first)
       const secondExit = yield* Fiber.await(second)
+      const laterExit = yield* Effect.exit(actor.start)
       const activeSnapshot = yield* actor.getSnapshot
       const stillRegistered = yield* actor.system.get("startup-devtools-defect")
       const emissionsOpen = emissions.pollUnsafe() === undefined
@@ -1222,6 +1223,7 @@ describe("COV-1 actor-owned startup", () => {
       assert.isTrue(callersReturned)
       assert.isTrue(Exit.isFailure(firstExit) && Cause.squash(firstExit.cause) === defect)
       assert.isTrue(Exit.isFailure(secondExit) && Cause.squash(secondExit.cause) === defect)
+      assert.isTrue(Exit.isSuccess(laterExit), "a later start does not repeat the defect")
       assert.strictEqual(activeSnapshot.status, "active")
       assert.isTrue(Option.isSome(stillRegistered), "the actor stays registered until stop")
       assert.isTrue(emissionsOpen, "the defect does not end emissions")
