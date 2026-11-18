@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 4
+review_loop_iteration: 5
 followup_review_recommended: false
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -88,8 +88,20 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - Matrix audit: COV-1 covers interrupted callers, overlapping starts and the initial barrier, explicit stop, owner closure and child cleanup, re-entry and ordered child starts, and startup failure or self-interruption. The claim-to-worker and pre-handle closure cases use controlled schedulers. Each case ran in the passing COV-1 run.
 - After the second repair, COV-1 passed 107 tests; the related actor, CONC-2 and P14 files passed 29; and the affected upstream files passed 134. Typecheck, build, targeted lint, docs audit and the settlement gate passed. All eight review probes passed on Effect 4.1.4 and 4.0.0; two peer-floor scheduler probes used an adapted dispatcher. The three new cases first failed in a run with 104 passes. Effect diagnostics remain for the final `pnpm check`.
 - After the third repair, COV-1 passed 111 tests on the final test file. The related actor, CONC-2 and P14 files passed 29, and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit and the settlement gate passed. All 12 review probes passed on Effect 4.1.4 and 4.0.0; four peer-floor scheduler probes used adapted dispatchers. The three new race tests first failed in a run with 107 passes. The full `pnpm check` remains for the final runtime gate.
+- After the fourth repair, COV-1 passed 115 tests; the related actor, CONC-2 and P14 files passed 29; and the affected upstream files passed 134. Typecheck, build, targeted lint, changed-file Effect diagnostics, docs audit, peer-floor compilation and the settlement gate passed. The four new probes passed on Effect 4.1.4 and 4.0.0. The 16 startup probes were also run on the final Effect 4.0.0 build; scheduler-controlled probes used their peer-floor dispatchers. A child continuation can be interrupted when its owning scope closes; the separate re-entry test verifies that parent stop does not wait for the child.
 
 ## Plan Change Log
+
+### 2026-11-18 — Terminal and mailbox handoff repair
+
+The fifth review exposed four startup and mailbox races. Repair the current implementation incrementally. Preserve the earlier fixes and their regression tests; do not revert passing work.
+
+- A self-interrupted startup must not publish its failure before a concurrent stop completes cleanup, including when the worker runs before its handle is stored.
+- A child whose system ID was released by `stopChild` must not reclaim that ID during its in-flight startup. A replacement may reuse the ID in the same parent macrostep, and later cleanup of the old child must not remove the replacement.
+- An initial action failure must not leave startup work running indefinitely after the actor's scope closes. Preserve the documented devTools compatibility behavior for a callback that completes, and ensure terminal callers cannot be stranded by a pending callback.
+- A mailbox worker that has taken an event but whose handle is not stored must still prevent the child's stop transition from running concurrently. The event commits before the deferred stop, and it cannot overwrite a stopped snapshot afterward.
+
+Add deterministic regressions for these interleavings. Recheck the full startup matrix, the prior review cases, the affected upstream tests and both Effect peer versions. Refresh settlement certificates if the source change invalidates them.
 
 ### 2026-11-18 — Re-entry and registration repair
 
@@ -135,6 +147,17 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Fifth review pass
+
+- verdicts: 4 findings — high 4, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` Self-interrupted startup can publish failure before concurrent stop cleanup — a pre-handle scheduler probe observed the start fail while the stop transition and cleanup remained pending. The repair must wait for the completed cleanup before publishing that outcome.
+  - `[high]` `[bad_plan]` A starting child can reclaim a system ID released by `stopChild` — a controlled registry probe caused the replacement to fail with the duplicate-ID error. The repair must keep the ID available for the replacement and protect it from old-child cleanup.
+  - `[high]` `[bad_plan]` A pending devTools callback can strand an actor after an initial action failure — a probe observed an error snapshot, returned stop and pending start. The repair must retain compatible callback behavior without leaving work outside its scope.
+  - `[high]` `[bad_plan]` A mailbox event can run concurrently with child stop before the worker handle is stored — a controlled scheduler observed `event-enter, stop, event-exit` and a final active snapshot. The repair must preserve event-before-stop order through worker installation.
+
+The registry probe used temporary wrappers around existing registry operations. The other probes used controlled schedulers and latches. The user requires incremental repair, so no passing implementation commits are reverted.
 
 ### 2026-11-18 — Fourth review pass
 
