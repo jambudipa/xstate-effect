@@ -1871,7 +1871,7 @@ describe("COV-1 actor-owned startup", () => {
       assert.isTrue(returned)
       assert.deepStrictEqual(seen, ["event-enter", "event-exit", "stop"])
       assert.strictEqual(snapshot.status, "stopped")
-      assert.strictEqual(snapshot.count, 1)
+      assert.isTrue(Predicate.hasProperty(snapshot, "count") && snapshot.count === 1)
     })
   )
 
