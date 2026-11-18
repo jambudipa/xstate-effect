@@ -518,7 +518,9 @@ export interface ActorLogic<
    * cleanup waits for an actor-scope resource finalizer. Without it, that dependency can
    * deadlock. Resource-first cleanup can also close resources while uninterruptible startup
    * work is still running, so the logic must tolerate resources closing at that point.
-   * External callers wait for both startup and resource cleanup.
+   * External callers wait for both startup and resource cleanup. A self-interruption handler
+   * that waits for a resource must first close a child scope that owns that resource; the
+   * policy cannot detect the dependency while the handler waits.
    */
   readonly startupCleanupOrder?: "startup-first" | "resource-first"
 
