@@ -1559,8 +1559,12 @@ const build = <
             // Claim closure before interrupting: re-entry must not wait for its own worker.
             const finalizers = Scope.closeUnsafe(lifetime, exit)
             if (finalizers === undefined) {
-              // A separate owner must wait for the closer; re-entry cannot wait for itself.
-              return Effect.andThen(releaseTransition, reentrant ? Effect.void : Deferred.await(closed))
+              // A separate owner waits for cleanup and terminal publication, not just scope closure.
+              const published = Effect.andThen(
+                Deferred.await(closed),
+                Effect.andThen(Effect.exit(Deferred.await(startup)), Deferred.await(ended))
+              )
+              return Effect.andThen(releaseTransition, reentrant ? Effect.void : published)
             }
             const request = Effect.gen(function* () {
               const startupHandle = yield* Ref.get(startupFiber)
