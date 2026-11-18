@@ -1010,6 +1010,66 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] an external release preserves startup interruption cleanup order", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const interruptEntered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const order: Array<string> = []
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => Effect.sync(() => {
+          if (event.type === "xstate.stop") order.push("stop transition")
+          return event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot
+        }),
+        start: () => Effect.gen(function* () {
+          const lifetime = yield* Scope.Scope
+          yield* Scope.addFinalizer(lifetime, Effect.gen(function* () {
+            order.push("resource finalizer")
+            yield* Deferred.succeed(release, undefined)
+          }))
+          yield* Deferred.succeed(startupEntered, undefined)
+          return yield* Effect.onInterrupt(Effect.never, () => Effect.gen(function* () {
+            order.push("interruption enters")
+            yield* Deferred.succeed(interruptEntered, undefined)
+            yield* Deferred.await(release)
+            order.push("interruption exits")
+          }))
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      yield* settle
+      const stopping = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+      const reachedInterrupt = yield* waitForStartupLatch(interruptEntered)
+      yield* settle
+      const beforeRelease = [...order]
+      const waitedForRelease = starting.pollUnsafe() === undefined && stopping.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && stopping.pollUnsafe() !== undefined))
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(stopping)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(reachedInterrupt)
+      assert.isTrue(waitedForRelease)
+      assert.deepStrictEqual(beforeRelease, ["interruption enters"])
+      assert.isTrue(returned)
+      assert.deepStrictEqual(order, [
+        "interruption enters",
+        "interruption exits",
+        "stop transition",
+        "resource finalizer",
+      ])
+    })
+  )
+
   it.effect("[COV-1] [P0] stop closes resources needed by startup interruption cleanup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
