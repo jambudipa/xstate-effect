@@ -41,6 +41,7 @@ flowchart TD
 - **Binds:** actor startup, stop, send, restore and child starts.
 - **Prevents:** a running actor without a mailbox or startup waiters stranded by owner closure.
 - **Rule:** One actor-owned startup operation shares one outcome. Protect claim, installation and cleanup registration; keep user startup and caller waits interruptible. If stop or owner closure claims termination before handoff, cancel startup, release its waiters and prevent later registration, update or mailbox installation. If handoff wins, termination stops the installed worker. Preserve the external startup barrier, pre-start messages and non-waiting re-entrant actor-processing path.
+- **Scheduler decision:** Each actor uses its own asynchronous Effect scheduler for startup and mailbox event processing. A scheduler supplied when creating or starting the actor does not control those fibers. This changes custom-scheduler behavior, but lets actor work outlive a creator or caller scheduler that silently stops accepting tasks. Initial snapshot creation still runs in the creator context, and an explicit stop transition can run in the stopping context. Capture application services from creation for later actor work. The actor system's clock still controls delayed events.
 
 ### AD-3 — Termination signals [ADOPTED]
 
