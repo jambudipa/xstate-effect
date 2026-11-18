@@ -123,6 +123,10 @@ Resource-first cleanup can close resources while uninterruptible startup work st
 only when the logic can tolerate resources closing at that point. The option does not change the
 ownership of startup work or the resources.
 
+An opted-in stop transition must also tolerate resources closing while it runs. Resource cleanup
+can then release startup cleanup that the transition awaits. A preceding macrostep still completes
+before the stop transition starts. External callers wait for the transition and both cleanups.
+
 A self-interruption handler must initiate resource cleanup before it waits for that cleanup. Create
 a closeable child with `Scope.fork(yield* Effect.scope, "sequential")` and register the dependent
 resource in that child. Close the child in the interruption handler before waiting. This leaves the
