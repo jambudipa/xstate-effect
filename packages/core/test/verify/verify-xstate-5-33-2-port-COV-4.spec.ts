@@ -15,6 +15,7 @@
 import { assert, describe, it, vi } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Logger, Option, Scope } from "effect"
 import { makeActorSystem } from "../../src/ActorSystem.js"
+import { ActorLifetimeKey, CapturedClosingActors, ClosingActors, OwnerCloseSupervisor } from "../../src/internal/actorOwnership.js"
 import { canRegister, DrainKey, hasDrain, hasSettle, RegistrationAllowedKey, SettleKey } from "../../src/internal/delivery.js"
 import * as Outbox from "../../src/internal/outbox.js"
 import type { ActorLogic, AnyActorLogic, AnyLogicSlot } from "../../src/ActorLogic.js"
@@ -334,10 +335,36 @@ const secondCopy = Effect.promise(() => {
     import("../../src/actors/fromAgent.js"),
     import("../../src/internal/actionDelay.js"),
     import("../../src/internal/stopTarget.js"),
-  ]).then(([root, settlement, agents, actionDelay, stopTarget]) => ({ root, settlement, agents, actionDelay, stopTarget }))
+    import("../../src/internal/actorOwnership.js"),
+  ]).then(([root, settlement, agents, actionDelay, stopTarget, actorOwnership]) =>
+    ({ root, settlement, agents, actionDelay, stopTarget, actorOwnership }))
 })
 
 describe("COV-4 two copies of the library in one program", () => {
+  it.effect("[COV-4] actor ownership context is shared between copies without enumerable state", () =>
+    Effect.gen(function* () {
+      const copy = yield* secondCopy
+      const owner = yield* Scope.make()
+      const actor = yield* Scope.provide(createActor(createMachine({ initial: "ready", states: { ready: {} } })), owner)
+      const descriptor = Object.getOwnPropertyDescriptor(actor, copy.actorOwnership.ActorLifetimeKey)
+      const closing = yield* Effect.provideService(ClosingActors, copy.actorOwnership.ClosingActors, [actor])
+      const captured = yield* Effect.provideService(copy.actorOwnership.CapturedClosingActors, CapturedClosingActors, [actor])
+      const marker = { scope: owner, fiber: 17 }
+      const supervisor = yield* Effect.provideService(OwnerCloseSupervisor,
+        copy.actorOwnership.OwnerCloseSupervisor, Option.some(marker))
+
+      assert.strictEqual(copy.actorOwnership.ActorLifetimeKey, ActorLifetimeKey)
+      assert.isDefined(descriptor?.value)
+      assert.strictEqual(descriptor?.enumerable, false)
+      assert.strictEqual(descriptor?.writable, false)
+      assert.strictEqual(descriptor?.configurable, false)
+      assert.strictEqual(closing[0], actor)
+      assert.strictEqual(captured[0], actor)
+      assert.isTrue(Option.contains(supervisor, marker))
+      yield* Scope.close(owner, Exit.void)
+    })
+  )
+
   it.effect("[COV-4] a stop target and an action delay written by one copy read in the other", () =>
     Effect.gen(function* () {
       const copy = yield* secondCopy
