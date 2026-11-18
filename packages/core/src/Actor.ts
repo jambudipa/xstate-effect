@@ -1652,17 +1652,19 @@ const build = <
      * actor as its source (SD-4, SD-5). The caller then finishes the actor, which closes its
      * scope, so its children stop and its timers end (SD-27).
      */
-    const enterError = (error: unknown): Effect.Effect<void> =>
+    const enterError = (error: unknown, interruptInspection = false): Effect.Effect<void> =>
       Effect.gen(function* () {
         yield* Ref.set(processingStatus, Types.ProcessingStatus.Stopped)
         yield* Queue.shutdown(mailbox)
         yield* Ref.set(deferredEffects, Chunk.empty())
         yield* system.unregister(actor)
         yield* reportError(error)
-        yield* Option.match(parent, {
+        const relay = Option.match(parent, {
           onNone: () => Effect.void,
           onSome: (parentRef) => system.relay(actor, parentRef, new ErrorActorEvent({ actorId: id, error })),
         })
+        // Startup termination may cancel user inspection after the actor error is published.
+        yield* interruptInspection ? Effect.interruptible(relay) : relay
       })
 
     /**
@@ -1689,8 +1691,11 @@ const build = <
      * Sets `snapshot` with status `error` and `error` as its error (an Option, D8), then the
      * actor errors (`enterError`). Upstream stores `{ ...snapshot, status: 'error', error }`.
      */
-    const failWith = (snapshot: TSnapshot, error: unknown): Effect.Effect<void> =>
-      Effect.andThen(commit(Snap.withStatus(snapshot, { status: "error", error: Option.some(error) })), enterError(error)).pipe(
+    const failWith = (snapshot: TSnapshot, error: unknown, interruptInspection = false): Effect.Effect<void> =>
+      Effect.andThen(
+        commit(Snap.withStatus(snapshot, { status: "error", error: Option.some(error) })),
+        enterError(error, interruptInspection)
+      ).pipe(
         // A held error snapshot must reach readers even if stop interrupts startup.
         Effect.uninterruptible
       )
@@ -1711,7 +1716,7 @@ const build = <
       Effect.gen(function* () {
         const deferredFailure = yield* runDeferredEffects(deferredEffects)
         if (Option.isSome(deferredFailure)) {
-          yield* failWith(snapshot, deferredFailure.value)
+          yield* failWith(snapshot, deferredFailure.value, streamsHoldIt)
         } else {
           if (!streamsHoldIt) {
             yield* publishChange(snapshot)
@@ -1723,7 +1728,7 @@ const build = <
             yield* enterDone(snapshot)
           }
           if (snapshot.status === "error") {
-            yield* enterError(Option.getOrUndefined(snapshot.error))
+            yield* enterError(Option.getOrUndefined(snapshot.error), streamsHoldIt)
           }
         }
         yield* system._sendInspectionEvent({ type: "@xstate.snapshot", actorRef: actor, event, snapshot })
@@ -1956,7 +1961,7 @@ const build = <
 
                 // The error of an actor that ends at start (upstream `_error`; no `@xstate.snapshot`)
                 const errorAtStart = (snapshot: TSnapshot, error: unknown) =>
-                  Effect.andThen(failWith(snapshot, error), finishStartup)
+                  Effect.andThen(failWith(snapshot, error, true), finishStartup)
 
                 // A snapshot that already has status `error` (its computation failed, or it was
                 // restored so) errors the actor at once (upstream `start`, case 'error'): no
