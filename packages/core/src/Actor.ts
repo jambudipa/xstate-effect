@@ -1761,11 +1761,13 @@ const build = <
             const work = Effect.gen(function* () {
               // A closed scope can reject the worker before it executes on Effect 4.1.
               // Effect 4.0 can execute a prefix, so check before any registration.
-              if (lifetime.state._tag === "Closed") {
+              /** Rechecks scope state after an Effect suspension. */
+              const scopeClosed = () => lifetime.state._tag === "Closed"
+              if (scopeClosed()) {
                 return
               }
               yield* Ref.set(startupFiberId, Option.some(yield* Effect.fiberId))
-              if (lifetime.state._tag === "Closed" || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
+              if (scopeClosed() || (yield* Ref.get(processingStatus)) !== Types.ProcessingStatus.Running) {
                 return
               }
               const startSnapshot = yield* SubscriptionRef.get(snapshotRef)
