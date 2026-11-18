@@ -170,7 +170,7 @@ The user requested an unblocked startup story and full fidelity. Continue the ve
 
 **Implementation status:** A failed startup fork now starts actor-scoped recovery and retains the scheduler defect for overlapping callers. Recovery waits for held resources, releases pending sends, unregisters the actor and reports a cleanup defect. A stop claimed first keeps its outcome. A separate resource-first owner close waits for both startup and terminal publication; re-entrant closure remains non-waiting.
 
-COV-1 passed 162 tests. Typecheck, build, targeted lint and the regenerated settlement gate passed. Effect 4.0.0 and 4.1.4 passed the held-resource, caller-interruption and cleanup-defect probes under both policies. The adapted Effect 4.0.0 owner-publication probe reproduced the early return on the prior source and passed with the repair. The existing termination and finalizer-context deferrals remain unchanged.
+COV-1 passed 162 tests, P14 and CONC-2 passed 24, and the affected upstream files passed 134. Typecheck, build, targeted lint and the regenerated settlement gate passed. Effect 4.0.0 and 4.1.4 passed the held-resource, caller-interruption and cleanup-defect probes under both policies. The adapted Effect 4.0.0 owner-publication probe reproduced the early return on the prior source and passed with the repair. The existing termination and finalizer-context deferrals remain unchanged.
 
 ### 2026-11-18 — Repair startup termination races and cleanup reporting
 
