@@ -2072,12 +2072,18 @@ const build = <
                             Effect.onExit((exit) => {
                               if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
                                 const error = Cause.squash(exit.cause)
-                                return Ref.update(startupFailure, (previous) =>
+                                const recordFailure = Ref.update(startupFailure, (previous) =>
                                   Ref.getUnsafe(processingStatus) === Types.ProcessingStatus.Running &&
                                       lifetime.state._tag !== "Closed"
                                     ? Option.some(error)
                                     : previous
                                 )
+                                const reportCleanup = exit.cause.reasons.some(Cause.isInterruptReason) &&
+                                    exit.cause.reasons.some(Cause.isDieReason)
+                                  ? Effect.catchCause(reportUnhandledError(exit.cause), () => Effect.void)
+                                  : Effect.void
+                                // Report interruption cleanup without replacing the actor outcome.
+                                return Effect.andThen(recordFailure, reportCleanup)
                               }
                               return Effect.void
                             })
