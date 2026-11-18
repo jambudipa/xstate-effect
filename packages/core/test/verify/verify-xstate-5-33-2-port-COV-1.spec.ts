@@ -1377,6 +1377,253 @@ describe("COV-1 actor-owned startup", () => {
     }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] resource-first cleanup progresses during a stop transition", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const transitionEntered = yield* Deferred.make<void>()
+      const transitionRelease = yield* Deferred.make<void>()
+      const resourceClosed = yield* Deferred.make<void>()
+      const interruptionDone = yield* Deferred.make<void>()
+      const order: Array<string> = []
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        transition: (snapshot, event: EventObject) => event.type === "xstate.stop"
+          ? Effect.gen(function* () {
+            order.push("transition-enter")
+            yield* Deferred.succeed(transitionEntered, undefined)
+            yield* Deferred.await(interruptionDone)
+            yield* Deferred.await(transitionRelease)
+            order.push("transition-exit")
+            return { ...snapshot, status: "stopped" }
+          })
+          : Effect.succeed(snapshot),
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.gen(function* () {
+            order.push("resource")
+            yield* Deferred.succeed(resourceClosed, undefined)
+          }))
+          yield* Deferred.succeed(startupEntered, undefined)
+          return yield* Effect.onInterrupt(Effect.never, () => Effect.gen(function* () {
+            yield* Deferred.await(resourceClosed)
+            order.push("interruption")
+            yield* Deferred.succeed(interruptionDone, undefined)
+          }))
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "stop-resource-cycle" }), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      const stopping = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+      const reachedTransition = yield* waitForStartupLatch(transitionEntered)
+      const resourceProgress = yield* eventually(Effect.andThen(
+        Deferred.isDone(resourceClosed),
+        (closed) => closed ? Deferred.isDone(interruptionDone) : Effect.succeed(false)
+      ))
+      // Release the old cycle so a failing assertion does not leave a live scope.
+      if (!resourceProgress) yield* Deferred.succeed(resourceClosed, undefined)
+      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      yield* settle
+      const waiterState = {
+        startup: starting.pollUnsafe() === undefined,
+        send: sending.pollUnsafe() === undefined,
+        stop: stopping.pollUnsafe() === undefined,
+        owner: closing.pollUnsafe() === undefined,
+      }
+      const waitedForTransition = Object.values(waiterState).every(Boolean)
+      yield* Deferred.succeed(transitionRelease, undefined)
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined &&
+          stopping.pollUnsafe() !== undefined && closing.pollUnsafe() !== undefined))
+      const snapshot = yield* actor.getSnapshot
+      const registered = yield* actor.system.get("stop-resource-cycle")
+      yield* Fiber.interrupt(starting)
+      yield* Fiber.interrupt(sending)
+      yield* Fiber.interrupt(stopping)
+      yield* Fiber.interrupt(closing)
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(reachedTransition)
+      assert.isTrue(resourceProgress, "resource cleanup releases the transition without a manual signal")
+      assert.isTrue(waitedForTransition, "callers wait for the transition: " + JSON.stringify(waiterState))
+      assert.isTrue(returned)
+      assert.strictEqual(snapshot.status, "stopped")
+      assert.isTrue(Option.isNone(registered))
+      assert.isTrue(order.indexOf("resource") < order.indexOf("interruption"))
+      assert.isTrue(order.indexOf("interruption") < order.indexOf("transition-exit"))
+    })
+  )
+
+  it.effect("[COV-1] [P0] a failed stop-transition worker releases the scope gate", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const resourceClosed = yield* Deferred.make<void>()
+      const defect = new Error("stop transition scheduler defect")
+      const baseScheduler = new Scheduler.MixedScheduler("async")
+      let closerId: number | undefined
+      let rejected = 0
+      let transitionRan = false
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        makeDispatcher: () => baseScheduler.makeDispatcher(),
+        shouldYield: (fiber) => {
+          if (closerId !== undefined && fiber.id !== closerId && rejected === 0) {
+            rejected += 1
+            throw defect
+          }
+          return false
+        },
+      }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        transition: (snapshot) => Effect.sync(() => {
+          transitionRan = true
+          return { ...snapshot, status: "stopped" }
+        }),
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Deferred.succeed(resourceClosed, undefined))
+          yield* Deferred.succeed(startupEntered, undefined)
+          return yield* Effect.onInterrupt(Effect.never, () => Deferred.await(resourceClosed))
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "failed-stop-worker" }), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      const stopping = yield* Effect.forkIn(
+        Effect.provideService(Effect.provideService(Effect.exit(Effect.gen(function* () {
+          closerId = yield* Effect.fiberId
+          yield* actor.stop
+        })), Scheduler.Scheduler, scheduler), Scheduler.MaxOpsBeforeYield, 1),
+        observers,
+        { startImmediately: true }
+      )
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined && stopping.pollUnsafe() !== undefined))
+      const stopExit = stopping.pollUnsafe()
+      const snapshot = yield* actor.getSnapshot
+      const registered = yield* actor.system.get("failed-stop-worker")
+      const resourceEnded = yield* Deferred.isDone(resourceClosed)
+      if (returned) {
+        yield* Scope.close(owner, Exit.void)
+        yield* Scope.close(observers, Exit.void)
+      } else {
+        yield* Deferred.succeed(resourceClosed, undefined)
+      }
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(returned, "a failed worker does not strand the scope gate")
+      assert.strictEqual(rejected, 1)
+      assert.isFalse(transitionRan)
+      assert.isTrue(
+        stopExit !== undefined && Exit.isSuccess(stopExit) && Exit.isFailure(stopExit.value) &&
+          stopExit.value.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === defect),
+        "stop retains the scheduler defect"
+      )
+      assert.isTrue(resourceEnded)
+      assert.isTrue(Option.isNone(registered))
+      assert.strictEqual(snapshot.status, "stopped")
+    })
+  )
+
+  it.effect("[COV-1] [P0] a completed resource-first startup can close its owner during stop", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      let continued = false
+      let cleanup = 0
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        transition: (snapshot, event: EventObject) => event.type === "xstate.stop"
+          ? Effect.gen(function* () {
+            yield* Scope.close(owner, Exit.void)
+            continued = true
+            return { ...snapshot, status: "stopped" }
+          })
+          : Effect.succeed(snapshot),
+        start: () => Effect.addFinalizer(() => Effect.sync(() => { cleanup += 1 })),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "completed-stop-owner" }), owner)
+      yield* actor.start
+      yield* settle
+      const stopping = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+      const returned = yield* eventually(Effect.sync(() => stopping.pollUnsafe() !== undefined))
+      const snapshot = yield* actor.getSnapshot
+      const registered = yield* actor.system.get("completed-stop-owner")
+      if (returned) {
+        yield* Scope.close(owner, Exit.void)
+        yield* Scope.close(observers, Exit.void)
+      }
+
+      assert.isTrue(returned, "the stop transition does not wait for itself")
+      assert.isTrue(continued)
+      assert.strictEqual(cleanup, 1)
+      assert.strictEqual(snapshot.status, "stopped")
+      assert.isTrue(Option.isNone(registered))
+    })
+  )
+
+  it.effect("[COV-1] [P0] a resource-first stop transition can close its owner", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const resourceClosed = yield* Deferred.make<void>()
+      const interruptionDone = yield* Deferred.make<void>()
+      let transitionContinued = false
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        transition: (snapshot, event: EventObject) => event.type === "xstate.stop"
+          ? Effect.gen(function* () {
+            yield* Scope.close(owner, Exit.void)
+            transitionContinued = true
+            yield* Deferred.await(interruptionDone)
+            return { ...snapshot, status: "stopped" }
+          })
+          : Effect.succeed(snapshot),
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Deferred.succeed(resourceClosed, undefined))
+          yield* Deferred.succeed(startupEntered, undefined)
+          return yield* Effect.onInterrupt(Effect.never, () => Effect.gen(function* () {
+            yield* Deferred.await(resourceClosed)
+            yield* Deferred.succeed(interruptionDone, undefined)
+          }))
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic, { systemId: "stop-transition-owner" }), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      const stopping = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+      const returned = yield* eventually(Effect.sync(() =>
+        starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined && stopping.pollUnsafe() !== undefined))
+      const snapshot = yield* actor.getSnapshot
+      const registered = yield* actor.system.get("stop-transition-owner")
+      if (returned) {
+        yield* Scope.close(owner, Exit.void)
+        yield* Scope.close(observers, Exit.void)
+      } else {
+        yield* Deferred.succeed(resourceClosed, undefined)
+      }
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(returned, "the transition does not wait for its own closure")
+      assert.isTrue(transitionContinued)
+      assert.strictEqual(snapshot.status, "stopped")
+      assert.isTrue(Option.isNone(registered))
+    })
+  )
+
   it.effect("[COV-1] [P0] resource-first logic preserves a running macrostep before stop", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
