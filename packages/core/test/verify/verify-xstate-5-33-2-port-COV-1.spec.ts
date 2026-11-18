@@ -64,6 +64,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Chunk, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, HashMap, Inspectable, Logger, Option, Predicate, Result, Scheduler, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
+import { vi } from "vitest"
 import { ActorClass, allocateChild, buildChild, createSpawnFunction, restoreChild } from "../../src/Actor.js"
 import type * as ActorLogicModule from "../../src/ActorLogic.js"
 import { ActorScope, type ActorScopeService, createGuardContext } from "../../src/ActorLogic.js"
@@ -3422,8 +3423,10 @@ describe("COV-1 actor-owned startup", () => {
 
   it.effect("[COV-1] [P0] startup cycles span separately loaded actor modules", () =>
     Effect.gen(function* () {
-      const path = "../../src/Actor.ts?cross-copy-cycle"
-      const copy: typeof import("../../src/Actor.js") = yield* Effect.promise(() => import(path))
+      const copy = yield* Effect.promise(() => {
+        vi.resetModules()
+        return import("../../src/Actor.js")
+      })
       const owner = yield* Scope.make()
       const observers = yield* Scope.make()
       const enteredA = yield* Deferred.make<void>()
