@@ -62,7 +62,7 @@ deferred:
   - summary: >-
       Self-interrupted startup can wait on an actor-scope finalizer without initiating scope closure.
     evidence: |-
-      The baseline and resource-first builds both leave startup pending when its interruption handler waits for an actor-scope finalizer. Closing the actor scope inside the handler before that wait releases the resource, unregisters the actor and preserves the interruption-only result on Effect 4.0.0 and 4.1.4. Story 1.2 owns the remaining termination policy review.
+      The baseline and resource-first builds both leave startup pending when its interruption handler waits for an actor-scope finalizer. Put the dependent resource in a closeable child scope, then close that child inside the handler before waiting. This releases the resource, unregisters the actor and preserves the interruption-only result on Effect 4.0.0 and 4.1.4. Story 1.2 owns the remaining termination policy review.
     location: >-
       packages/core/src/Actor.ts:2049
     severity: high
@@ -152,7 +152,7 @@ The user directed, "Unblock the startup story," and then, "Full fidelity. do wha
 
 - When owner closure begins for resource-first startup, request startup interruption before running actor resource finalizers. A resource finalizer may wait for the interruption handler while that handler waits for the finalizer to start. Keep startup, send and closure waiters pending until both finish. Handle owner closure invoked by the startup fiber without making it await itself.
 - Preserve the startup-first default, cleanup-defect reporting, terminal outcomes, captured services, macrostep order, actor ownership and the Effect 4.0.0 peer floor. Add deterministic tests for the resource/interruption handshake on owner closure and explicit stop.
-- A self-interruption handler that waits for an actor-scope finalizer must initiate closure of that scope before waiting. Document this cooperative boundary for resource-first logic and test it on both Effect versions, including the interruption-only exit. Without that signal the same cycle exists on the baseline and is deferred to story 1.2; do not claim the policy detects it automatically.
+- A self-interruption handler that waits for resource cleanup must initiate closure of a closeable child resource scope before waiting. The provided actor scope has type `Scope.Scope`, so do not cast it to `Scope.Closeable` or close the wider owner as a shortcut. Document this cooperative boundary for resource-first logic and test it on both Effect versions, including the interruption-only exit. Without that signal the same cycle exists on the baseline and is deferred to story 1.2; do not claim the policy detects it automatically.
 
 ### 2026-11-18 — Add an opt-in startup cleanup policy
 
@@ -352,7 +352,7 @@ Add deterministic regressions for each finding. Re-run only the affected checks,
 - verdicts: 2 findings — high 2, medium 0, low 0, false 0, maybe-false 0
 - findings:
   - `[high]` `[bad_plan]` A resource-first owner close can wait for a resource that waits for startup interruption — the owner-close probe left resource cleanup, startup and closure pending. The same handshake completed under explicit stop on Effect 4.0.0 and 4.1.4. Request interruption before resource finalizers on owner closure.
-  - `[high]` `[defer]` A self-interruption handler can wait for actor resource cleanup without initiating scope closure — the baseline and opt-in builds both remain pending. Explicitly closing the actor scope inside the handler completed cleanup, unregistered the actor and retained an interruption-only start result on Effect 4.0.0 and 4.1.4. Document and test the cooperative boundary; story 1.2 owns the broader termination policy.
+  - `[high]` `[defer]` A self-interruption handler can wait for actor resource cleanup without initiating scope closure — the baseline and opt-in builds both remain pending. Closing a closeable child resource scope inside the handler completed cleanup, unregistered the actor and retained an interruption-only start result on Effect 4.0.0 and 4.1.4. Document and test the cooperative boundary; story 1.2 owns the broader termination policy.
 
 ### 2026-11-18 — Fourth extended review pass
 
@@ -526,7 +526,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The resource-first policy passes its initial tests. Review found an owner-close handshake that still deadlocks; the current repair addresses it. A self-interruption handler that depends on actor-scope cleanup must explicitly close that scope before waiting. The independent finalizer fork keeps its baseline timing and is deferred to story 5.2. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The resource-first policy passes its initial tests. Review found an owner-close handshake that still deadlocks; the current repair addresses it. A self-interruption handler that depends on resource cleanup must explicitly close its closeable child resource scope before waiting. The independent finalizer fork keeps its baseline timing and is deferred to story 5.2. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 

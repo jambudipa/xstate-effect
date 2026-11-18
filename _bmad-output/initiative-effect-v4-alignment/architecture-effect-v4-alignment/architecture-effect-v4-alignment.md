@@ -95,7 +95,7 @@ flowchart TD
 - **Binds:** custom actor logic and actor startup termination.
 - **Reason:** A startup interruption finalizer can depend on an actor-scope resource finalizer. Effect does not reveal whether an external release will arrive, so the actor cannot infer when to change the order safely.
 - **Proposed contract:** Add an optional resource-first policy to actor logic. The default retains the existing startup-finalizer, stop-transition and resource-finalizer order. Logic that opts in can close actor resources before startup interruption cleanup finishes. External waiters still wait for both. The option must work for spawned and invoked actors, preserve existing APIs by default, and retain scope ownership and failure reporting.
-- **Self-interruption boundary:** A self-interruption handler that waits for actor-scope cleanup must close that scope before it waits. The actor cannot observe that dependency through the supported Effect API while the handler is pending.
+- **Self-interruption boundary:** A self-interruption handler that waits for resource cleanup must close a closeable child resource scope before it waits. The provided actor scope is not itself publicly closeable. The actor cannot observe the dependency through the supported Effect API while the handler is pending.
 - **Source:** The user directed, "Full fidelity. do whatever is best for the cleanest architecture," after the cleanup trade-off was presented. This is an additive public API change; the startup plan records the tests and remaining limitation.
 
 ## Consistency Conventions
