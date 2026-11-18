@@ -2025,9 +2025,13 @@ describe("COV-1 actor-owned startup", () => {
       const entered = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
       const error = new Errors.StartError({ message: "original startup error", actorId: "startup-error" })
+      const cleanup = { count: 0 }
       const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
         ...counterMembers,
-        start: () => Effect.andThen(Deferred.succeed(entered, undefined), Effect.andThen(Deferred.await(release), Effect.fail(error))),
+        start: () => Effect.andThen(
+          Effect.addFinalizer(() => Effect.sync(() => { cleanup.count += 1 })),
+          Effect.andThen(Deferred.succeed(entered, undefined), Effect.andThen(Deferred.await(release), Effect.fail(error)))
+        ),
       })
       const actor = yield* createActor(logic)
       yield* listenForErrors(actor)
@@ -2038,6 +2042,8 @@ describe("COV-1 actor-owned startup", () => {
       const secondWaited = second.pollUnsafe() === undefined
       yield* Deferred.succeed(release, undefined)
       const bothReturned = yield* eventually(Effect.sync(() => first.pollUnsafe() !== undefined && second.pollUnsafe() !== undefined))
+      const firstExit = first.pollUnsafe()
+      const secondExit = second.pollUnsafe()
       const snapshot = yield* actor.getSnapshot
       yield* Fiber.interrupt(first)
       yield* Fiber.interrupt(second)
@@ -2045,8 +2051,11 @@ describe("COV-1 actor-owned startup", () => {
       assert.isTrue(reachedStartup)
       assert.isTrue(secondWaited)
       assert.isTrue(bothReturned)
+      assert.isTrue(firstExit !== undefined && Exit.isSuccess(firstExit))
+      assert.isTrue(secondExit !== undefined && Exit.isSuccess(secondExit))
       assert.strictEqual(snapshot.status, "error")
       assert.strictEqual(Option.getOrUndefined(snapshot.error), error)
+      assert.strictEqual(cleanup.count, 1)
     })
   )
 
