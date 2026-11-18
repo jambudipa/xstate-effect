@@ -1765,6 +1765,111 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] an event taken before mailbox handle installation commits before child stop", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const tasks: Array<{ readonly id: number | undefined; readonly run: () => void }> = []
+      const ids: Array<number> = []
+      const seen: Array<string> = []
+      const childRef = allocateChild()
+      let lastId: number | undefined
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: (fiber) => {
+          lastId = fiber.id
+          let index = ids.indexOf(fiber.id)
+          if (index < 0) {
+            ids.push(fiber.id)
+            index = ids.length - 1
+          }
+          return index < 2
+        },
+        makeDispatcher: () => ({
+          scheduleTask: (task) => { tasks.push({ id: lastId, run: task }) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) return
+              task.run()
+            }
+          },
+        }),
+      }
+      const childLogic = makeActorLogic<CountSnapshot, { readonly type: "GO" }, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => {
+          if (event.type === "GO") {
+            return Effect.gen(function* () {
+              seen.push("event-enter")
+              yield* Deferred.succeed(entered, undefined)
+              yield* Deferred.await(release)
+              seen.push("event-exit")
+              return { ...snapshot, count: 1 }
+            })
+          }
+          if (event.type === "xstate.stop") {
+            return Effect.sync(() => {
+              seen.push("stop")
+              const stopped: CountSnapshot = { ...snapshot, status: "stopped" }
+              return stopped
+            })
+          }
+          return Effect.succeed(snapshot)
+        },
+      })
+      const parentLogic = makeActorLogic<CountSnapshot, { readonly type: "HALT" }, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => event.type === "HALT"
+          ? Effect.as(Effect.flatMap(ActorScope, (scope) => scope.stopChild(childRef)), snapshot)
+          : Effect.succeed(snapshot),
+      })
+      const parent = yield* Scope.provide(createActor(parentLogic), owner)
+      yield* parent.start
+      const child = yield* Scope.provide(buildChild(childRef, {
+        logic: childLogic,
+        src: childLogic,
+        id: Option.some("mailbox-before-handle"),
+        systemId: Option.none(),
+        input: undefined,
+        syncSnapshot: false,
+      }, parent), owner)
+      yield* child.send({ type: "GO" })
+      const starting = yield* Effect.forkIn(
+        Effect.provideService(child.start, Scheduler.Scheduler, scheduler),
+        owner,
+        { startImmediately: true }
+      )
+      for (let step = 0; step < 3000 && !(yield* Deferred.isDone(entered)); step++) {
+        const task = ids.length > 1 ? tasks.splice(tasks.findIndex((entry) => entry.id !== ids[0]), 1)[0] : tasks.shift()
+        task?.run()
+        yield* Effect.yieldNow
+      }
+      const reachedEvent = yield* Deferred.isDone(entered)
+      const sending = yield* Effect.forkChild(parent.send({ type: "HALT" }), { startImmediately: true })
+      yield* settle
+      const beforeRelease = [...seen]
+      const sendWaited = sending.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      for (let step = 0; step < 3000 && (sending.pollUnsafe() === undefined || starting.pollUnsafe() === undefined); step++) {
+        tasks.shift()?.run()
+        yield* Effect.yieldNow
+      }
+      const returned = sending.pollUnsafe() !== undefined && starting.pollUnsafe() !== undefined
+      const snapshot = yield* child.getSnapshot
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isTrue(reachedEvent)
+      assert.isTrue(sendWaited)
+      assert.deepStrictEqual(beforeRelease, ["event-enter"])
+      assert.isTrue(returned)
+      assert.deepStrictEqual(seen, ["event-enter", "event-exit", "stop"])
+      assert.strictEqual(snapshot.status, "stopped")
+      assert.strictEqual(snapshot.count, 1)
+    })
+  )
+
   it.effect("[COV-1] [P0] parent stop releases a queued child stop during startup", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
