@@ -1146,6 +1146,8 @@ const build = <
     const startupBarrier = yield* Deferred.make<void>()
     // A startup that closes its own scope completes its result after its final cleanup.
     const startupFinishing = yield* Ref.make(false)
+    // A terminal adapter runs after actor cleanup while the enclosing scope still owns it.
+    const terminalAdapterPending = yield* Ref.make(false)
     // An earlier self-interruption survives a concurrent stop until scope cleanup ends.
     const startupExitAfterClose = yield* Ref.make<Option.Option<Exit.Exit<void>>>(Option.none())
     // Identity is recorded inside the worker before it can close its owner.
@@ -1177,7 +1179,11 @@ const build = <
       }
     }))
     // A stopped actor removes its enclosing scope from the owner's scope as well.
-    yield* Scope.addFinalizerExit(lifetime, (exit) => Scope.close(enclosing, exit))
+    // A terminal adapter keeps that owner until it has run after the actor's cleanup.
+    yield* Scope.addFinalizerExit(lifetime, (exit) => Effect.flatMap(
+      Ref.get(terminalAdapterPending),
+      (pending) => pending ? Effect.void : Scope.close(enclosing, exit)
+    ))
     // The caller's services: the logic's work after creation reads them too (SD-8)
     const services = yield* Effect.context<R>()
 
@@ -1987,23 +1993,36 @@ const build = <
                 const adapter = devTools === true ? devToolsAdapter : devTools
                 if (!goesOn) {
                   if (startSnapshot.status !== "done" && adapter !== undefined && adapter !== false) {
-                    // Record an adapter exit before closure; closure cancels a pending callback.
-                    const outcome: { exit?: Exit.Exit<void> } = {}
-                    yield* Effect.forkIn(
-                      Effect.orDie(Effect.suspend(() => adapter(actor))).pipe(
-                        Effect.onExit((exit) => Effect.sync(() => {
-                          if (lifetime.state._tag !== "Closed") {
-                            outcome.exit = exit
-                          }
-                        }))
-                      ),
-                      lifetime,
-                      { startImmediately: true }
+                    yield* Ref.set(terminalAdapterPending, true)
+                    yield* Effect.ensuring(
+                      Effect.gen(function* () {
+                        // Preserve upstream's cleanup-before-adapter order, including cleanup defects.
+                        yield* finishStartup
+                        if (enclosing.state._tag === "Closed") {
+                          return
+                        }
+                        const callback = yield* Effect.forkIn(
+                          Effect.orDie(Effect.suspend(() =>
+                            enclosing.state._tag === "Closed" ? Effect.void : adapter(actor)
+                          )),
+                          enclosing,
+                          { startImmediately: true }
+                        )
+                        const completed = callback.pollUnsafe()
+                        // Join interruption so a defect during cancellation is not lost.
+                        yield* Fiber.interrupt(callback)
+                        const outcome = completed ?? (yield* Fiber.await(callback))
+                        if (Exit.isFailure(outcome) && (completed !== undefined || !Cause.hasInterruptsOnly(outcome.cause))) {
+                          yield* outcome
+                        }
+                      }),
+                      Effect.gen(function* () {
+                        yield* Ref.set(terminalAdapterPending, false)
+                        if (lifetime.state._tag === "Closed") {
+                          yield* Scope.close(enclosing, Exit.void)
+                        }
+                      })
                     )
-                    yield* finishStartup
-                    if (outcome.exit !== undefined) {
-                      yield* outcome.exit
-                    }
                   } else {
                     yield* finishStartup
                   }
