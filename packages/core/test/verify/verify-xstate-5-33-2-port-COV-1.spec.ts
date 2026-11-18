@@ -2582,7 +2582,7 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
-  it.effect("[COV-1] [P0] self-interruption waits for a concurrent pre-handle stop cleanup", () =>
+  it.effect("[COV-1] [P0] self-interruption waits for the stop transition and cleanup", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
       const interrupted = yield* Deferred.make<void>()
@@ -2636,8 +2636,13 @@ describe("COV-1 actor-owned startup", () => {
       const selfInterrupted = yield* Deferred.isDone(interrupted)
       const stopping = yield* Effect.forkChild(actor.stop, { startImmediately: true })
       yield* settle
-      const reachedStop = yield* Deferred.isDone(stopEntered)
+      const stopBeforeWorkerRelease = yield* Deferred.isDone(stopEntered)
       yield* Deferred.succeed(workerRelease, undefined)
+      for (let step = 0; step < 1000 && !(yield* Deferred.isDone(stopEntered)); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const reachedStop = yield* Deferred.isDone(stopEntered)
       for (let step = 0; step < 1000 && starting.pollUnsafe() === undefined; step++) {
         tasks.shift()?.()
         yield* Effect.yieldNow
@@ -2654,6 +2659,7 @@ describe("COV-1 actor-owned startup", () => {
       yield* Scope.close(owner, Exit.void)
 
       assert.isTrue(selfInterrupted)
+      assert.isFalse(stopBeforeWorkerRelease, "stop waits for the startup finalizer")
       assert.isTrue(reachedStop)
       assert.isTrue(waitedForStop, "startup does not publish while stop is held")
       assert.strictEqual(cleanupBeforeRelease, 0)
