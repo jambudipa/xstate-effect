@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 7
+review_loop_iteration: 8
 review_loop_limit: 10
 followup_review_recommended: true
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
@@ -130,6 +130,16 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 - After the seventh follow-up repair, COV-1, P14 and CONC-2 passed 161 tests, and the affected upstream files passed 134. Typecheck, build, targeted lint, Effect diagnostics, docs audit and the settlement gate passed. Both Effect versions passed the inspection, emissions, error-reader and cleanup-defect probes. The direct owner-close and explicit-stop emissions orders match the baseline. A separate stop-first cycle after startup was recorded in story 1.2; the additional handoff for that case was reverted to preserve emissions timing.
 
 ## Plan Change Log
+
+### 2026-11-18 — Captured finalizer re-entry repair
+
+The second extended review found a cleanup cycle when an actor is created inside another actor's finalizer. Repair the current implementation incrementally. Keep the existing startup, cleanup-defect, inspection cancellation, emissions timing, child order and peer-floor checks.
+
+- A finalizer registered through `Effect.addFinalizer` can capture an earlier actor's closing context. When that finalizer re-enters its own actor's `start` during cleanup, it must not wait for the closure that runs it. Preserve the captured application services and protect unrelated actors from stale closing markers.
+- Add a deterministic regression that creates a separately owned actor in another actor's direct finalizer, registers its own re-entrant finalizer during initial snapshot creation, starts it with pending custom work, then closes its owner. Verify both owners close, the nested startup and send waiters return, and the finalizer runs once. Cover explicit stop or owner closure where relevant.
+- Keep an external start waiting until cleanup finishes. Do not make every start on a closed scope return early, add public test hooks, or change emission termination. Re-run affected checks and peer-floor probes; refresh settlement certificates when source changes invalidate them.
+
+The user authorized five additional repair iterations, numbered 6 through 10. This is iteration 8. Do not revert unaffected commits or edit the intent contract.
 
 ### 2026-11-18 — Interruptible error reporting and owner closure repair
 
@@ -252,6 +262,12 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Second extended review pass
+
+- verdicts: 1 finding — high 1, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A finalizer with a captured closing context can deadlock its actor's startup and owner closure — a controlled probe created actor B inside actor A's finalizer and registered B's re-entrant `Effect.addFinalizer` during initial snapshot creation. On the worktree, B's finalizer entered but both owner closure and B's startup and send stayed pending. On the baseline, the outer owner closure and B's send returned; B's original caller-owned startup remained pending. The repair must recognize re-entry without weakening external cleanup waits.
 
 ### 2026-11-18 — First extended review pass
 
@@ -397,7 +413,7 @@ Protect only the claim, worker installation and cleanup registration with an int
 
 ## Auto Run Result
 
-**In progress:** The first extended review found two owner-closure failures. The user authorized five more repair iterations. The earlier built result below describes the first pass and is not the current status.
+**In progress:** The second extended review found a captured-finalizer deadlock. The user authorized five more repair iterations. The earlier built result below describes the first pass and is not the current status.
 
 The actor owns one startup operation and shares its result with overlapping callers. Startup, stop, scope closure, child re-entry and mailbox installation coordinate through the actor's lifetime. The registration guard protects system-ID reuse during delayed child startup.
 
