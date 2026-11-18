@@ -167,6 +167,14 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 
 ## Plan Change Log
 
+### 2026-11-18 — Correct the scope-witness capture instructions
+
+The reference currently says that a caller may capture `Effect.scope` inside an actor finalizer as the actor lifetime. That is not always true. On Effect 4.0.0 and 4.1.4, `/tmp/effect-alignment-review-probes/owner-close-witness-nested-finalizer-scope.mjs` (SHA-256 `4c1c26aa07d4333679e9ea806ecd320e2f5586ca4da88f7a7baa42df87d62c38`) registered a finalizer in a child scope of an older marker-bearing actor. The finalizer's `Effect.scope` was that child, not the actor lifetime. Passing it as the witness left stop and the worker pending. Capturing the actor lifetime in its startup before entering the child scope let both complete.
+
+Correct the public reference and the `OwnerCloseScopeWitness.scope` JSDoc to require the actual actor lifetime. Show how a caller captures it during actor startup before entering a child scope or providing a supervisor. Explain that a finalizer can inherit a different scope; do not promise that its current `Effect.scope` is the actor lifetime. Keep the worker implementation and existing witness contract unchanged.
+
+Run the affected documentation audit and snippet check. A source JSDoc edit also requires the documented settlement certificate regeneration and settlement gate. The previous runtime coverage and package results remain valid if the only source change is JSDoc and the emitted runtime behavior is unchanged; do not rerun unaffected suites solely for this wording fix.
+
 ### 2026-11-18 — Preserve scope evidence across package copies
 
 The user authorized explicit owner-close opt-in and delegated the architecture. A sibling supervisor can be inside the owner yet independent of the closing actor; `/tmp/effect-alignment-review-probes/owner-close-sibling-supervisor.mjs` returns a claimed success before resource-first cleanup on both peers, while `owner-close-sibling-cleared.mjs` waits through cleanup. Conversely, `owner-close-finalizer-owned-supervisor.mjs` shows that blindly clearing all actor markers deadlocks an actor-owned supervisor. `owner-close-actor-owned-during-stop.mjs` also exposes an existing resource-first overlap between an actor-owned worker and a concurrent stop. Preserve those scope relationships rather than choosing by the owner's ancestry alone.
