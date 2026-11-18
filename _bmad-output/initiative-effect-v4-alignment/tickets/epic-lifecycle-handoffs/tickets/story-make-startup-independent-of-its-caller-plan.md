@@ -167,6 +167,15 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 
 ## Plan Change Log
 
+### 2026-11-18 — Add the opted-in owner-close marker
+
+The user chose: “Add an explicit close marker; callers opt in.” Implement that choice without changing the intent contract. The user also chose to keep both cleanup orders and asked for full fidelity and the cleanest architecture. Treat the marker as an explicit request to close the owner, rather than claiming that an awaited scope close has completed. A startup or its raced child must be able to make that request without waiting for the close that interrupts startup. The close work must remain owned; it must not be detached. Preserve the startup-first and resource-first rules for their existing users.
+
+- Provide and document a clear opt-in operation for custom startup that needs to close its owner. Preserve existing APIs and normal unmarked behavior. The known unmarked `Scope.close` race remains outside the opted-in contract; do not describe it as fixed. A request acknowledgement must not be presented as completion of all owner cleanup. An independently running close can win, and Effect can return from a second `Scope.close` before the first finishes.
+- Add deterministic regressions for direct and raced opted-in requests under both cleanup orders. Hold startup interruption cleanup and actor resources to prove the selected order, release starts and sends, and unregister the actor. Preserve original failure and cleanup-defect reporting. Test an independently forked closer, an overlapping external owner close, caller interruption, an already closed owner, and the worker installation race. Do not claim a shared owner-close result unless the implementation proves it for the actual closing operation.
+- Keep synchronous actor operation, actor and scope ownership, captured services, existing startup and child ordering, and the no-detached-work boundary. Evaluate the probes and prototype limits already recorded below; do not adopt an experiment that breaks parent scope links, parallel closure, closed-parent creation, or other existing contracts. Test new Effect APIs on 4.0.0 and 4.1.4. Run the affected package checks and update the settlement certificate if source changes require it.
+
+
 ### 2026-11-18 — Repair default owner interruption and child stop waits
 
 The user asked to unblock the startup story and to keep both cleanup rules. Repair the two verified cycles incrementally. Preserve the resource-first opt-in, the default cleanup order, actor-owned work, original interruption and defect outcomes, synchronous execution, terminal publication, and all prior child-order and mailbox regressions. Do not change the intent contract.
