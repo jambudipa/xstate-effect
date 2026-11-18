@@ -994,12 +994,14 @@ describe("COV-1 actor-owned startup", () => {
       const snapshot = yield* actor.getSnapshot
       const registered = yield* actor.system.get("cov1-startup-stop")
       const cleanupCount = finalizers.count
+      const startExit = starting.pollUnsafe()
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.interrupt(starting)
       yield* Fiber.interrupt(sending)
       yield* Fiber.interrupt(stopping)
 
       assert.isTrue(startReturned, "stop releases the pending startup")
+      assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit), "external stop does not become a startup interruption")
       assert.isTrue(stopReturned, "stop returns after cleanup")
       assert.isTrue(sendReturned, "stop releases the pending send")
       assert.strictEqual(snapshot.status, "stopped")
