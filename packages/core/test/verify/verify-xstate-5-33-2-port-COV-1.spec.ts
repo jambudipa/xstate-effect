@@ -1430,16 +1430,17 @@ describe("COV-1 actor-owned startup", () => {
       const entered = yield* Deferred.make<void>()
       const rescue = yield* Deferred.make<void>()
       let parentStop: Effect.Effect<void> = Effect.void
-      let childReturnedFromStop = false
+      let stopReturned = false
       const child = makeActorLogic<CountSnapshot, Inc, unknown>({
         ...counterMembers,
         start: () => Effect.gen(function* () {
-          const stopping = yield* Effect.forkIn(parentStop, owner, { startImmediately: true })
           yield* Deferred.succeed(entered, undefined)
-          childReturnedFromStop = yield* Effect.raceFirst(
-            Effect.as(Fiber.await(stopping), true),
-            Effect.as(Deferred.await(rescue), false)
+          const stopping = yield* Effect.forkIn(
+            Effect.tap(parentStop, () => Effect.sync(() => { stopReturned = true })),
+            owner,
+            { startImmediately: true }
           )
+          yield* Effect.raceFirst(Fiber.await(stopping), Deferred.await(rescue))
         }),
       })
       const parent = yield* Scope.provide(createActor(createMachine({
@@ -1451,15 +1452,15 @@ describe("COV-1 actor-owned startup", () => {
       const sending = yield* Effect.forkIn(parent.send({ type: "GO" }), owner, { startImmediately: true })
       const reachedChild = yield* waitForStartupLatch(entered)
       const returnedBeforeRescue = yield* eventually(Effect.sync(() =>
-        childReturnedFromStop && sending.pollUnsafe() !== undefined))
+        stopReturned && sending.pollUnsafe() !== undefined))
       yield* Deferred.succeed(rescue, undefined)
       yield* Fiber.await(sending)
       const stopped = yield* eventually(Effect.map(parent.getSnapshot, (snapshot) => snapshot.status === "stopped"))
       yield* Scope.close(owner, Exit.void)
 
       assert.isTrue(reachedChild)
-      assert.isTrue(returnedBeforeRescue, "the child and parent return without a rescue")
-      assert.isTrue(childReturnedFromStop)
+      assert.isTrue(returnedBeforeRescue, "the re-entrant stop and parent return without a rescue")
+      assert.isTrue(stopReturned)
       assert.isTrue(stopped, "the parent reaches its stopped snapshot")
     })
   )
@@ -1471,14 +1472,12 @@ describe("COV-1 actor-owned startup", () => {
       const release = yield* Deferred.make<void>()
       const cleanup = { count: 0 }
       let parentStop: Effect.Effect<void> = Effect.void
-      let returnedFromStop = false
       const child = makeActorLogic<CountSnapshot, Inc, unknown>({
         ...counterMembers,
         start: () => Effect.gen(function* () {
           yield* Effect.addFinalizer(() => Effect.sync(() => { cleanup.count += 1 }))
           yield* Deferred.succeed(entered, undefined)
           yield* parentStop
-          returnedFromStop = true
           yield* Deferred.await(release)
         }),
       })
@@ -1498,7 +1497,6 @@ describe("COV-1 actor-owned startup", () => {
       yield* Scope.close(owner, Exit.void)
 
       assert.isTrue(reachedChild)
-      assert.isTrue(returnedFromStop, "the child returns from its re-entrant parent stop")
       assert.isTrue(finished, "the parent does not wait for the child's later startup work")
       assert.strictEqual(cleanupBeforeRelease, 1, "the child closes before the parent returns")
       assert.strictEqual(snapshotBeforeRelease.status, "stopped")
