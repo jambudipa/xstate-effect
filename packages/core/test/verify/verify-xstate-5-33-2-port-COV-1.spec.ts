@@ -6283,6 +6283,176 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] stop waits for a terminal callback already owned by a closing scope", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
+      Effect.forEach([false, true], (defective) => Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const observers = yield* Scope.make()
+        const adapterEntered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const initialError = new Error("initial entry failure")
+        const adapterDefect = new Error("terminal adapter defect")
+        let callbackFinished = false
+        const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+          ...counterMembers,
+          startupCleanupOrder,
+          getInitialSnapshot: () => Effect.gen(function* () {
+            const scope = yield* ActorScope
+            yield* scope.defer(Effect.die(initialError))
+            return { ...active(), count: 0 }
+          }),
+        })
+        const actor = yield* Scope.provide(createActor(logic, {
+          systemId: "terminal-overlap",
+          devTools: () => Effect.uninterruptible(Effect.gen(function* () {
+            yield* Deferred.done(adapterEntered, Exit.void)
+            yield* Deferred.await(release)
+            callbackFinished = true
+            if (defective) return yield* Effect.die(adapterDefect)
+          })),
+        }), owner)
+        yield* listenForErrors(actor)
+        const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+        const reachedAdapter = yield* waitForStartupLatch(adapterEntered)
+        const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+        yield* settle
+        const ownerClaimed = owner.state._tag === "Closed"
+        const stopping = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+        yield* settle
+        const closeWaits = closing.pollUnsafe() === undefined
+        const startWaits = starting.pollUnsafe() === undefined
+        const stopWaits = stopping.pollUnsafe() === undefined
+        const adapterWaits = !callbackFinished
+        yield* Deferred.done(release, Exit.void)
+        const startExit = yield* Fiber.await(starting)
+        const closeExit = yield* Fiber.await(closing)
+        const stopExit = yield* Fiber.await(stopping)
+        const snapshot = yield* actor.getSnapshot
+        const registered = yield* actor.system.get("terminal-overlap")
+        yield* Scope.close(observers, Exit.void)
+
+        assert.isTrue(reachedAdapter)
+        assert.isTrue(ownerClaimed)
+        assert.isTrue(closeWaits)
+        assert.isTrue(startWaits)
+        assert.isTrue(stopWaits)
+        assert.isTrue(adapterWaits)
+        assert.isTrue(callbackFinished)
+        assert.isTrue(Exit.isSuccess(closeExit))
+        assert.isTrue(Exit.isSuccess(stopExit))
+        if (defective) {
+          assert.isTrue(Exit.isFailure(startExit) && Cause.squash(startExit.cause) === adapterDefect)
+        } else {
+          assert.isTrue(Exit.isSuccess(startExit))
+        }
+        assert.strictEqual(snapshot.status, "error")
+        assert.strictEqual(Option.getOrUndefined(snapshot.error), initialError)
+        assert.isTrue(Option.isNone(registered))
+      }), { discard: true }), { discard: true })
+  )
+
+  it.effect("[COV-1] [P0] terminal callback and finalizer stop re-entry do not wait for themselves", () =>
+    Effect.forEach(["callback", "callback-finalizer", "callback-finalizer-cleared", "owner-finalizer"] as const, (reentry) =>
+      Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const observers = yield* Scope.make()
+        const entered = yield* Deferred.make<void>()
+        const reentered = yield* Deferred.make<void>()
+        const initialError = new Error("terminal entry failure")
+        const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+          ...counterMembers,
+          getInitialSnapshot: () => Effect.gen(function* () {
+            const scope = yield* ActorScope
+            yield* scope.defer(Effect.die(initialError))
+            return { ...active(), count: 0 }
+          }),
+        })
+        const actor = yield* Scope.provide(createActor(logic, {
+          devTools: (self) => {
+            const signal = Deferred.done(reentered, Exit.void)
+            if (reentry === "callback") {
+              return Effect.andThen(Deferred.done(entered, Exit.void), Effect.andThen(self.stop, signal))
+            }
+            const pending = Effect.andThen(Deferred.done(entered, Exit.void), Effect.never)
+            const reentrantStop = Effect.andThen(self.stop, signal)
+            if (reentry === "callback-finalizer-cleared") {
+              return Effect.ensuring(pending, Effect.updateContext(reentrantStop, () => Context.empty()))
+            }
+            return reentry === "callback-finalizer" ? Effect.ensuring(pending, reentrantStop) : pending
+          },
+        }), owner)
+        yield* listenForErrors(actor)
+        if (reentry === "owner-finalizer") {
+          yield* Scope.addFinalizer(owner, Effect.andThen(actor.stop, Deferred.done(reentered, Exit.void)))
+        }
+        const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+        const reached = yield* waitForStartupLatch(entered)
+        const closing = reentry === "callback"
+          ? Option.none()
+          : Option.some(yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true }))
+        const returned = yield* eventually(Effect.sync(() =>
+          starting.pollUnsafe() !== undefined && Option.match(closing, {
+            onNone: () => true,
+            onSome: (fiber) => fiber.pollUnsafe() !== undefined,
+          })))
+        const callbackReturned = yield* Deferred.isDone(reentered)
+        const startExit = starting.pollUnsafe()
+        const closeExit = Option.flatMap(closing, (fiber) => Option.fromNullishOr(fiber.pollUnsafe()))
+        if (returned) {
+          yield* Scope.close(owner, Exit.void)
+          yield* Scope.close(observers, Exit.void)
+        }
+
+        assert.isTrue(reached, reentry)
+        assert.isTrue(callbackReturned, reentry)
+        assert.isTrue(returned, reentry)
+        assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit), reentry)
+        assert.isTrue(Option.isNone(closing) || Option.exists(closeExit, Exit.isSuccess), reentry)
+      }), { discard: true })
+  )
+
+  it.effect("[COV-1] [P0] an external stop waits while a terminal callback finalizer re-enters", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const adapterEntered = yield* Deferred.make<void>()
+      const reentered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const initialError = new Error("terminal entry failure")
+      const actor = yield* Scope.provide(createActor(createMachine({
+        entry: () => { throw initialError },
+      }), {
+        devTools: (self) => Effect.onInterrupt(
+          Effect.andThen(Deferred.done(adapterEntered, Exit.void), Effect.never),
+          () => Effect.updateContext(Effect.gen(function* () {
+            yield* self.stop
+            yield* Deferred.done(reentered, Exit.void)
+            yield* Deferred.await(release)
+          }), () => Context.empty())
+        ),
+      }), owner)
+      yield* listenForErrors(actor)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const entered = yield* waitForStartupLatch(adapterEntered)
+      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      const callbackReturned = yield* waitForStartupLatch(reentered)
+      const stopping = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+      yield* settle
+      const waiting = [starting, closing, stopping].every((fiber) => fiber.pollUnsafe() === undefined)
+      yield* Deferred.done(release, Exit.void)
+      const returned = yield* eventually(Effect.sync(() =>
+        [starting, closing, stopping].every((fiber) => fiber.pollUnsafe() !== undefined)))
+      const exits = [starting.pollUnsafe(), closing.pollUnsafe(), stopping.pollUnsafe()]
+      if (returned) yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(entered)
+      assert.isTrue(callbackReturned)
+      assert.isTrue(waiting)
+      assert.isTrue(returned)
+      assert.isTrue(exits.every((exit) => exit !== undefined && Exit.isSuccess(exit)))
+    })
+  )
+
   it.effect("[COV-1] [P0] terminal devTools runs after cleanup and not after a cleanup defect", () =>
     Effect.gen(function* () {
       for (const defectiveCleanup of [false, true]) {
