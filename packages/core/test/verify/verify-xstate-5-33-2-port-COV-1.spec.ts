@@ -1868,6 +1868,46 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] interruption during a done actor's initial inspection finishes startup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      let inspections = 0
+      let unregisters = 0
+      const machine = createMachine({
+        id: "done-startup-inspection",
+        initial: "done",
+        states: { done: { type: "final" } },
+      })
+      const actor = yield* Scope.provide(createActor(machine, {
+        systemId: "done-startup-inspection",
+        inspect: (event) => event.type === "@xstate.snapshot" && event.event.type === "xstate.init"
+          ? Effect.andThen(Effect.sync(() => { inspections += 1 }), Effect.interrupt)
+          : Effect.void,
+      }), owner)
+      const unregister = actor.system.unregister
+      Object.defineProperty(actor.system, "unregister", {
+        configurable: true,
+        value: (...args: Parameters<typeof unregister>) =>
+          Effect.tap(unregister(...args), () => Effect.sync(() => { unregisters += 1 })),
+      })
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const returned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const startExit = starting.pollUnsafe()
+      const cleanedBeforeOwnerClose = unregisters
+      const registered = yield* actor.system.get("done-startup-inspection")
+      const snapshot = yield* actor.getSnapshot
+      yield* Scope.close(owner, Exit.void)
+      yield* Fiber.await(starting)
+
+      assert.strictEqual(inspections, 1)
+      assert.isTrue(returned, "the interrupted terminal startup does not wait for owner closure")
+      assert.isTrue(startExit !== undefined && Exit.isFailure(startExit) && Cause.hasInterruptsOnly(startExit.cause))
+      assert.strictEqual(cleanedBeforeOwnerClose, 1, "the terminal actor unregisters")
+      assert.isTrue(Option.isNone(registered))
+      assert.strictEqual(snapshot.status, "done")
+    })
+  )
+
   it.effect("[COV-1] [P0] startup identity exists when a worker closes its owner before fork returns", () =>
     Effect.gen(function* () {
       const tasks: Array<() => void> = []
