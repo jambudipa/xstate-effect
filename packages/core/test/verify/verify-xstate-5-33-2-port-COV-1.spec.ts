@@ -62,7 +62,7 @@
  *   function, a cast or copied wrapper and a wrapper with a cast bound stay refused.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Chunk, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, HashMap, Inspectable, Option, Predicate, Result, Schema, Scope, Stream } from "effect"
+import { Cause, Chunk, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, HashMap, Inspectable, Option, Predicate, Result, Scheduler, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { ActorClass, allocateChild, buildChild, createSpawnFunction, restoreChild } from "../../src/Actor.js"
 import type * as ActorLogicModule from "../../src/ActorLogic.js"
@@ -720,6 +720,42 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] interrupting one of two starts leaves the other waiting for delivery", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let starts = 0
+      const actor = yield* createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          starts += 1
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+        }),
+      }))
+      yield* actor.send({ type: "INC" })
+      const first = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(entered)
+      const second = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      yield* Fiber.interrupt(first)
+      yield* settle
+      const secondWaited = second.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      const completed = yield* eventually(Effect.sync(() => second.pollUnsafe() !== undefined))
+      const count = (yield* actor.getSnapshot).count
+      const firstExit = yield* Fiber.await(first)
+      yield* actor.stop
+      yield* Fiber.interrupt(second)
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(secondWaited)
+      assert.isTrue(completed)
+      assert.strictEqual(starts, 1)
+      assert.strictEqual(count, 1, "the remaining caller waits for the queued event")
+      assert.isTrue(Exit.isFailure(firstExit) && Cause.hasInterruptsOnly(firstExit.cause))
+    })
+  )
+
   it.effect("[COV-1] [P0] AC-3 stopping during startup releases starts and sends before the startup latch opens", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
@@ -836,6 +872,74 @@ describe("COV-1 actor-owned startup", () => {
       assert.deepStrictEqual(waitingDuringCleanup, [true, true, true])
       assert.isTrue(allReturned, "the owner and both callers return after child cleanup")
       assert.isTrue(Option.isNone(registered), "the parent unregisters")
+    })
+  )
+
+  it.effect("[COV-1] [P0] owner closure between the startup claim and worker installation releases waiters", () =>
+    Effect.gen(function* () {
+      const tasks: Array<() => void> = []
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => true,
+        makeDispatcher: () => ({
+          scheduleTask: (task) => { tasks.push(task) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) {
+                return
+              }
+              task()
+            }
+          },
+        }),
+      }
+      const work = { init: 0, start: 0 }
+      const owner = yield* Scope.make()
+      const actor = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.sync(() => { work.start += 1 }),
+      }), {
+        systemId: "startup-claim-race",
+        inspect: (event) => Effect.sync(() => {
+          if (event.type === "@xstate.event" && event.event.type === "xstate.init") {
+            work.init += 1
+          }
+        }),
+      }), owner)
+      const starting = yield* Effect.forkChild(
+        Effect.provideService(actor.start, Scheduler.Scheduler, scheduler),
+        { startImmediately: true }
+      )
+      let pendingSend: Fiber.Fiber<void> | undefined
+      for (let step = 0; step < 1000; step++) {
+        tasks.shift()?.()
+        const probe = yield* Effect.forkChild(actor.send({ type: "INC" }), { startImmediately: true })
+        if (probe.pollUnsafe() === undefined) {
+          pendingSend = probe
+          break
+        }
+      }
+      const claimed = pendingSend !== undefined
+      const queuedAtClaim = tasks.length
+      yield* Scope.close(owner, Exit.void)
+      for (let step = 0; step < 1000 && tasks.length > 0; step++) {
+        tasks.shift()?.()
+      }
+      const startupReturned = starting.pollUnsafe() !== undefined
+      const sendReturned = pendingSend?.pollUnsafe() !== undefined
+      const registered = yield* actor.system.get("startup-claim-race")
+      yield* Fiber.interrupt(starting)
+      if (pendingSend !== undefined) {
+        yield* Fiber.interrupt(pendingSend)
+      }
+
+      assert.isTrue(claimed, "a send waits after the actor claims running status")
+      assert.strictEqual(queuedAtClaim, 1, "the caller is paused before it installs the worker")
+      assert.isTrue(startupReturned, "the start caller returns after owner closure")
+      assert.isTrue(sendReturned, "the pending send returns after owner closure")
+      assert.deepStrictEqual(work, { init: 0, start: 0 })
+      assert.isTrue(Option.isNone(registered))
     })
   )
 
