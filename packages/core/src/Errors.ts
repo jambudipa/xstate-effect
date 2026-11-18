@@ -315,7 +315,7 @@ export class ProgressDelayError extends Data.TaggedError("ProgressDelayError")<{
 }> {}
 
 /**
- * Union type of all XState Effect errors.
+ * Established union of actor and machine errors; owner-close setup errors remain separate.
  *
  * @since 0.1.0
  * @category Errors
@@ -331,7 +331,6 @@ export type XStateError =
   | RestoreError
   | InvalidPersistedSnapshotError
   | StartError
-  | OwnerCloseSupervisorError
   | InvokeError
   | DelayError
   | AgentSpawnError
