@@ -6,6 +6,7 @@
  */
 import {
   Cause,
+  Context,
   Deferred,
   Effect,
   Exit,
@@ -742,6 +743,12 @@ interface StartupWait {
  */
 const startupWaits = Ref.makeUnsafe<ReadonlyArray<StartupWait>>([])
 
+/** Actors whose scope finalizers are running in the current fiber context. */
+const ClosingActors = Context.Reference<ReadonlyArray<AR.ActorRefBase>>(
+  "@jambudipa/xstate-effect/Actor/ClosingActors",
+  { defaultValue: () => [] }
+)
+
 /** Finds whether waiting for target would reach any actor already in the caller's context. */
 const startupWouldCycle = (
   waits: ReadonlyArray<StartupWait>,
@@ -1105,7 +1112,8 @@ const build = <
     // caller's scope (SD-8), and so is the lifetime of a child whose parent already ended:
     // upstream still creates it, and no parent scope is left to own it.
     const callerScope = yield* Effect.scope
-    const lifetime = yield* Scope.fork(
+    // The enclosing scope closes the actor's lifetime in its processing context.
+    const enclosing = yield* Scope.fork(
       pipe(
         Option.flatMap(parent, internalsOf),
         Option.filter((internals) => internals.lifetime.state._tag !== "Closed"),
@@ -1116,6 +1124,7 @@ const build = <
       ),
       "sequential"
     )
+    const lifetime = yield* Scope.fork(enclosing, "sequential")
     // Done once the lifetime has closed in full, the children's scopes included: its first
     // finalizer runs last. A send refused before then belongs to the close (`enqueue`)
     const closed = yield* Deferred.make<void>()
@@ -1155,6 +1164,8 @@ const build = <
         yield* Deferred.done(startup, Exit.void)
       }
     }))
+    // A stopped actor removes its enclosing scope from the owner's scope as well.
+    yield* Scope.addFinalizerExit(lifetime, (exit) => Scope.close(enclosing, exit))
     // The caller's services: the logic's work after creation reads them too (SD-8)
     const services = yield* Effect.context<R>()
 
@@ -1490,7 +1501,9 @@ const build = <
           yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
           yield* Deferred.done(ended, Exit.void)
         })
-        yield* Scope.close(lifetime, Exit.void)
+        yield* Scope.close(lifetime, Exit.void).pipe(
+          Effect.updateService(ClosingActors, (actors) => [...actors, actor])
+        )
         if (!(yield* Deferred.isDone(closed))) {
           // An owner is already closing this scope. Its last finalizer runs after children.
           yield* Ref.set(terminalAfterClose, Option.some(publish))
@@ -1801,6 +1814,10 @@ const build = <
       // events (SD-23); the caller's marker is read before `start` sets its own
       start: Effect.flatMap(ProcessingActors, (callers) =>
         Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+          if ((yield* ClosingActors).includes(actor)) {
+            // A scope finalizer cannot wait for the closure that is running it.
+            return
+          }
           // Classify the caller at the claim, before a completed result can become a later no-op.
           const [starting, overlapping] = yield* Ref.modify(processingStatus, (status) => {
             const pending = !Deferred.isDoneUnsafe(startup)
@@ -2155,6 +2172,11 @@ const build = <
       target as Actor<TSnapshot, TEvent, TEmitted>,
       Object.getOwnPropertyDescriptors(members)
     )
+    // Direct scope finalizers inherit the closing marker when an owner closes this actor.
+    yield* Scope.addFinalizerExit(enclosing, (exit) =>
+      Scope.close(lifetime, exit).pipe(
+        Effect.updateService(ClosingActors, (actors) => [...actors, actor])
+      ))
 
     // What the creation of its children reads (D12), under a module-private key
     const internals: ActorInternals = {
