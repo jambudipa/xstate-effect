@@ -22,6 +22,7 @@ All names on this page come from `@jambudipa/xstate-effect`.
 |---|---|---|
 | [`createActor`](#createactor) | `MakeActor` | Creates an actor from any actor logic. The actor is not started. |
 | `makeActor`, `Actor.make`, `Actor.createActor` | `MakeActor` | The same function as `createActor`. |
+| `Actor.makeStopRequest` | `typeof makeStopRequest` | The same function as [`makeStopRequest`](./actors/custom-logic.md#makestoprequest). |
 | [`isActor`](#isactor) | `(u: unknown) => u is Actor.Actor.Any` | Whether a value is an actor. |
 
 ### Options of `createActor`
@@ -731,13 +732,14 @@ export const describe = (value: unknown): string => (isActor(value) ? `actor ${v
 
 | Name | Description |
 |---|---|
-| `Actor` (value) | The class of every actor: `actor instanceof Actor` is `true` for each actor that `createActor` or a parent builds. `new Actor(...)` does not compile. Its static members are `make`, `createActor`, `isActor` and `ActorTypeId`, and the engine members `allocateChild`, `buildChild`, `restoreChild` and `createSpawnFunction`. |
+| `Actor` (value) | The class of every actor: `actor instanceof Actor` is `true` for each actor that `createActor` or a parent builds. `new Actor(...)` does not compile. Its static members are `make`, `createActor`, `makeStopRequest`, `isActor` and `ActorTypeId`, and the engine members `allocateChild`, `buildChild`, `restoreChild` and `createSpawnFunction`. |
 | `Actor.Actor<TSnapshot, TEvent, TEmitted>` | The actor type. Invariant in `TSnapshot` and `TEvent`, covariant in `TEmitted` (default `EventObject`). Also exported as `ActorType`. |
 | `Actor.Actor.SnapshotOf<T>`, `Actor.Actor.EventOf<T>`, `Actor.Actor.EmittedOf<T>` | The snapshot, event and emitted types of an actor type. |
 | `Actor.Actor.Any` | `Actor.Actor<Snapshot, EventObject>`. |
 | `AnyActor` | A structural type that every actor fits: the members of `AnyActorRef`, and `id`, `sessionId`, `getSnapshot`, `changes`, `start` and `stop`. Its snapshot type, `AnyActor.Snapshot`, is a `Snapshot` with optional `value`, `context` and `children`. |
 | `Readable<T>` | The result of [`select`](#select). |
 | `MakeActor` | The type of `createActor`, with the four signatures in [createActor](#createactor). |
+| `Actor.StopRequest` | The same type as the root `StopRequest`. See [Stop requests](./actors/custom-logic.md#makestoprequest). |
 | `ActorTypeId` | The unique symbol that marks an actor. |
 | `ProcessingStatus` | `"not-started" \| "running" \| "stopped"`: whether the actor has started, runs, or has ended. The `Types.ProcessingStatus` object holds the three values as `NotStarted`, `Running` and `Stopped`. No member of the actor gives it. |
 
