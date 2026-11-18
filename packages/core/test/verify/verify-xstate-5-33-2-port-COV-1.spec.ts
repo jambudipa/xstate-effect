@@ -4123,14 +4123,16 @@ describe("COV-1 actor-owned startup", () => {
   )
 
   it.effect("[COV-1] [P0] a surviving parent receives a committed child error once", () =>
-    Effect.forEach(["inspection", "delivery", "normal"] as const, (stopAt) => Effect.gen(function* () {
+    Effect.forEach(["inspection", "delivery", "after-enqueue", "normal"] as const, (stopAt) => Effect.gen(function* () {
       const owner = yield* Scope.make()
       const observers = yield* Scope.make()
       const inspectionEntered = yield* Deferred.make<void>()
       const inspectionRelease = yield* Deferred.make<void>()
       const error = new Errors.StartError({ message: "child startup failure", actorId: "failing" })
+      const interruptor = yield* Effect.fiberId
       const received: unknown[] = []
       let interrupted = false
+      let interruptedAfterEnqueue = false
       let child: ActorRefModule.ActorRefBase | undefined
       type ParentEvent = { readonly type: "STOP_CHILD" } |
         { readonly type: "xstate.error.actor.failing"; readonly error: unknown }
@@ -4155,6 +4157,20 @@ describe("COV-1 actor-owned startup", () => {
           : Effect.void,
       }), owner)
       yield* parent.start
+      if (stopAt === "after-enqueue") {
+        const sendUntyped = parent.sendUntyped
+        yield* Effect.sync(() => Object.defineProperty(parent, "sendUntyped", {
+          value: (event: EventObject) => Effect.andThen(
+            sendUntyped(event),
+            event.type === "xstate.error.actor.failing"
+              ? Effect.withFiber((fiber) => Effect.sync(() => {
+                interruptedAfterEnqueue = true
+                fiber.interruptUnsafe(interruptor)
+              }))
+              : Effect.void
+          ),
+        }))
+      }
       const failing = makeActorLogic<CountSnapshot, Inc, unknown>({
         ...counterMembers,
         start: () => Effect.fail(error),
@@ -4163,6 +4179,7 @@ describe("COV-1 actor-owned startup", () => {
       child = failingChild
       const starting = yield* Effect.forkIn(failingChild.start, observers, { startImmediately: true })
       const inspected = yield* waitForStartupLatch(inspectionEntered)
+      const beforeRelease = received.length
       let sent = true
       if (stopAt === "inspection") {
         const stop = yield* Effect.forkIn(parent.send({ type: "STOP_CHILD" }), observers, { startImmediately: true })
@@ -4172,6 +4189,7 @@ describe("COV-1 actor-owned startup", () => {
       }
       const delivered = yield* eventually(Effect.sync(() => received.length === 1))
       const started = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const startExit = starting.pollUnsafe()
       const parentSnapshot = yield* parent.getSnapshot
       const childSnapshot = yield* failingChild.getSnapshot
       yield* Deferred.done(inspectionRelease, Exit.void)
@@ -4179,11 +4197,14 @@ describe("COV-1 actor-owned startup", () => {
       yield* Scope.close(observers, Exit.void)
 
       assert.isTrue(inspected)
+      assert.strictEqual(beforeRelease, 0, "inspection precedes error delivery")
       assert.isTrue(sent)
       assert.isTrue(started)
+      assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit))
       assert.isTrue(delivered, stopAt + " delivers the child error")
       assert.deepStrictEqual(received, [error])
       assert.strictEqual(interrupted, stopAt === "inspection")
+      assert.strictEqual(interruptedAfterEnqueue, stopAt === "after-enqueue")
       assert.strictEqual(parentSnapshot.status, "active")
       assert.strictEqual(childSnapshot.status, "error")
     }), { discard: true })
