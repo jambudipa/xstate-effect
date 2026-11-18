@@ -1084,6 +1084,46 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] independently starting actors break a cross-system startup cycle", () =>
+    Effect.gen(function* () {
+      const firstEntered = yield* Deferred.make<void>()
+      const secondEntered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let startFirst: Effect.Effect<void> = Effect.void
+      let startSecond: Effect.Effect<void> = Effect.void
+      const firstLogic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(
+          Deferred.succeed(firstEntered, undefined),
+          Effect.andThen(Deferred.await(release), Effect.suspend(() => startSecond))
+        ),
+      })
+      const secondLogic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(
+          Deferred.succeed(secondEntered, undefined),
+          Effect.andThen(Deferred.await(release), Effect.suspend(() => startFirst))
+        ),
+      })
+      const first = yield* createActor(firstLogic)
+      const second = yield* createActor(secondLogic)
+      startFirst = first.start
+      startSecond = second.start
+      const firstStart = yield* Effect.forkChild(first.start, { startImmediately: true })
+      const secondStart = yield* Effect.forkChild(second.start, { startImmediately: true })
+      const bothEntered = (yield* waitForStartupLatch(firstEntered)) && (yield* waitForStartupLatch(secondEntered))
+      yield* Deferred.succeed(release, undefined)
+      const completed = yield* eventually(Effect.sync(() =>
+        firstStart.pollUnsafe() !== undefined && secondStart.pollUnsafe() !== undefined))
+      yield* Fiber.interrupt(firstStart)
+      yield* Fiber.interrupt(secondStart)
+      yield* Effect.all([first.stop, second.stop], { concurrency: "unbounded", discard: true })
+
+      assert.isTrue(bothEntered)
+      assert.isTrue(completed, "each startup releases the other without a cycle")
+    })
+  )
+
   it.effect("[COV-1] [P0] an independently starting child keeps the parent's child start order", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
