@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 1
+review_loop_iteration: 2
 followup_review_recommended: false
 context: [AGENTS.md, packages/core/AGENTS.md, _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, docs/testing.md]
 warnings: [oversized]
@@ -57,9 +57,9 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — add deterministic failing regressions for the matrix, including claim, custom startup, mailbox handoff, owner closure and interruption-only startup.
-- [ ] `packages/core/src/Actor.ts` — implement the actor-owned startup handoff and coordinate stop, scope closure and every startup outcome without changing public types.
-- [ ] `packages/core/test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts` — extend only if the affected concurrency path needs a distinct regression.
+- [x] `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — add deterministic failing regressions for the matrix, including claim, custom startup, mailbox handoff, owner closure and interruption-only startup.
+- [x] `packages/core/src/Actor.ts` — implement the actor-owned startup handoff and coordinate stop, scope closure and every startup outcome without changing public types.
+- [x] `packages/core/test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts` — retain its existing concurrency regressions; the new cases fit COV-1.
 
 **Acceptance Criteria:**
 - Given a paused actor startup, when its caller is interrupted and startup resumes, then one mailbox consumes the queued message.
@@ -77,7 +77,20 @@ Use the worktree containing this plan as the project root. Resolve the paths bel
 
 - The worktree setup commit adds the ignored root project instructions to future worktrees. It does not change actor behavior.
 
+- After the review repairs, COV-1 and P14 passed 120 tests, CONC-2 passed 8, and the affected upstream files passed 134. Type checks, targeted lint, Effect diagnostics, the docs audit, build and settlement validation passed. All five review probes passed on Effect 4.1.4 and 4.0.0.
+- Matrix audit: COV-1 covers interrupted callers, overlapping starts and the initial barrier, explicit stop, owner closure and child cleanup, re-entry and ordered child starts, and startup failure or self-interruption. The claim-to-worker and pre-handle closure cases use controlled schedulers. Each case ran in the passing COV-1 run.
+
 ## Plan Change Log
+
+### 2026-11-18 — Parent-stop and shared-outcome repair
+
+The second review exposed two parent/child stop deadlocks and an overlapping-start outcome race. Repair the current implementation incrementally. The first two symptoms also occur in the main checkout's existing build, but the goal explicitly requires interruptible startup, safe actor re-entry and stop cleanup. Address them in this startup handoff instead of leaving the acceptance criteria unmet.
+
+- Let an external parent stop cancel a child startup that blocks the parent macrostep. Preserve committed macrostep order, child cleanup, and queued child delivery where it applies.
+- Let a child startup stop its waiting parent without creating a wait cycle. Preserve non-waiting actor re-entry and the existing parent/child ordering tests.
+- Decide whether a start overlaps startup at the claim boundary. An overlapping caller must receive the shared startup failure even if it resumes after startup ends. A genuinely later start remains a no-op.
+
+Add deterministic regressions for all three cases. Preserve the first review's five repairs, the Effect peer-floor guards, the shared startup barrier, the devTools defect contract and the existing regressions. Re-run affected tests and peer-floor probes; refresh settlement certificates only when the source change invalidates them.
 
 ### 2026-11-18 — Startup review repair
 
@@ -92,6 +105,16 @@ The first review exposed five lifecycle races. Repair the existing implementatio
 Add deterministic regressions for each finding. Re-run only the affected checks, the peer-floor probes and the documented settlement regeneration after source changes. The full coverage gate follows the review.
 
 ## Review Triage Log
+
+### 2026-11-18 — Second review pass
+
+- verdicts: 3 findings — high 3, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A parent stop can wait forever for a child startup inside its macrostep — a controlled latch left stop and send pending and child cleanup unrun until release. The main checkout's existing build showed the same symptom. The repair must cancel the owned child startup without losing macrostep ordering.
+  - `[high]` `[bad_plan]` A child startup that stops its waiting parent deadlocks — a controlled probe left the parent send and child stop pending. The main checkout's existing build showed the same symptom. The repair must recognize the re-entry cycle.
+  - `[high]` `[bad_plan]` An overlapping start can return success after the shared startup interrupts — a controlled scheduler entered the second start before release, then the first returned failure and the second returned success. The repair must classify overlap before the shared outcome can change.
+
+The first two failures predate this change in the existing main build. They remain in this repair because the user's startup and re-entry acceptance requirements cover them. The user requires incremental repair of passing work, so no implementation commits are reverted.
 
 ### 2026-11-18 — Review pass
 
