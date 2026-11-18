@@ -98,6 +98,9 @@ describe("API-1 the public API is Effect-native and the bridge APIs are absent",
       // an abstract construct signature only: `new Actor(logic)` does not compile
       typeHolds<Equals<typeof Core.Actor extends new(...args: never) => unknown ? true : false, false>>(true)
       typeHolds<Equals<typeof Core.Actor extends abstract new(...args: never) => unknown ? true : false, true>>(true)
+      typeHolds<Equals<Core.Actor.StopRequest, Core.StopRequest>>(true)
+      typeHolds<Equals<typeof Core.Actor.makeStopRequest, typeof Core.makeStopRequest>>(true)
+      assert.strictEqual(Core.Actor.makeStopRequest, Core.makeStopRequest)
       // `createActor` gives an Effect that needs the caller's Scope, not an actor
       const created = createActor(machine)
       typeHolds<Equals<Effect.Services<typeof created>, Scope.Scope>>(true)

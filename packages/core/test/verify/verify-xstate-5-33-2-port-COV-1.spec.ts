@@ -8261,6 +8261,7 @@ describe("COV-1 src root modules: runtime, engine, persistence", () => {
         "cov1-ticker"
       )
 
+      assert.strictEqual(ActorClass.makeStopRequest, makeStopRequest)
       assert.strictEqual(ActorClass.allocateChild, allocateChild)
       assert.strictEqual(ActorClass.buildChild, buildChild)
       assert.strictEqual(ActorClass.restoreChild, restoreChild)
