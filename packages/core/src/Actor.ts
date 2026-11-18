@@ -1137,6 +1137,8 @@ const build = <
       "sequential"
     )
     const lifetime = yield* Scope.fork(enclosing, "sequential")
+    // Scope finalizers can restore captured services, so track the closing fibers per actor.
+    const closingFibers = yield* Ref.make<ReadonlyArray<number>>([])
     // Done once the lifetime has closed in full, the children's scopes included: its first
     // finalizer runs last. A send refused before then belongs to the close (`enqueue`)
     const closed = yield* Deferred.make<void>()
@@ -1496,6 +1498,20 @@ const build = <
         yield* update(stopped, stopEvent)
       })
 
+    /** Closes the lifetime while retaining the identity of each concurrent closer. */
+    const closeLifetime = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const fiber = yield* Effect.fiberId
+        yield* Ref.update(closingFibers, (fibers) => [...fibers, fiber])
+        yield* Scope.close(lifetime, exit).pipe(
+          Effect.updateService(ClosingActors, (actors) => [...actors, actor]),
+          Effect.ensuring(Ref.update(closingFibers, (fibers) => {
+            const index = fibers.lastIndexOf(fiber)
+            return index < 0 ? fibers : [...fibers.slice(0, index), ...fibers.slice(index + 1)]
+          }))
+        )
+      }).pipe(Effect.uninterruptible)
+
     /**
      * Ends a stopped, done or errored actor, once (upstream `_stopProcedure`): an actor that
      * was running and is still active hands the stop event to its logic (`processStop`), or,
@@ -1528,9 +1544,7 @@ const build = <
           yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
           yield* Deferred.done(ended, Exit.void)
         })
-        yield* Scope.close(lifetime, Exit.void).pipe(
-          Effect.updateService(ClosingActors, (actors) => [...actors, actor])
-        )
+        yield* closeLifetime(Exit.void)
         if (!(yield* Deferred.isDone(closed))) {
           // An owner close ends emissions before its children run their finalizers.
           yield* endEmissions
@@ -1872,6 +1886,11 @@ const build = <
             const starting = status === Types.ProcessingStatus.NotStarted && lifetime.state._tag !== "Closed"
             return [[starting, pending] as const, starting ? Types.ProcessingStatus.Running : status] as const
           })
+          const closers = Ref.getUnsafe(closingFibers)
+          if (!starting && closers.length > 0 && closers.includes(yield* Effect.fiberId)) {
+            // Captured finalizer services can omit this actor's current closing marker.
+            return
+          }
           const caller = callers[callers.length - 1]
           const token = {}
           let registered = false
@@ -2305,10 +2324,7 @@ const build = <
       Object.getOwnPropertyDescriptors(members)
     )
     // Direct scope finalizers inherit the closing marker when an owner closes this actor.
-    yield* Scope.addFinalizerExit(enclosing, (exit) =>
-      Scope.close(lifetime, exit).pipe(
-        Effect.updateService(ClosingActors, (actors) => [...actors, actor])
-      ))
+    yield* Scope.addFinalizerExit(enclosing, closeLifetime)
 
     // What the creation of its children reads (D12), under a module-private key
     const internals: ActorInternals = {
