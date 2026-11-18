@@ -745,11 +745,16 @@ interface StartupWait {
  */
 const startupWaits = Ref.makeUnsafe<ReadonlyArray<StartupWait>>([])
 
-/** Actors whose scope finalizers are running in the current fiber context. */
-const ClosingActors = Context.Reference<ReadonlyArray<AR.ActorRefBase>>(
-  "@jambudipa/xstate-effect/Actor/ClosingActors",
-  { defaultValue: () => [] }
-)
+/** Shares actor-specific context keys across copies of the library. */
+const ClosingActorSequence = Symbol.for("@jambudipa/xstate-effect/Actor/ClosingActorSequence")
+
+/** Allocates a distinct context key for every actor, including across root systems. */
+const nextClosingActorKey = (): string => {
+  const previous: unknown = Reflect.get(globalThis, ClosingActorSequence)
+  const next = (typeof previous === "number" ? previous : 0) + 1
+  Reflect.set(globalThis, ClosingActorSequence, next)
+  return `@jambudipa/xstate-effect/Actor/ClosingActor/${next}`
+}
 
 /** Finds whether waiting for target would reach any actor already in the caller's context. */
 const startupWouldCycle = (
@@ -1137,6 +1142,8 @@ const build = <
       "sequential"
     )
     const lifetime = yield* Scope.fork(enclosing, "sequential")
+    // Separate keys let a captured outer context merge with this actor's active closure.
+    const closingActor = Context.Reference(nextClosingActorKey(), { defaultValue: () => false })
     // Scope finalizers can restore captured services, so track the closing fibers per actor.
     const closingFibers = yield* Ref.make<ReadonlyArray<number>>([])
     // Done once the lifetime has closed in full, the children's scopes included: its first
@@ -1504,7 +1511,7 @@ const build = <
         const fiber = yield* Effect.fiberId
         yield* Ref.update(closingFibers, (fibers) => [...fibers, fiber])
         yield* Scope.close(lifetime, exit).pipe(
-          Effect.updateService(ClosingActors, (actors) => [...actors, actor]),
+          Effect.provideService(closingActor, true),
           Effect.ensuring(Ref.update(closingFibers, (fibers) => {
             const index = fibers.lastIndexOf(fiber)
             return index < 0 ? fibers : [...fibers.slice(0, index), ...fibers.slice(index + 1)]
@@ -1876,7 +1883,7 @@ const build = <
       // events (SD-23); the caller's marker is read before `start` sets its own
       start: Effect.flatMap(ProcessingActors, (callers) =>
         Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
-          if ((yield* ClosingActors).includes(actor)) {
+          if (yield* closingActor) {
             // A scope finalizer cannot wait for the closure that is running it.
             return
           }
