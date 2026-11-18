@@ -2191,14 +2191,14 @@ describe("COV-1 actor-owned startup", () => {
         const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
           ...counterMembers,
           getInitialSnapshot: () => Effect.gen(function* () {
-            yield* Effect.addFinalizer(() => Effect.andThen(
-              Effect.sync(() => { order.push("cleanup") }),
-              defectiveCleanup ? Effect.die(cleanupDefect) : Effect.void
-            ))
             const scope = yield* ActorScope
             yield* scope.defer(Effect.die("initial deferred failure"))
             return { ...active(), count: 0 }
           }),
+          start: () => Effect.addFinalizer(() => Effect.andThen(
+            Effect.sync(() => { order.push("cleanup") }),
+            defectiveCleanup ? Effect.die(cleanupDefect) : Effect.void
+          )),
         })
         const actor = yield* Scope.provide(createActor(logic, {
           devTools: () => Effect.sync(() => { order.push("devTools") }),
