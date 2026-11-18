@@ -2143,7 +2143,18 @@ const build = <
         // Upstream processes the stop of an idle child at once, so the parent's next deferred
         // effect (the start of a child that replaces it) runs after the child's cleanup. The
         // child's processing never waits for its parent: its sends only queue (SD-23).
-        yield* Deferred.await(ended)
+        // An externally stopped parent must finish its macrostep before closing this child.
+        const callers = yield* ProcessingActors
+        const caller = callers[callers.length - 1]
+        const callerInternals = Option.flatMap(Option.fromNullishOr(caller), internalsOf)
+        if (Option.isSome(callerInternals)) {
+          yield* Effect.raceFirst(
+            Effect.interruptible(Deferred.await(ended)),
+            Effect.interruptible(Deferred.await(callerInternals.value.stopping))
+          )
+        } else {
+          yield* Deferred.await(ended)
+        }
       }),
     }
     Object.defineProperty(actor, ActorInternalsKey, { value: internals })
