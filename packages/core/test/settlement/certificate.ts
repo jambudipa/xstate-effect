@@ -15,7 +15,7 @@ export const retriesReview = {
     "reviewing: on APPROVED -> approved"
   ],
   "explored": 11,
-  "hash": "25eb6bee61f9c4c7b312f80d0ab552df9839f4e6878ab3ce5afeaec8b8d5e5f1",
+  "hash": "2600577d047ccb67982acdc54a72e3a7fb3bc0f018639803c3445ad4c95ce91b",
   "verdict": "proved"
 } as const
 
@@ -29,7 +29,7 @@ export const settlesAgent = {
     "asking: on PING -> (none)"
   ],
   "explored": 2,
-  "hash": "b9547ddf75cbce36329d0d4ae156cf7552f38881bcdcf1ac502480e3c94a1080",
+  "hash": "0645a6a7f0dbfaf5ecfc5c47136dac1b6c38df1dbc22dd1f8c9990df3a06170b",
   "verdict": "proved"
 } as const
 
@@ -46,6 +46,6 @@ export const timeboxedAgent = {
     "waiting: after warmup -> running"
   ],
   "explored": 3,
-  "hash": "586c64df1b43ef414b16b0d47187e682ba0807260f9467671cee7af49b54fc76",
+  "hash": "ab4d43259d653b1c1d1ab98e5c350770ffa4263a3f58e43b6dbc9e2b60131df5",
   "verdict": "proved"
 } as const
