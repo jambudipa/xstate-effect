@@ -1272,6 +1272,8 @@ const build = <
     const startupInstallationFailure = yield* Ref.make<Option.Option<Exit.Exit<void>>>(Option.none())
     // A terminal adapter runs after actor cleanup while the enclosing scope still owns it.
     const terminalAdapterPending = yield* Ref.make(false)
+    // Its finalizer can re-enter stop even when it replaces its captured context.
+    const terminalAdapterFiberId = yield* Ref.make<Option.Option<number>>(Option.none())
     // An earlier self-interruption survives a concurrent stop until scope cleanup ends.
     const startupExitAfterClose = yield* Ref.make<Option.Option<Exit.Exit<void>>>(Option.none())
     // Identity is recorded inside the worker before it can close its owner.
@@ -2046,9 +2048,13 @@ const build = <
      */
     const stopActor = (fromFinalizer: boolean, claimed?: ProcessingStatus): Effect.Effect<void> => Effect.gen(function* () {
       const closers = Ref.getUnsafe(closingFibers)
-      if (!fromFinalizer && closers.length > 0 && closers.includes(yield* Effect.fiberId)) {
-        // A scope finalizer cannot wait for the closure that is running it.
-        return
+      const adapterFiber = Ref.getUnsafe(terminalAdapterFiberId)
+      if (!fromFinalizer && (closers.length > 0 || Option.isSome(adapterFiber))) {
+        const caller = yield* Effect.fiberId
+        if (closers.includes(caller) || Option.exists(adapterFiber, (id) => id === caller)) {
+          // A closing or terminal callback fiber cannot wait for its own completion.
+          return
+        }
       }
       const callers = yield* ProcessingActors
       // A startup awaited by this actor must not wait for this actor's stop.
@@ -2061,6 +2067,8 @@ const build = <
           if (yield* Ref.get(terminalAdapterPending)) {
             // A terminal adapter remains owned until it completes or the actor is stopped.
             yield* withSynchronousFlush(Scope.close(enclosing, Exit.void))
+            // Another closer may own the scope; wait for its startup handoff as well.
+            yield* withSynchronousFlush(Effect.asVoid(Effect.exit(Deferred.await(startup))))
           } else {
             // Error and done states can precede the terminal startup handoff.
             yield* withSynchronousFlush(interruptStartupAndFinish(false))
@@ -2419,6 +2427,7 @@ const build = <
                         const callback = yield* Effect.forkIn(
                           Effect.orDie(Effect.gen(function* () {
                             const callbackId = yield* Effect.fiberId
+                            yield* Ref.set(terminalAdapterFiberId, Option.some(callbackId))
                             // A callback closing its own owner cannot continue after that close.
                             yield* Scope.addFinalizer(enclosing, Effect.flatMap(
                               Effect.fiberId,
@@ -2439,6 +2448,7 @@ const build = <
                         }
                       }),
                       Effect.gen(function* () {
+                        yield* Ref.set(terminalAdapterFiberId, Option.none())
                         yield* Ref.set(terminalAdapterPending, false)
                         if (lifetime.state._tag === "Closed") {
                           yield* Scope.close(enclosing, Exit.void)
