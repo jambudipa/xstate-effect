@@ -530,6 +530,8 @@ export interface ActorStatics {
   readonly make: MakeActor
   /** {@link createActor}. */
   readonly createActor: MakeActor
+  /** {@link makeStopRequest}. */
+  readonly makeStopRequest: typeof makeStopRequest
   /** {@link allocateChild}. */
   readonly allocateChild: typeof allocateChild
   /** {@link buildChild}. */
@@ -562,6 +564,10 @@ export const ActorClass: ActorConstructor = class Actor {
 
   static get createActor(): MakeActor {
     return createActor
+  }
+
+  static get makeStopRequest(): typeof makeStopRequest {
+    return makeStopRequest
   }
 
   static get allocateChild(): typeof allocateChild {

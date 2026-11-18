@@ -679,6 +679,14 @@ export declare namespace Actor {
    * @since 0.1.0
    */
   export type MakeActor = ActorModule.MakeActor
+
+  /**
+   * A supervised actor stop request.
+   *
+   * @since 0.4.2
+   * @category Actors
+   */
+  export type StopRequest = ActorModule.StopRequest
   /**
    * A selected value of an actor's snapshot.
    *
