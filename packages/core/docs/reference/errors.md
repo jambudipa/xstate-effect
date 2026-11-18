@@ -8,7 +8,7 @@ sources: [packages/core/src/Errors.ts, packages/core/src/graph/errors.ts, packag
 
 > **TL;DR:** Every error class of the package is a `Data.TaggedError`: an `Error` with a `_tag`
 > that `Effect.catchTag` reads. The `Errors` namespace holds the core classes; the root exports
-> twelve of them, and the union `XStateError`, as types only. The graph entry point, the
+> their public types and the union `XStateError`. The graph entry point, the
 > testing helpers and the dev entry point have their own classes, and a machine of
 > `setupWithSchema` errors with the `SchemaError` of Effect Schema. Several classes have the
 > `name` `Error`, so match on `_tag`, never on `name`.
@@ -32,6 +32,7 @@ also exports with `export type`.
 | [`RestoreError`](#restoreerror) | `RestoreError` | yes | a failure of `restoreSnapshot`; a restored actor's error |
 | [`InvalidPersistedSnapshotError`](#invalidpersistedsnapshoterror) | `InvalidPersistedSnapshotError` | yes | a restored actor's error, with `validateSnapshot` |
 | [`StartError`](#starterror) | `StartError` | yes | the failure type of a custom logic's `start` |
+| [`OwnerCloseSupervisorError`](#ownerclosesupervisorerror) | `OwnerCloseSupervisorError` | yes | a failure of `makeOwnerCloseRequest` with an unsafe supervisor |
 | [`InvokeError`](#actionerror-invokeerror-and-delayerror) | `InvokeError` | yes | never: no function raises it |
 | [`DelayError`](#actionerror-invokeerror-and-delayerror) | `DelayError` | yes | never: no function raises it |
 | [`AgentSpawnError`](#agent-settlement-errors) | `AgentSpawnError` | yes | a spawning actor's error |
@@ -43,7 +44,7 @@ also exports with `export type`.
 
 | Type | Definition |
 | --- | --- |
-| [`XStateError`](#xstateerror) | The union of the sixteen classes with a root type export. |
+| [`XStateError`](#xstateerror) | The established union of sixteen error classes. It excludes `OwnerCloseSupervisorError`. |
 
 ### Other error classes
 
@@ -267,6 +268,18 @@ snapshot restores unchecked.
 `start` of custom actor logic; see [Custom actor logic](./actors/custom-logic.md). A `start` that
 fails gives the actor status `error` with the value.
 
+## OwnerCloseSupervisorError
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `message` | `string` | The text of the failure. |
+
+**Raised by:** `makeOwnerCloseRequest` when its supervisor is inside the owner and their scope
+path includes a parallel scope. Use `Errors.OwnerCloseSupervisorError` for the class, or import
+`OwnerCloseSupervisorError` as a root type. This helper error is separate from `XStateError`, so
+existing exhaustive handlers for that union remain valid. See
+[Owner close requests](./actors/custom-logic.md#makeownercloserequest).
+
 ## ActionError, InvokeError and DelayError
 
 | Class | Fields |
@@ -361,7 +374,8 @@ export type XStateErrorShape =
   | ProgressDelayError
 ```
 
-`XStateError` does not hold `MachineDefinitionError` or `EventAssertionError`.
+`XStateError` does not hold `MachineDefinitionError`, `EventAssertionError`, or the separately
+exported `OwnerCloseSupervisorError`.
 
 ## TraversalLimitError
 
