@@ -1767,6 +1767,66 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] direct scope finalizers can re-enter start while callers wait for cleanup", () =>
+    Effect.gen(function* () {
+      for (const termination of ["stop", "owner"]) {
+        const owner = yield* Scope.make()
+        const entered = yield* Deferred.make<void>()
+        const finalizerEntered = yield* Deferred.make<void>()
+        const cleanupRelease = yield* Deferred.make<void>()
+        const rescue = yield* Deferred.make<void>()
+        let restart: Effect.Effect<void> = Effect.void
+        let reentered = false
+        const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+          ...counterMembers,
+          transition: (snapshot, event: EventObject) => {
+            const stopped: CountSnapshot = { ...snapshot, status: "stopped" }
+            return Effect.succeed(event.type === "xstate.stop" ? stopped : snapshot)
+          },
+          start: () => Effect.gen(function* () {
+            const lifetime = yield* Scope.Scope
+            yield* Scope.addFinalizer(lifetime, Effect.gen(function* () {
+              yield* Deferred.succeed(finalizerEntered, undefined)
+              reentered = yield* Effect.raceFirst(
+                Effect.as(Effect.interruptible(restart), true),
+                Effect.as(Effect.interruptible(Deferred.await(rescue)), false)
+              )
+              yield* Deferred.await(cleanupRelease)
+            }))
+            yield* Deferred.succeed(entered, undefined)
+            return yield* Effect.never
+          }),
+        })
+        const actor = yield* Scope.provide(createActor(logic), owner)
+        restart = actor.start
+        const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+        const reachedStartup = yield* waitForStartupLatch(entered)
+        const sending = yield* Effect.forkChild(actor.send({ type: "INC" }), { startImmediately: true })
+        const ending = yield* Effect.forkChild(
+          termination === "stop" ? actor.stop : Scope.close(owner, Exit.void),
+          { startImmediately: true }
+        )
+        const reachedFinalizer = yield* waitForStartupLatch(finalizerEntered)
+        const finalizerReturned = yield* eventually(Effect.sync(() => reentered))
+        const callersWaited = starting.pollUnsafe() === undefined && sending.pollUnsafe() === undefined &&
+          ending.pollUnsafe() === undefined
+        yield* Deferred.succeed(rescue, undefined)
+        yield* Deferred.succeed(cleanupRelease, undefined)
+        yield* Fiber.await(ending)
+        yield* Fiber.await(starting)
+        yield* Fiber.await(sending)
+        const snapshot = yield* actor.getSnapshot
+        yield* Scope.close(owner, Exit.void)
+
+        assert.isTrue(reachedStartup, termination)
+        assert.isTrue(reachedFinalizer, termination)
+        assert.isTrue(finalizerReturned, termination + " finalizer re-enters without rescue")
+        assert.isTrue(callersWaited, termination + " callers wait for cleanup")
+        assert.strictEqual(snapshot.status, "stopped")
+      }
+    })
+  )
+
   it.effect("[COV-1] [P0] startup identity exists when a worker closes its owner before fork returns", () =>
     Effect.gen(function* () {
       const tasks: Array<() => void> = []
