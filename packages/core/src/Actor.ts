@@ -1979,12 +1979,9 @@ const build = <
                     return false
                   }
                   if (Cause.hasInterruptsOnly(startExit.cause)) {
-                    const interruptions: Array<Cause.Interrupt> = []
-                    for (const reason of startExit.cause.reasons) {
-                      if (Cause.isInterruptReason(reason)) {
-                        interruptions.push(reason)
-                      }
-                    }
+                    const interruptions: ReadonlyArray<Cause.Interrupt> = startExit.cause.reasons.flatMap((reason) =>
+                      Cause.isInterruptReason(reason) ? [reason] : []
+                    )
                     return yield* Effect.failCause(Cause.fromReasons<never>(interruptions))
                   }
                   // Once the callback fails, stop must preserve its actor error through cleanup.
