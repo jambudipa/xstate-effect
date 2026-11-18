@@ -1377,6 +1377,91 @@ describe("COV-1 actor-owned startup", () => {
     }), { discard: true })
   )
 
+  it.effect("[COV-1] [P0] separate owner closure waits for terminal publication", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const startupEntered = yield* Deferred.make<void>()
+      const resourceEntered = yield* Deferred.make<void>()
+      const resourceRelease = yield* Deferred.make<void>()
+      const tasks: Array<() => void> = []
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => true,
+        makeDispatcher: () => ({
+          scheduleTask: (task) => { tasks.push(task) },
+          flush: () => {
+            for (let step = 0; step < 1000; step++) {
+              const task = tasks.shift()
+              if (task === undefined) return
+              task()
+            }
+          },
+        }),
+      }
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: "resource-first",
+        transition: (snapshot, event: EventObject) =>
+          Effect.succeed(event.type === "xstate.stop" ? { ...snapshot, status: "stopped" } : snapshot),
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.andThen(
+            Deferred.succeed(resourceEntered, undefined),
+            Deferred.await(resourceRelease)
+          ))
+          yield* Deferred.succeed(startupEntered, undefined)
+          return yield* Effect.never
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(startupEntered)
+      const sending = yield* Effect.forkIn(actor.send({ type: "INC" }), observers, { startImmediately: true })
+      const stopping = yield* Effect.forkIn(
+        Effect.provideService(actor.stop, Scheduler.Scheduler, scheduler),
+        observers,
+        { startImmediately: true }
+      )
+      for (let step = 0; step < 3000 && !(yield* Deferred.isDone(resourceEntered)); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const reachedResource = yield* Deferred.isDone(resourceEntered)
+      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      yield* settle
+      const waitedForResource = closing.pollUnsafe() === undefined
+      yield* Deferred.succeed(resourceRelease, undefined)
+      for (let step = 0; step < 3000 && closing.pollUnsafe() === undefined; step++) {
+        tasks.shift()?.()
+        for (let turn = 0; turn < 3; turn++) yield* Effect.yieldNow
+      }
+      const ownerReturned = closing.pollUnsafe() !== undefined
+      const lateStart = yield* Effect.forkIn(Effect.exit(actor.start), observers, { startImmediately: true })
+      const lateChanges = yield* Effect.forkIn(Effect.exit(Stream.runCollect(actor.changes)), observers, { startImmediately: true })
+      for (let turn = 0; turn < 100; turn++) yield* Effect.yieldNow
+      const publishedAtOwnerReturn = lateStart.pollUnsafe() !== undefined && lateChanges.pollUnsafe() !== undefined
+      for (let step = 0; step < 3000 && (
+        starting.pollUnsafe() === undefined || sending.pollUnsafe() === undefined || stopping.pollUnsafe() === undefined
+      ); step++) {
+        tasks.shift()?.()
+        yield* Effect.yieldNow
+      }
+      const returned = starting.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined &&
+        stopping.pollUnsafe() !== undefined && lateStart.pollUnsafe() !== undefined && lateChanges.pollUnsafe() !== undefined
+      if (returned) {
+        yield* Scope.close(owner, Exit.void)
+        yield* Scope.close(observers, Exit.void)
+      }
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(reachedResource)
+      assert.isTrue(waitedForResource)
+      assert.isTrue(ownerReturned)
+      assert.isTrue(publishedAtOwnerReturn, "the startup and terminal stream are published before owner closure returns")
+      assert.isTrue(returned)
+    })
+  )
+
   it.effect("[COV-1] [P0] resource-first cleanup progresses during a stop transition", () =>
     Effect.gen(function* () {
       const owner = yield* Scope.make()
