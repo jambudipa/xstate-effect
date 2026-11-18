@@ -1077,6 +1077,8 @@ const build = <
     const closed = yield* Deferred.make<void>()
     // One result belongs to the actor, not to the fiber that first calls start.
     const startup = yield* Deferred.make<void>()
+    // External starts share the initial mailbox barrier; later starts do not enqueue another.
+    const startupBarrier = yield* Deferred.make<void>()
     // A startup that closes its own scope completes its result after its final cleanup.
     const startupFinishing = yield* Ref.make(false)
     // The scope-owned startup may need interruption before the mailbox exists.
@@ -1891,6 +1893,11 @@ const build = <
                   Effect.forkIn(lifetime)
                 )
                 yield* Ref.set(processingFiber, Option.some(fiber))
+                yield* Ref.update(pendingSends, (pending) => [...pending, startupBarrier])
+                const accepted = yield* Queue.offer(mailbox, { kind: "barrier", processed: startupBarrier })
+                if (!accepted) {
+                  yield* releaseWaiter(startupBarrier)
+                }
               }))
             }).pipe(
               Effect.onExit((exit) => Effect.gen(function* () {
@@ -1924,12 +1931,15 @@ const build = <
           } else if (callers.length > 0) {
             // An actor already starting may be waiting for this caller's macrostep.
             return
+          } else if ((yield* Deferred.isDone(startup)) && (yield* Deferred.isDone(startupBarrier))) {
+            // Upstream treats a start after completed startup as a no-op.
+            return
           }
 
           // Caller waits stay interruptible; they do not own the startup worker.
           yield* restore(Deferred.await(startup))
           if (callers.length === 0 && (yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
-            yield* restore(queueAndWait((processed) => ({ kind: "barrier", processed })))
+            yield* restore(Deferred.await(startupBarrier))
           }
         }))),
 
