@@ -4134,7 +4134,7 @@ describe("COV-1 actor-owned startup", () => {
       let interrupted = false
       let interruptedAfterEnqueue = false
       let child: ActorRefModule.ActorRefBase | undefined
-      type ParentEvent = { readonly type: "STOP_CHILD" } |
+      type ParentEvent = { readonly type: "STOP_CHILD" | "BARRIER" } |
         { readonly type: "xstate.error.actor.failing"; readonly error: unknown }
       const parentLogic = makeActorLogic<CountSnapshot, ParentEvent, unknown, EventObject, Scope.Scope>({
         ...counterMembers,
@@ -4190,6 +4190,10 @@ describe("COV-1 actor-owned startup", () => {
       const delivered = yield* eventually(Effect.sync(() => received.length === 1))
       const started = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
       const startExit = starting.pollUnsafe()
+      // The barrier confirms that any earlier duplicate reached the parent before the assertion.
+      const barrier = yield* Effect.forkIn(parent.send({ type: "BARRIER" }), observers, { startImmediately: true })
+      const flushed = yield* eventually(Effect.sync(() => barrier.pollUnsafe() !== undefined))
+      const barrierExit = barrier.pollUnsafe()
       const parentSnapshot = yield* parent.getSnapshot
       const childSnapshot = yield* failingChild.getSnapshot
       yield* Deferred.done(inspectionRelease, Exit.void)
@@ -4201,6 +4205,7 @@ describe("COV-1 actor-owned startup", () => {
       assert.isTrue(sent)
       assert.isTrue(started)
       assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit))
+      assert.isTrue(flushed && barrierExit !== undefined && Exit.isSuccess(barrierExit))
       assert.isTrue(delivered, stopAt + " delivers the child error")
       assert.deepStrictEqual(received, [error])
       assert.strictEqual(interrupted, stopAt === "inspection")
