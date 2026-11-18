@@ -83,6 +83,7 @@ import {
   isActorRef,
   makeActorLogic,
   makeOwnerCloseRequest,
+  makeStopRequest,
   type OwnerCloseRequest,
   makeMachineSnapshot,
   type MachineSnapshot,
@@ -107,7 +108,7 @@ import { and, not, or } from "../../src/guards/index.js"
 import { certify, explore, proveSettlement, timerFirings } from "../../src/graph/index.js"
 import * as Root from "../../src/index.js"
 import { markAgentLogic } from "../../src/internal/agentBrand.js"
-import type { ActorLogic as RootActorLogic, ActorRef as RootActorRef, OwnerCloseSupervisorError as RootOwnerCloseSupervisorError, XStateError as RootXStateError } from "../../src/index.js"
+import type { ActorLogic as RootActorLogic, ActorRef as RootActorRef, OwnerCloseSupervisorError as RootOwnerCloseSupervisorError, StopRequest as RootStopRequest, StopRequestSupervisorError as RootStopRequestSupervisorError, XStateError as RootXStateError } from "../../src/index.js"
 import * as Persistence from "../../src/persistence.js"
 import { resolveReferencedActor } from "../../src/spawn.js"
 import * as StateNode from "../../src/StateNode.js"
@@ -663,6 +664,344 @@ interface CountSnapshot extends SnapshotType {
   readonly count: number
 }
 
+describe("COV-1 supervised stop requests", () => {
+  it.effect("[COV-1] [P0] a terminal finalizer requests stop without waiting for its own cleanup", () =>
+    Effect.forEach(["sequential", "parallel"] as const, (strategy) =>
+      Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) =>
+        Effect.forEach([false, true], (raced) => Effect.gen(function* () {
+          const owner = yield* Scope.make(strategy)
+          const supervisor = yield* Scope.make()
+          const observers = yield* Scope.make()
+          const entered = yield* Deferred.make<void>()
+          const finalizerEntered = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+          const ready = yield* Deferred.make<RootStopRequest>()
+          const accepted = yield* Deferred.make<"accepted" | "unavailable">()
+          const initialError = new Error("terminal entry failure")
+          const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+            ...counterMembers,
+            startupCleanupOrder,
+            getInitialSnapshot: () => Effect.gen(function* () {
+              const scope = yield* ActorScope
+              yield* scope.defer(Effect.die(initialError))
+              return { ...active(), count: 0 }
+            }),
+          })
+          const actor = yield* Scope.provide(createActor(logic, {
+            devTools: (self) => Effect.gen(function* () {
+              // Construction here inherits the actor's processing context.
+              const request = yield* Scope.provide(makeStopRequest(self), supervisor)
+              yield* Deferred.succeed(ready, request)
+              return yield* Effect.onInterrupt(
+                Effect.andThen(Deferred.done(entered, Exit.void), Effect.never),
+                () => Effect.updateContext(Effect.gen(function* () {
+                  const acceptance = yield* raced ? Effect.raceFirst(request.request, Effect.never) : request.request
+                  yield* Deferred.succeed(accepted, acceptance)
+                  yield* Deferred.done(finalizerEntered, Exit.void)
+                  yield* Deferred.await(release)
+                }), (_context: Context.Context<never>) => Context.empty())
+              )
+            }),
+          }), owner)
+          yield* listenForErrors(actor)
+          const start = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+          const adapterEntered = yield* waitForStartupLatch(entered)
+          const request = yield* Deferred.await(ready)
+          const close = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+          const finalizerReached = yield* waitForStartupLatch(finalizerEntered)
+          const acknowledgement = yield* Deferred.await(accepted)
+          const repeated = yield* request.request
+          const completion = yield* Effect.forkIn(request.completion, observers, { startImmediately: true })
+          const stop = yield* Effect.forkIn(actor.stop, observers, { startImmediately: true })
+          yield* settle
+          const waited = [start, completion, stop].every((fiber) => fiber.pollUnsafe() === undefined)
+          yield* Deferred.done(release, Exit.void)
+          const returned = yield* eventually(Effect.sync(() =>
+            [start, close, completion, stop].every((fiber) => fiber.pollUnsafe() !== undefined)))
+          const startExit = start.pollUnsafe()
+          const stopExit = stop.pollUnsafe()
+          const closeExit = close.pollUnsafe()
+          const completionExit = completion.pollUnsafe()
+          const repeatedAfter = yield* request.request
+          if (returned) {
+            yield* Scope.close(supervisor, Exit.void)
+            yield* Scope.close(observers, Exit.void)
+          }
+
+          assert.isTrue(adapterEntered)
+          assert.isTrue(finalizerReached)
+          assert.strictEqual(acknowledgement, "accepted")
+          assert.strictEqual(repeated, "accepted")
+          assert.strictEqual(repeatedAfter, "accepted")
+          assert.isTrue(waited)
+          assert.isTrue(returned)
+          assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit))
+          assert.isTrue(stopExit !== undefined && Exit.isSuccess(stopExit))
+          assert.isTrue(closeExit !== undefined && Exit.isSuccess(closeExit))
+          assert.isTrue(completionExit !== undefined && Exit.isSuccess(completionExit) && Exit.isSuccess(completionExit.value))
+        }), { discard: true }), { discard: true }), { discard: true })
+  )
+
+  it.effect("[COV-1] [P0] a stop request retains the actor's captured service", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const supervisor = yield* Scope.make()
+      const ready = yield* Deferred.make<RootStopRequest>()
+      const lines: Array<string> = []
+      const logic = makeActorLogic<CountSnapshot, EventObject, unknown, EventObject, Audit>({
+        getInitialSnapshot: () => Effect.succeed({ ...active(), count: 0 }),
+        getPersistedSnapshot: (snapshot) => Effect.succeed({ count: snapshot.count }),
+        transition: (snapshot, event) => event.type === "xstate.stop"
+          ? Effect.gen(function* () {
+            const service = yield* Audit
+            service.lines.push("stop")
+            const stopped: CountSnapshot = { ...snapshot, status: "stopped" }
+            return stopped
+          })
+          : Effect.succeed(snapshot),
+      })
+      const actor = yield* Scope.provide(Effect.provideService(createActor(logic, {
+        devTools: (self) => Effect.gen(function* () {
+          const request = yield* Scope.provide(makeStopRequest(self), supervisor)
+          yield* Deferred.succeed(ready, request)
+        }),
+      }), Audit, { lines }), owner)
+      yield* actor.start
+      const request = yield* Deferred.await(ready)
+      const acknowledgement = yield* request.request
+      const completion = yield* request.completion
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(supervisor, Exit.void)
+
+      assert.strictEqual(acknowledgement, "accepted")
+      assert.isTrue(Exit.isSuccess(completion))
+      assert.deepStrictEqual(lines, ["stop"])
+    })
+  )
+
+  it("[COV-1] [P0] a stop request works with a synchronous actor", () => {
+    const result = Effect.runSync(Effect.scoped(Effect.gen(function* () {
+      const actor = yield* createActor(createMachine({}))
+      yield* actor.start
+      const request = yield* makeStopRequest(actor)
+      const acknowledgement = yield* request.request
+      const completion = yield* request.completion
+      return { acknowledgement, completion }
+    })))
+    assert.strictEqual(result.acknowledgement, "accepted")
+    assert.isTrue(Exit.isSuccess(result.completion))
+  })
+
+  it.effect("[COV-1] [P0] stop request completion preserves an actor stop defect", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const supervisor = yield* Scope.make()
+      const parent = yield* Scope.provide(createActor(createMachine({})), owner)
+      const child = yield* Scope.provide(createActor(createMachine({}), { parent }), owner)
+      const direct = yield* Effect.exit(child.stop)
+      const request = yield* Scope.provide(makeStopRequest(child), supervisor)
+      const acknowledgement = yield* request.request
+      const completion = yield* request.completion
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(supervisor, Exit.void)
+
+      assert.strictEqual(acknowledgement, "accepted")
+      assert.isTrue(Exit.isFailure(direct) && Exit.isFailure(completion) &&
+        Cause.squash(completion.cause) === Cause.squash(direct.cause))
+    })
+  )
+
+  it.effect("[COV-1] [P0] stop requests reject an unsafe or unknown actor scope", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const supervisor = yield* Scope.make()
+      const recorded = yield* Deferred.make<Scope.Scope>()
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        getInitialSnapshot: () => Effect.gen(function* () {
+          yield* Deferred.succeed(recorded, yield* Effect.scope)
+          return { ...active(), count: 0 }
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const lifetime = yield* Deferred.await(recorded)
+      const child = yield* Scope.fork(lifetime, "sequential")
+      const enclosing = lifetime.parent ?? lifetime
+      const enclosingError = yield* Effect.flip(Scope.provide(makeStopRequest(actor), enclosing))
+      const ownError = yield* Effect.flip(Scope.provide(makeStopRequest(actor), lifetime))
+      const childError = yield* Effect.flip(Scope.provide(makeStopRequest(actor), child))
+      // A spread omits the actor's private, non-enumerable ownership key.
+      const unknownError = yield* Effect.flip(Scope.provide(makeStopRequest({ ...actor }), supervisor))
+      yield* Scope.close(owner, Exit.void)
+      yield* Scope.close(supervisor, Exit.void)
+
+      assert.notStrictEqual(enclosing, lifetime)
+      assert.strictEqual(enclosingError._tag, "StopRequestSupervisorError")
+      assert.strictEqual(ownError._tag, "StopRequestSupervisorError")
+      assert.strictEqual(childError._tag, "StopRequestSupervisorError")
+      assert.strictEqual(unknownError._tag, "StopRequestSupervisorError")
+    })
+  )
+
+  it.effect("[COV-1] [P0] a closed supervisor makes repeated requests unavailable", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const supervisor = yield* Scope.make()
+      const actor = yield* Scope.provide(createActor(makeActorLogic(counterMembers)), owner)
+      const request = yield* Scope.provide(makeStopRequest(actor), supervisor)
+      yield* Scope.close(supervisor, Exit.void)
+      const first = yield* request.request
+      const second = yield* request.request
+      const completion = yield* request.completion
+      const alreadyClosed = yield* Scope.provide(makeStopRequest(actor), supervisor)
+      const later = yield* alreadyClosed.request
+      const laterCompletion = yield* alreadyClosed.completion
+      yield* Scope.close(owner, Exit.void)
+
+      assert.strictEqual(first, "unavailable")
+      assert.strictEqual(second, "unavailable")
+      assert.strictEqual(later, "unavailable")
+      assert.isTrue(Exit.isFailure(completion) && Cause.hasInterruptsOnly(completion.cause))
+      assert.isTrue(Exit.isFailure(laterCompletion) && Cause.hasInterruptsOnly(laterCompletion.cause))
+    })
+  )
+
+  it.effect("[COV-1] [P0] stop request completion retains its cleanup defect", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (startupCleanupOrder) => Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const supervisor = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const defect = new Error("stop resource cleanup defect")
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        startupCleanupOrder,
+        start: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.die(defect))
+          yield* Deferred.done(entered, Exit.void)
+          return yield* Effect.never
+        }),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      const starting = yield* Effect.forkIn(actor.start, observers, { startImmediately: true })
+      const reached = yield* waitForStartupLatch(entered)
+      const request = yield* Scope.provide(makeStopRequest(actor), supervisor)
+      const acknowledgement = yield* request.request
+      const completion = yield* request.completion
+      const completionAgain = yield* request.completion
+      const repeated = yield* request.request
+      const startReturned = yield* eventually(Effect.sync(() => starting.pollUnsafe() !== undefined))
+      const startExit = starting.pollUnsafe()
+      yield* Effect.exit(Scope.close(owner, Exit.void))
+      yield* Scope.close(supervisor, Exit.void)
+      if (startReturned) yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(reached)
+      assert.isTrue(startReturned)
+      assert.isTrue(startExit !== undefined && Exit.isSuccess(startExit))
+      assert.strictEqual(acknowledgement, "accepted")
+      assert.strictEqual(repeated, "accepted")
+      assert.strictEqual(completionAgain, completion)
+      assert.isTrue(Exit.isFailure(completion) && Cause.squash(completion.cause) === defect)
+    }), { discard: true })
+  )
+
+  it.effect("[COV-1] [P0] stop request completion waits for its worker's child cleanup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const supervisor = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let cleaned = false
+      const logic = makeActorLogic<CountSnapshot, EventObject, unknown>({
+        getInitialSnapshot: () => Effect.succeed({ ...active(), count: 0 }),
+        getPersistedSnapshot: (snapshot) => Effect.succeed({ count: snapshot.count }),
+        transition: (snapshot, event) => event.type === "xstate.stop"
+          ? Effect.gen(function* () {
+            yield* Effect.forkChild(Effect.onInterrupt(Effect.never, () => Effect.gen(function* () {
+              yield* Deferred.done(cleanupEntered, Exit.void)
+              yield* Deferred.await(release)
+              cleaned = true
+            })), { startImmediately: true })
+            const stopped: CountSnapshot = { ...snapshot, status: "stopped" }
+            return stopped
+          })
+          : Effect.succeed(snapshot),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      yield* actor.start
+      const request = yield* Scope.provide(makeStopRequest(actor), supervisor)
+      const acknowledgement = yield* request.request
+      const entered = yield* waitForStartupLatch(cleanupEntered)
+      const completion = yield* Effect.forkIn(request.completion, observers, { startImmediately: true })
+      yield* settle
+      const waited = completion.pollUnsafe() === undefined
+      yield* Deferred.done(release, Exit.void)
+      const returned = yield* eventually(Effect.sync(() => completion.pollUnsafe() !== undefined))
+      const completionExit = completion.pollUnsafe()
+      if (returned) {
+        yield* Scope.close(owner, Exit.void)
+        yield* Scope.close(supervisor, Exit.void)
+        yield* Scope.close(observers, Exit.void)
+      }
+
+      assert.strictEqual(acknowledgement, "accepted")
+      assert.isTrue(entered)
+      assert.isTrue(waited)
+      assert.isTrue(returned)
+      assert.isTrue(cleaned)
+      assert.isTrue(completionExit !== undefined && Exit.isSuccess(completionExit) && Exit.isSuccess(completionExit.value))
+    })
+  )
+
+  it.effect("[COV-1] [P0] supervisor interruption is part of the stop worker's final exit", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const supervisor = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let cleaned = false
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        start: () => Effect.addFinalizer(() => Effect.gen(function* () {
+          yield* Deferred.done(entered, Exit.void)
+          yield* Deferred.await(release)
+          cleaned = true
+        })),
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      yield* actor.start
+      const request = yield* Scope.provide(makeStopRequest(actor), supervisor)
+      const acknowledgement = yield* request.request
+      const reached = yield* waitForStartupLatch(entered)
+      const completion = yield* Effect.forkIn(request.completion, observers, { startImmediately: true })
+      const closing = yield* Effect.forkIn(Scope.close(supervisor, Exit.void), observers, { startImmediately: true })
+      yield* settle
+      const waited = completion.pollUnsafe() === undefined && closing.pollUnsafe() === undefined
+      yield* Deferred.done(release, Exit.void)
+      const returned = yield* eventually(Effect.sync(() =>
+        completion.pollUnsafe() !== undefined && closing.pollUnsafe() !== undefined))
+      const completionExit = completion.pollUnsafe()
+      const closeExit = closing.pollUnsafe()
+      if (returned) {
+        yield* Scope.close(owner, Exit.void)
+        yield* Scope.close(observers, Exit.void)
+      }
+
+      assert.strictEqual(acknowledgement, "accepted")
+      assert.isTrue(reached)
+      assert.isTrue(waited)
+      assert.isTrue(returned)
+      assert.isTrue(cleaned)
+      assert.isTrue(closeExit !== undefined && Exit.isSuccess(closeExit))
+      assert.isTrue(completionExit !== undefined && Exit.isSuccess(completionExit) &&
+        Exit.isFailure(completionExit.value) && Cause.hasInterrupts(completionExit.value.cause))
+    })
+  )
+})
+
 type Inc = { readonly type: "INC" }
 
 /** The count a persisted counter holds, 0 when it holds none. */
@@ -758,6 +1097,7 @@ describe("COV-1 owner close requests", () => {
       }
     }
     typeHolds<Equals<Extract<RootXStateError, RootOwnerCloseSupervisorError>, never>>(true)
+    typeHolds<Equals<Extract<RootXStateError, RootStopRequestSupervisorError>, never>>(true)
     const helperError: RootOwnerCloseSupervisorError = new Errors.OwnerCloseSupervisorError({ message: "unsafe supervisor" })
     const startError = new Errors.StartError({ message: "startup failed", actorId: "example" })
     assert.strictEqual(handleExistingError(startError), "StartError")
