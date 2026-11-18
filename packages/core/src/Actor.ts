@@ -1784,11 +1784,9 @@ const build = <
             yield* finish(true)
           }
         }
-        if (fromFinalizer && inside) {
-          const currentFiber = yield* Effect.fiberId
-          if (Option.exists(yield* Ref.get(startupFiberId), (id) => id === currentFiber)) {
-            yield* finish(true)
-          }
+        if (fromFinalizer) {
+          // Error reporting may have stopped the actor before its terminal handoff.
+          yield* finish(true)
         }
         return
       }
