@@ -1176,6 +1176,67 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] a child processes its queued event before a deferred stop during startup", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const order: Array<string> = []
+      const childRef = allocateChild()
+      const childLogic = makeActorLogic<CountSnapshot, { readonly type: "PING" }, unknown>({
+        ...counterMembers,
+        start: () => Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)),
+        transition: (snapshot, event: EventObject) => Effect.sync(() => {
+          if (event.type === "PING") {
+            order.push("ping")
+          }
+          if (event.type === "xstate.stop") {
+            order.push("stop")
+            const stopped: CountSnapshot = { ...snapshot, status: "stopped" }
+            return stopped
+          }
+          return snapshot
+        }),
+      })
+      const parentLogic = makeActorLogic<CountSnapshot, { readonly type: "HALT" }, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event: EventObject) => event.type !== "HALT"
+          ? Effect.succeed(snapshot)
+          : Effect.gen(function* () {
+            const scope = yield* ActorScope
+            yield* scope.system.relay(scope.self, childRef, { type: "PING" })
+            yield* scope.stopChild(childRef)
+            return snapshot
+          }),
+      })
+      const parent = yield* createActor(parentLogic)
+      yield* parent.start
+      const child = yield* buildChild(childRef, {
+        logic: childLogic,
+        src: childLogic,
+        id: Option.some("queued-startup-child"),
+        systemId: Option.none(),
+        input: undefined,
+        syncSnapshot: false,
+      }, parent)
+      const childStart = yield* Effect.forkChild(child.start, { startImmediately: true })
+      const reachedStartup = yield* waitForStartupLatch(entered)
+      const parentSend = yield* Effect.forkChild(parent.send({ type: "HALT" }), { startImmediately: true })
+      yield* settle
+      const parentWaited = parentSend.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      const bothReturned = yield* eventually(Effect.sync(() =>
+        childStart.pollUnsafe() !== undefined && parentSend.pollUnsafe() !== undefined))
+      yield* Fiber.interrupt(childStart)
+      yield* Fiber.interrupt(parentSend)
+      yield* parent.stop
+
+      assert.isTrue(reachedStartup)
+      assert.isTrue(parentWaited, "the parent waits for the queued event and child stop")
+      assert.isTrue(bothReturned)
+      assert.deepStrictEqual(order, ["ping", "stop"])
+    })
+  )
+
   it.effect("[COV-1] [P0] a child can re-enter its parent while the parent starts", () =>
     Effect.gen(function* () {
       const order: Array<string> = []
