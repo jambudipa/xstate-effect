@@ -3,7 +3,7 @@ title: "Verify timer registration and cancellation races"
 type: bugfix
 ticket: 1
 created: '2026-11-20'
-status: in-progress
+status: in-review
 baseline_revision: 13331d480f43e87cac71a6d9ae51154c7e4f47fa
 route: full
 route_source: auto
@@ -71,6 +71,8 @@ deferred: []
 ## Implementation Notes
 
 The source and tests exceed the oneshot route. Keep the timer changes local to the system bridge and scheduler. The parent will run the package and coverage gates after the focused implementation returns.
+
+SimulatedClock orders equal deadlines by physical clock registration. With the default Effect clock, an application dispatcher can hold one sleeping fiber while another starts. The original runtime and repaired runtime both listed the first logical record first and delivered the already armed second timer first in this case. The probe at `/tmp/effect-stop-review.DCLhZq/effect-timer-physical-order.mjs` verified that behavior in both builds. This story retains the Effect clock's existing scheduling boundary.
 
 ## Plan Change Log
 
