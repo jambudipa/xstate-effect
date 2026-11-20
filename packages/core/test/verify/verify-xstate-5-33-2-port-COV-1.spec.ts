@@ -62,7 +62,7 @@
  *   function, a cast or copied wrapper and a wrapper with a cast bound stay refused.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Chunk, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, HashMap, Inspectable, Logger, Option, Predicate, Result, Scheduler, Schema, Scope, Semaphore, Stream } from "effect"
+import { Cause, Chunk, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, HashMap, Inspectable, Logger, Metric, Option, Predicate, References, Result, Scheduler, Schema, Scope, Semaphore, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { ActorClass, allocateChild, buildChild, createSpawnFunction, restoreChild } from "../../src/Actor.js"
@@ -79,6 +79,7 @@ import {
   type EventObject,
   fromTransition,
   getInitialSnapshot,
+  raise,
   SimulatedClock,
   isActorRef,
   makeActorLogic,
@@ -11670,5 +11671,205 @@ describe("COV-1 a finiteDelay is a progress delay that fires within its bound (N
       yield* settle
       assert.deepStrictEqual(yield* scheduledDelays(actor), [250])
     })
+  )
+})
+
+describe("COV-1 optional actor diagnostics", () => {
+  it.effect("[COV-1] diagnostics measure only the root that opts in and preserve the runtime trace", () =>
+    Effect.gen(function* () {
+      const run = Effect.fnUntraced(function* (diagnostics: boolean) {
+        const clock = new SimulatedClock()
+        const events: Array<string> = []
+        const snapshots: Array<string> = []
+        const inspection: Array<unknown> = []
+        const cleanups: Array<string> = []
+        const entered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const child = makeActorLogic({
+          ...counterMembers,
+          start: () => Effect.addFinalizer(() => Effect.sync(() => { cleanups.push("worker") })),
+        })
+        const machine = createMachine({
+          initial: "running",
+          states: {
+            running: {
+              invoke: { id: "worker", src: child },
+              entry: [
+                raise({ type: "FIRST" }, { delay: 10, id: "first" }),
+                raise({ type: "SECOND" }, { delay: 10, id: "second" }),
+                raise({ type: "CANCELED" }, { delay: 20, id: "canceled" }),
+              ],
+              on: {
+                "*": {
+                  actions: ({ event }) => Effect.gen(function* () {
+                    const first = events.length === 0
+                    events.push("payload" in event ? String(event.payload) : event.type)
+                    if (first) {
+                      yield* Deferred.succeed(entered, undefined)
+                      yield* Deferred.await(release)
+                    }
+                  }),
+                },
+              },
+            },
+          },
+        })
+        const actor = yield* createActor(machine, {
+          clock,
+          id: "observed-root",
+          ...(diagnostics ? { diagnostics: true } : {}),
+          inspect: (entry) => Effect.sync(() => {
+            inspection.push([
+              entry.type,
+              entry.actorRef.id,
+              "event" in entry ? entry.event.type : undefined,
+              "snapshot" in entry ? entry.snapshot.status : undefined,
+            ])
+          }),
+        })
+        yield* actor.subscribe(({ status }) => Effect.sync(() => { snapshots.push(status) }))
+        for (const payload of ["first payload", "second payload"]) {
+          const work = { type: "WORK", payload }
+          yield* actor.send(work)
+        }
+        const starting = yield* Effect.forkScoped(actor.start, { startImmediately: true })
+        yield* Deferred.await(entered)
+        yield* TestClock.adjust("5 millis")
+        yield* Deferred.succeed(release, undefined)
+        yield* Fiber.join(starting)
+        yield* clock.increment(10)
+        const persisted = yield* actor.getPersistedSnapshot
+
+        if (diagnostics) {
+          const before = yield* Metric.snapshot
+          const other = yield* createActor(createMachine({}), { diagnostics: false })
+          const otherChild = yield* createActor(makeActorLogic(counterMembers), { parent: other, diagnostics: true })
+          yield* other.start
+          yield* otherChild.start
+          yield* otherChild.send({ type: "INC" })
+          yield* other.stop
+          assert.strictEqual((yield* otherChild.getSnapshot).status, "stopped")
+          assert.deepStrictEqual(yield* Metric.snapshot, before)
+        }
+
+        yield* actor.stop
+        yield* actor.stop
+        yield* clock.increment(10)
+        return { events, snapshots, inspection, cleanups, persisted, status: (yield* actor.getSnapshot).status }
+      })
+
+      const baseline = yield* run(false)
+      assert.deepStrictEqual(yield* Metric.snapshot, [])
+      const measured = yield* run(true)
+      assert.deepStrictEqual(measured, baseline)
+      assert.deepStrictEqual(measured.events, ["first payload", "second payload", "FIRST", "SECOND"])
+      assert.deepStrictEqual(measured.cleanups, ["worker"])
+      assert.strictEqual(measured.status, "stopped")
+
+      const metrics = yield* Metric.snapshot
+      const lifecycle = metrics.flatMap(({ id, type, attributes, state }) =>
+        type === "Counter" && id === "xstate.actor.lifecycle" && "incremental" in state
+          ? [[attributes, state.count]]
+          : [])
+      assert.deepStrictEqual(lifecycle, [
+        [{ phase: "created" }, 2],
+        [{ phase: "terminated" }, 2],
+      ])
+      const histograms = metrics.flatMap(({ id, type, attributes, state }) =>
+        type === "Histogram" && "buckets" in state ? [{ id, attributes, state }] : [])
+      const duration = histograms.find(({ id }) => id === "xstate.actor.macrostep_duration")
+      const mailbox = histograms.find(({ id }) => id === "xstate.actor.mailbox_depth")
+      const timers = histograms.find(({ id }) => id === "xstate.system.pending_timers")
+      assert.deepStrictEqual(duration?.attributes, { time_unit: "milliseconds" })
+      assert.strictEqual(duration?.state.count, 4)
+      assert.strictEqual(duration?.state.max, 5)
+      assert.deepStrictEqual(mailbox?.attributes ?? {}, {})
+      assert.strictEqual(mailbox?.state.count, 4)
+      assert.isAbove(mailbox?.state.max ?? 0, 0)
+      assert.strictEqual(mailbox?.state.min, 0)
+      assert.deepStrictEqual(timers?.attributes ?? {}, {})
+      assert.strictEqual(timers?.state.count, 6)
+      assert.strictEqual(timers?.state.max, 3)
+      assert.strictEqual(timers?.state.min, 0)
+    }).pipe(Effect.provide(Context.make(Metric.MetricRegistry, new Map()).pipe(
+      Context.add(Metric.CurrentMetricAttributes, { actorId: "caller", sessionId: "private", detail: "payload" })
+    )))
+  )
+
+  it.effect("[COV-1] diagnostics preserve the cleanup cause and terminal state if telemetry sinks defect", () =>
+    Effect.forEach([false, true], (breakRegistry) => {
+      const defect = { privateCleanupDetail: "sentinel" }
+      const reports: Array<Cause.Cause<unknown>> = []
+      const debug: Array<unknown> = []
+      const registry: Metric.MetricRegistry = new Map()
+      let registryAttempts = 0
+      if (breakRegistry) {
+        registry.get = () => {
+          registryAttempts++
+          throw new Error("metric registry defect")
+        }
+      }
+
+      return Effect.gen(function* () {
+        const clock = new SimulatedClock()
+        const machine = createMachine({ initial: "waiting", states: { waiting: { after: { 10: "ready" } }, ready: {} } })
+        const parent = yield* createActor(machine, { clock, diagnostics: true })
+        const child = yield* createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+          ...counterMembers,
+          start: () => Effect.addFinalizer(() => Effect.die(defect)),
+          transition: (snapshot) => Effect.succeed({ ...snapshot, status: "done" }),
+        }), { id: "worker", parent, diagnostics: false })
+        yield* parent.start
+        yield* child.start
+        yield* clock.increment(10)
+        yield* child.send({ type: "INC" })
+        assert.strictEqual((yield* parent.getSnapshot).value, "ready")
+        assert.deepStrictEqual((yield* Stream.runCollect(child.changes)).map(({ status }) => status), ["done"])
+        yield* parent.stop
+        assert.strictEqual((yield* parent.getSnapshot).status, "stopped")
+        assert.deepStrictEqual(reports.map(Cause.squash), [defect])
+        assert.deepStrictEqual(debug, [{
+          message: [{
+            type: "xstate.diagnostics.cleanup",
+            actorId: "worker",
+            sessionId: child.sessionId,
+            reasons: 1,
+          }],
+          reasons: [],
+          annotations: {},
+          spans: [],
+        }])
+
+        if (breakRegistry) {
+          assert.isAbove(registryAttempts, 0)
+        } else {
+          const metrics = yield* Metric.snapshot
+          const failure = metrics.find((metric) => metric.type === "Counter" && metric.id === "xstate.actor.cleanup_failures")
+          assert.deepStrictEqual(failure?.attributes ?? {}, {})
+          const state = failure?.state
+          assert.strictEqual(state && "incremental" in state ? state.count : undefined, 1)
+        }
+      }).pipe(
+        Effect.annotateLogs("cleanup", defect),
+        Effect.withLogSpan("private span"),
+        Effect.provide(Context.make(Metric.MetricRegistry, registry).pipe(
+          Context.add(References.MinimumLogLevel, "Debug")
+        )),
+        Effect.provide(Logger.layer([Logger.make((entry) => {
+          if (entry.logLevel === "Debug") {
+            debug.push({
+              message: entry.message,
+              reasons: entry.cause.reasons,
+              annotations: entry.fiber.getRef(References.CurrentLogAnnotations),
+              spans: entry.fiber.getRef(References.CurrentLogSpans),
+            })
+            throw new Error("diagnostics logger defect")
+          }
+          if (entry.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === defect)) {
+            reports.push(entry.cause)
+          }
+        })])),
+      )
+    }, { discard: true })
   )
 })

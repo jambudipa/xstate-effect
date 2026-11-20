@@ -29,6 +29,7 @@ import {
   pipe,
   PubSub,
 } from "effect"
+import * as Diagnostics from "./internal/diagnostics.js"
 import type { AnyMachineSnapshot, Snapshot } from "./Snapshot.js"
 import * as Snap from "./Snapshot.js"
 import type { EventObject } from "./Event.js"
@@ -1467,7 +1468,11 @@ const build = <
     // (upstream constructor); a child ignores its own (SD-18)
     const system: ActorSystemService = yield* Option.match(parent, {
       onNone: () =>
-        Effect.tap(makeActorSystem({ clock: options?.clock, logger: options?.logger }), (created) =>
+        Effect.tap(makeActorSystem({
+          clock: options?.clock,
+          logger: options?.logger,
+          diagnostics: options?.diagnostics,
+        }), (created) =>
           Option.match(Option.fromNullishOr(options?.inspect), {
             onNone: () => Effect.void,
             onSome: created.inspect,
@@ -1475,6 +1480,7 @@ const build = <
         ).pipe(Scope.provide(lifetime)),
       onSome: (parentRef) => Effect.succeed(parentRef._system),
     })
+    const diagnostics = Diagnostics.enabled(system)
 
     // Session id from the system; the id defaults to it (SD-9)
     const sessionId = yield* system.generateId
@@ -1829,6 +1835,7 @@ const build = <
           // Only the fiber that ran the finalizers receives the full scope cause.
           if (Exit.isFailure(cleanupExit) && !Cause.hasInterruptsOnly(cleanupExit.cause)) {
             yield* Effect.catchCause(reportUnhandledError(cleanupExit.cause), () => Effect.void)
+            if (diagnostics) yield* Diagnostics.cleanup(id, sessionId, cleanupExit.cause)
           }
           yield* Deferred.done(closed, Exit.void)
           yield* publishAfterClose
@@ -1915,6 +1922,7 @@ const build = <
             }
             yield* SubscriptionRef.set(streamItems, { snapshot, last: true })
             yield* endEmissions
+            if (diagnostics) yield* Diagnostics.terminated
             const waiting = yield* Ref.getAndSet(pendingSends, MutableHashMap.empty())
             yield* Effect.forEach(waiting, ([, done]) => Deferred.done(done, Exit.void), { discard: true })
             yield* Deferred.done(ended, Exit.void)
@@ -3225,6 +3233,14 @@ const build = <
         return true
       })
 
+    /** Selects the event probes once so the disabled loop goes straight to processing. */
+    const handleEnvelope = diagnostics
+      ? (envelope: Envelope<TEvent>) =>
+        envelope.kind === "event" && Ref.getUnsafe(processingStatus) !== Types.ProcessingStatus.Stopped
+          ? Diagnostics.macrostep(Math.max(0, Queue.sizeUnsafe(mailbox)), processEnvelope(envelope))
+          : processEnvelope(envelope)
+      : processEnvelope
+
     /**
      * The actor's processing fiber (D12): one event at a time, in mailbox order. Each event's
      * processing is uninterruptible, so a stop lets the macrostep in progress commit. However
@@ -3235,7 +3251,7 @@ const build = <
       while (true) {
         // A shut-down mailbox interrupts the take
         const envelope = yield* Queue.take(mailbox)
-        const goesOn = yield* Effect.uninterruptible(processEnvelope(envelope))
+        const goesOn = yield* Effect.uninterruptible(handleEnvelope(envelope))
         if (envelope.kind !== "barrier") {
           yield* Ref.update(processedEntries, (count) => count + 1)
         }
@@ -3272,6 +3288,7 @@ const build = <
     // A running, active actor ends with status `stopped`. After an explicit stop it does nothing.
     yield* Scope.addFinalizer(lifetime, Effect.andThen(Ref.set(released, true), stopActor(true)))
     yield* Ref.set(stopFinalizerInstalled, true)
+    if (diagnostics) yield* Diagnostics.created
 
     return actor
     }), (exit) => Exit.isFailure(exit) ? constructionCleanup : Effect.void)

@@ -17,6 +17,9 @@ does not belong here.
 - `outbox.ts`: how a plain user callback (`emit`, `sendBack`, an observer) delivers into a
   running actor, in the actor's scope.
 - `reportError.ts`: how an error that nothing handles is reported through the logger (SD-21).
+- `diagnostics.ts`: the system opt-in marker and the private probes for Effect metrics and
+  cleanup summaries. The marker uses a registered symbol so matching package copies can
+  read the setting. These measurements extend the Effect port.
 - `anyEventObject.ts`: every `any` in `src`.
 - `stopTarget.ts`: the target a `stopChild` definition was written with, kept on the
   definition under a registered symbol for the structural settlement proof, so it survives a
@@ -78,12 +81,13 @@ does not belong here.
   `Context.Reference`), so it never leaks from one actor to another.
 - Each helper names the upstream source it reproduces (a file at xstate@5.33.2). Keep that
   reference current when you change the helper. `agentBrand.ts` says instead that it has none.
-- Four facts are exceptions to per-object state in a `WeakMap`. The agent brand marker is an
+- A few markers use properties in place of per-object state in a `WeakMap`. The agent brand marker is an
   own, non-enumerable property on the logic and on its `transition` function, so a spread copy
   of the logic still carries it. An action's stop target and delay are own, non-enumerable
   properties under registered symbols, so a second copy of the library reads them. An actor's
   lifetime is also an own, non-enumerable property under a registered symbol. It lets another
-  copy compare scope ownership; it is not a security boundary.
+  copy compare scope ownership; it is not a security boundary. The system diagnostics setting
+  is an immutable, non-enumerable property under a registered symbol.
 
 ## Known limits (found by a consumer, 0.4.1)
 

@@ -13,10 +13,11 @@
  * sure to fire only a wrapper it recorded, never a copy of one.
  */
 import { assert, describe, it, vi } from "@effect/vitest"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Logger, Option, Scope } from "effect"
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Logger, Metric, Option, Scope } from "effect"
 import { makeActorSystem } from "../../src/ActorSystem.js"
 import { ActorLifetimeKey, CapturedClosingActors, ClosingActors, OwnerCloseSupervisor } from "../../src/internal/actorOwnership.js"
 import { canRegister, DrainKey, hasDrain, hasSettle, RegistrationAllowedKey, SettleKey } from "../../src/internal/delivery.js"
+import * as Diagnostics from "../../src/internal/diagnostics.js"
 import * as Outbox from "../../src/internal/outbox.js"
 import type { ActorLogic, AnyActorLogic, AnyLogicSlot } from "../../src/ActorLogic.js"
 import { raise } from "../../src/actions/raise.js"
@@ -367,8 +368,9 @@ const secondCopy = Effect.promise(() => {
     import("../../src/internal/actionDelay.js"),
     import("../../src/internal/stopTarget.js"),
     import("../../src/internal/actorOwnership.js"),
-  ]).then(([root, settlement, agents, actionDelay, stopTarget, actorOwnership]) =>
-    ({ root, settlement, agents, actionDelay, stopTarget, actorOwnership }))
+    import("../../src/internal/diagnostics.js"),
+  ]).then(([root, settlement, agents, actionDelay, stopTarget, actorOwnership, diagnostics]) =>
+    ({ root, settlement, agents, actionDelay, stopTarget, actorOwnership, diagnostics }))
 })
 
 describe("COV-4 two copies of the library in one program", () => {
@@ -550,4 +552,65 @@ describe("COV-4 the finiteDelay registry clamps a result and counts only a recor
       assert.isFalse(isFiniteDelay(delay), String(delay))
     }
   })
+})
+
+describe("COV-4 optional diagnostics helpers", () => {
+  it.effect("[COV-4] a matching package copy reads the immutable system setting", () =>
+    Effect.gen(function* () {
+      const enabled = yield* makeActorSystem({ diagnostics: true })
+      const disabled = yield* makeActorSystem()
+      const { diagnostics } = yield* secondCopy
+      const marker = Symbol.for("@jambudipa/xstate-effect/diagnostics")
+
+      assert.isTrue(diagnostics.enabled(enabled))
+      assert.isFalse(diagnostics.enabled(disabled))
+      assert.deepStrictEqual(Object.getOwnPropertyDescriptor(enabled, marker), {
+        value: true,
+        enumerable: false,
+        writable: false,
+        configurable: false,
+      })
+      assert.isFalse(diagnostics.enabled({ ...enabled }))
+    })
+  )
+
+  it.effect("[COV-4] a defective timing sample preserves one execution and the macrostep's own failure", () =>
+    Effect.forEach([1, 2], (failOnRead) => {
+      const metricClockDefect = new Error("timing clock defect")
+      let reads = 0
+      let runs = 0
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => 0,
+        currentTimeMillis: Effect.succeed(0),
+        currentTimeNanosUnsafe: () => 0n,
+        currentTimeNanos: Effect.succeed(0n),
+        monotonicTimeNanosUnsafe: () => {
+          reads++
+          if (reads === failOnRead) throw metricClockDefect
+          return 0n
+        },
+        monotonicTimeNanos: Effect.succeed(0n),
+        sleep: () => Effect.void,
+      }
+      const work = Effect.sync(() => ++runs)
+
+      return Effect.gen(function* () {
+        assert.strictEqual(yield* Diagnostics.macrostep(4, work), 1)
+        assert.strictEqual(reads, 2)
+        assert.strictEqual(runs, 1)
+        const metrics = yield* Metric.snapshot
+        assert.deepStrictEqual(metrics.map((metric) => metric.id), ["xstate.actor.mailbox_depth"])
+
+        reads = 0
+        const failure = Effect.andThen(work, Effect.fail("original macrostep failure"))
+        const exit = yield* Effect.exit(Diagnostics.macrostep(0, failure))
+        assert.deepStrictEqual(exit, Exit.fail("original macrostep failure"))
+        assert.strictEqual(reads, 1, "a failed operation takes no end timestamp")
+        assert.strictEqual(runs, 2)
+        assert.deepStrictEqual(yield* Metric.snapshot, metrics)
+      }).pipe(Effect.provide(Context.make(Clock.Clock, clock).pipe(
+        Context.add(Metric.MetricRegistry, new Map())
+      )))
+    }, { discard: true })
+  )
 })
