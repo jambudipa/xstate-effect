@@ -3,7 +3,7 @@ title: "Verify timer registration and cancellation races"
 type: bugfix
 ticket: 1
 created: '2026-11-20'
-status: in-review
+status: done
 baseline_revision: 13331d480f43e87cac71a6d9ae51154c7e4f47fa
 route: full
 route_source: auto
@@ -92,6 +92,11 @@ SimulatedClock orders equal deadlines by physical clock registration. With the d
   - `[high]` `[patch]` A callback from a failed replacement can erase the restored timer. The probe observed `[FIRST]` after rollback and an empty record after invoking the failed callback. Ignore callbacks whose setup has already failed.
   - `[low]` `[patch]` The ownership test can leave a detached scope open on assertion failure. Fork its owner from the outer test scope.
 
+### 2026-11-20 — Follow-up review
+
+- verdicts: 0 findings — high 0, medium 0, low 0, false 0, maybe-false 0
+- The review checked native registration, default cancellation handoff, failed callbacks and scope ownership.
+
 ## Verification
 
 Run from `packages/core`:
@@ -115,6 +120,17 @@ Effect 4.0.0 compiled with `./node_modules/.bin/tsc -p tsconfig.build.json` in `
 - `node --input-type=module < /tmp/effect-stop-review.DCLhZq/timer-registration-cancel.mjs` returned `{"pending":[],"delivered":1,"cleared":false}`.
 - `node --input-type=module < /tmp/effect-alignment-review-probes/creator-scheduler-timer.mjs` returned `{"closed":true,"started":"Success","timerInstalled":true,"events":1,"close":"Success"}`.
 - `node --input-type=module < scripts/probe-termination-peer-floor.mjs` reported `Termination peer probe passed`. The 4.0.0 run read the script from the 4.1.4 package.
+
+### Final results
+
+- The repaired COV-1 and clock suites passed 275 tests. The upstream subset passed 51 tests.
+- Both Effect versions passed the four initial probes and the two review probes. `timer-handle-gaps.mjs` verified actual handle cancellation and consistent SimulatedClock order. On 4.0.0, the controlled dispatcher yielded once because its one-operation budget livelocks. `failed-timer-callback.mjs` verified the older record and original defect survive a failed replacement callback.
+- At `99d9cdcdc32f94ee57537fccf5367cd4c0885a92`, `pnpm check` passed diagnostics, typecheck, build, all settlement proofs and 14 bin tests. The documentation audit found zero gaps.
+- `pnpm test:coverage --maxWorkers=2` passed 4,062 tests in 160 files. Lines reached 98.41% and branches reached 95.40%.
+
+## Auto Run Result
+
+The scheduler registers the logical event before delivery and publishes the native clock handle with the registration. It rolls back failed attempts without reviving a stale entry. The clock bridge keeps its own scheduler and its captured services. The review preserved the synchronous prefix, cancellation behavior and duplicate-ID rules. The root owns clock work and the default Effect clock retains its existing dispatcher behavior.
 
 ### First review repair verification on 2026-11-20
 

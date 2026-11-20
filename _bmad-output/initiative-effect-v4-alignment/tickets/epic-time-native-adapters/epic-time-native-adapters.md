@@ -1,6 +1,7 @@
 ---
 type: epic
 title: Time and native adapters
+status: in-progress
 parent: initiative-effect-v4-alignment
 covers: ["R27", "R28", "R29", "R30", "R31", "R36", "R37"]
 sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md]
@@ -57,9 +58,9 @@ The package behavior and its checks meet the owned initiative requirements witho
 
 | Requirement | Outcome | Evidence and verification |
 | --- | --- | --- |
-| R27 | Pending | Pending |
-| R28 | Pending | Pending |
-| R29 | Pending | Pending |
+| R27 | Applied | Commit `55e212f6` gives system clock callbacks their own scheduler. The creator-scheduler probe passed on both Effect versions, and P4, P11, P11b and P11c preserved time, restore and delivery order. |
+| R28 | Applied | Commits `c6fc4398` and `2d8cf5ea` verify early fire, early and late cancel, source stop, failed setup and callback ownership. The [timer plan](tickets/story-verify-timer-registration-and-cancellation-races-plan.md) records both peer checks. |
+| R29 | Retained | A4 and the COV-1 timer cases verify duplicate delivery, latest cancellation before either callback and shared-key deletion. The [timer plan](tickets/story-verify-timer-registration-and-cancellation-races-plan.md) records the checked compatibility boundary. |
 | R30 | Pending | Preliminary retry and cancellation evidence recorded below; the statechart review remains pending. |
 | R31 | Pending | Preliminary `waitFor` peer checks recorded below; deadline arbitration remains pending. |
 | R36 | Pending | A direct `tryPromise` signal candidate was rejected below; the full adapter review remains pending. |
