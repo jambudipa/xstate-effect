@@ -74,6 +74,14 @@ deferred: []
 
 The ATDD preflight targets app stacks. The package uses Vitest and the existing COV specs. Use these specs for red-phase coverage.
 
+Planning checks from the startup baseline:
+
+- `StreamItem.last` already ends `changes` and suppresses a repeated final snapshot by identity. Preserve ordinary updates from custom logic that returns a `stopped` snapshot while the actor continues to process.
+- A never-started actor may hold a restored error. Release its error readers without adding a parent event for an unstarted child.
+- Retain the COV-1 child startup assertions for interrupted error inspection and exactly-once parent delivery. Commit the pending outcome before inspection and keep the parent mailbox delivery after cleanup. The inspection announces the relay and can run earlier.
+- Preserve the COV-1 emissions distinction between owner-first close and explicit stop. The noncyclic held-child probe shows that ending emissions early on every owner overlap would change the explicit-stop contract.
+- The existing `child-stop-waits-parent.mjs` probe passed on the development baseline. Turn it into a permanent order assertion and change that path only if a regression or another interleaving needs a repair.
+
 ## Plan Change Log
 
 2026-11-20 — The owner resolved the initial-done timing. The BMad CLI cleared the block. The story and architecture record the explicit policy for cyclic stream consumers.
