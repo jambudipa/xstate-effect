@@ -532,7 +532,7 @@ describe("COV-2 actor logic creators (src/actors)", () => {
         Effect.gen(function* () {
           order.push("listener")
           yield* Deferred.succeed(accepted, yield* closeRequest.request)
-          yield* Effect.never
+          return yield* Effect.never
         }).pipe(
           Effect.onInterrupt(() => Effect.gen(function* () {
             yield* Deferred.succeed(cleanupStarted, undefined)
