@@ -7,7 +7,7 @@ paradigm: scoped actor model
 scope: Published core actor lifecycles, delivery, adapters, services and verification
 status: final
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-11-20
 binds: [R1-R48]
 sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md, packages/core/docs/reference/effect-v4-feature-alignment.md, packages/core/docs/explanation/differences-from-xstate.md, packages/core/package.json]
 ---
@@ -48,6 +48,8 @@ flowchart TD
 - **Binds:** actor stop, completion, error, scope closure and child stop.
 - **Prevents:** cleanup defects stranding readers, sends or parents, or replacing the original actor error.
 - **Rule:** Claim termination once. Complete cleanup before terminal publication and waiter release, including when cleanup defects. Report the full cleanup cause through the existing Effect error-reporting boundary even when optional diagnostics are disabled. Isolate reporter defects so they cannot prevent signals. Streams and parent notification observe the same terminal outcome. External stop waits for cleanup and termination; finalizer re-entry must not await itself.
+- **Initial done snapshot:** A reader of `changes` can see an actor's initial done snapshot before cleanup, even before startup. Only actor-driven completion of that stream waits for cleanup. The owner selected this timing on 20 November 2026 in the [handover](../handover.md).
+- **Stream waits in finalizers:** A finalizer must return independently of stream termination when that termination waits for the finalizer. Read the needed snapshot directly, or collect the needed events outside that cleanup dependency. Keep the same cleanup barrier for external readers.
 
 ### AD-4 — Macrostep and child order [ADOPTED]
 

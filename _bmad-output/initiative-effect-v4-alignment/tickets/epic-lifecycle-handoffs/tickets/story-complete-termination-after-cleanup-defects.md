@@ -53,7 +53,7 @@ Terminal readers, sends and parent stop complete after cleanup, including defect
    **Given** stop, child termination and owner-scope closure overlap
    **When** cleanup completes or defects
    **Then** terminal publication and waiter release complete once
-   **And** no caller observes terminal notification before cleanup finishes.
+   **And** no caller observes terminal notification before cleanup finishes, with the initial snapshot exception in criterion 9.
 
 7. **Finalizer re-entry** (R13)
    **Given** a finalizer is running during actor termination
@@ -66,6 +66,19 @@ Terminal readers, sends and parent stop complete after cleanup, including defect
    **When** the cleanup reporter defects while reporting that cause
    **Then** terminal publication and waiter release still complete
    **And** the original actor error remains observable.
+
+9. **Initially done actors** (R13)
+   **Given** an actor has a done snapshot at creation
+   **When** a reader starts consuming `changes`, including before actor startup
+   **Then** it receives the current done snapshot immediately
+   **And** the actor completes the stream only after cleanup finishes, including when a finalizer defects
+   **And** the actor sends that snapshot once to each reader.
+
+10. **Stream waits during cleanup** (R13)
+    **Given** a finalizer needs state or event information from an actor whose stream termination depends on that finalizer
+    **When** it reads the current snapshot or uses a collector independent of its cleanup
+    **Then** it can finish without waiting for actor-driven stream termination
+    **And** ordinary external readers still wait for cleanup to finish.
 
 Verify: From `packages/core`, run `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts` and `CI=true pnpm exec vitest run --config vitest.upstream.config.ts test/upstream/actor.test.ts test/upstream/invoke.test.ts test/upstream/spawnChild.test.ts test/upstream/errors.test.ts test/upstream/emit.test.ts`. Run `pnpm typecheck`. Use latches for cleanup, concurrent stops and the parent-child cycle. The isolated peer-floor check below builds the current source with Effect 4.0.0 and runs the committed termination probe. It must exit successfully without changing the repository lockfile.
 
@@ -99,6 +112,7 @@ ln -s deps/node_modules "$alignment_floor_dir/node_modules"
 
 - Risk: High, because a cleanup defect or stop cycle can strand callers and hide the actor's terminal result.
 - Extra check: Preserve the full cleanup cause when multiple finalizers defect and an actor error already exists.
+- Decision: 2026-11-20 — The owner selected option 2 in the [handover](../../../handover.md). Consumer cancellation and `Stream.take` can end a read independently. A stream can remain open if cleanup never starts.
 - Build and commit `packages/core/scripts/probe-termination-peer-floor.mjs` as part of this story. It exits nonzero if defective cleanup strands a caller or replaces the actor's original error.
 - Decision: 2026-11-18 — Include the two pre-existing findings from the startup review: a second external stop returns before cleanup, and a child stop can wait on its parent while the parent waits on the child.
-- Startup review deferral: After startup completes, start an external stop. Let a child finalizer begin draining its parent's `emissions`, then close the owner. On the baseline, the child finalizer, stop and owner close remain pending. On the startup branch, the finalizer and stop remain pending while the owner close returns. Preserve the baseline emissions timing when a held child finalizer does not drain the stream. Resolve the cycle and the early owner return under the overlapping termination requirements in this story.
+- Startup review deferral: An external stop can wait for a child finalizer while that finalizer waits for the parent's `emissions` to end. Apply the stream-wait policy in criterion 10 to break that application dependency. Verify that a concurrent owner close waits for the same held cleanup, with normal emissions timing.
