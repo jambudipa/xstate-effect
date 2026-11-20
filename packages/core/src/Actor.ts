@@ -275,7 +275,8 @@ export interface Actor<
    * `stopped` (a machine stops its children and keeps none in `children`), transition logic
    * gives what its reducer returns for the event and stays `active`. Then its scheduled events
    * are cancelled and its scope closes (its finalizers run once). Concurrent external stops
-   * await the same termination. A finalizer can request its actor's stop during that closure.
+   * await the same termination. A sequential finalizer can call its actor's stop directly.
+   * A parallel finalizer can await acceptance from a supervised `makeStopRequest`.
    * A not-started actor keeps its snapshot and never starts (upstream). Closing the scope that
    * owns the actor stops it too, but its logic never takes the stop event (upstream has no such
    * scope): a running, active actor ends with status `stopped`. Only a root actor stops this
@@ -838,6 +839,20 @@ interface StartupWait {
  */
 const startupWaits = Ref.makeUnsafe<ReadonlyArray<StartupWait>>([])
 
+/** Active lifetime closures, keyed by the actual fiber so captured context cannot replace them. */
+const closingScopes = Ref.makeUnsafe(HashMap.empty<number, ReadonlyArray<Scope.Scope>>())
+
+/** The scopes this fiber is actively closing, including enclosing calls on the same fiber. */
+const scopesClosingOn = (fiber: number): ReadonlyArray<Scope.Scope> =>
+  Option.getOrElse(HashMap.get(Ref.getUnsafe(closingScopes), fiber), () => [])
+
+/** Checks scope ownership through nested actor lifetimes and their enclosing scopes. */
+const scopeIsWithin = (scope: Scope.Scope, owner: Scope.Scope): boolean => {
+  let ancestor: Scope.Scope | undefined = scope
+  while (ancestor !== undefined && ancestor !== owner) ancestor = ancestor.parent
+  return ancestor === owner
+}
+
 /** Shares wait edges between separate copies without sharing a module-local graph. */
 const StartupWaitsKey: unique symbol = Symbol.for("@jambudipa/xstate-effect/Actor/startupWaits")
 
@@ -1336,8 +1351,6 @@ const build = <
       readonly transition: Deferred.Deferred<Exit.Exit<void>>
       readonly ready: Deferred.Deferred<void>
     }>>(Option.none())
-    // Scope finalizers can restore captured services, so track the closing fibers per actor.
-    const closingFibers = yield* Ref.make<ReadonlyArray<number>>([])
     // Done once the lifetime closer has collected every finalizer's exit.
     const closed = yield* Deferred.make<void>()
     // A closed owner cannot await a stop finalizer that creation has not installed yet.
@@ -1374,7 +1387,7 @@ const build = <
     })
     yield* Scope.addFinalizer(lifetime, Effect.gen(function* () {
       const closingFiber = yield* Effect.fiberId
-      if (!Ref.getUnsafe(closingFibers).includes(closingFiber)) {
+      if (!scopesClosingOn(closingFiber).includes(lifetime)) {
         // Construction can race owner closure before it installs the actor's closer.
         yield* Deferred.done(closed, Exit.void)
       }
@@ -1742,13 +1755,8 @@ const build = <
       Effect.gen(function* () {
         const fiber = yield* Effect.fiberId
         const closer = yield* OwnerCloseSupervisor
-        const workerOwned = Option.exists(closer, (worker) => {
-          if (worker.fiber !== fiber) return false
-          let scope = worker.scope
-          while (scope !== lifetime && scope.parent !== undefined) scope = scope.parent
-          return scope === lifetime
-        })
-        const reentrant = workerOwned || (yield* Ref.get(closingFibers)).includes(fiber) ||
+        const workerOwned = Option.exists(closer, (worker) => worker.fiber === fiber && scopeIsWithin(worker.scope, lifetime))
+        const reentrant = workerOwned || scopesClosingOn(fiber).includes(lifetime) ||
           Option.exists(yield* Ref.get(startupFiberId), (id) => id === fiber) ||
           Option.exists(yield* Ref.get(stopTransitionFiberId), (id) => id === fiber)
         const stopInstalled = yield* Ref.get(stopFinalizerInstalled)
@@ -1775,7 +1783,11 @@ const build = <
           return
         }
 
-        yield* Ref.update(closingFibers, (fibers) => [...fibers, fiber])
+        const previousClosures = yield* Ref.modify(closingScopes, (scopes) => {
+          const previous = HashMap.get(scopes, fiber)
+          const stack = Option.getOrElse(previous, () => [])
+          return [previous, HashMap.set(scopes, fiber, [...stack, lifetime])] as const
+        })
         const interrupt = Effect.gen(function* () {
           const startupHandle = yield* Ref.get(startupFiber)
           if (Option.isSome(startupHandle) && startupHandle.value.id !== fiber &&
@@ -1803,7 +1815,12 @@ const build = <
           }
         })).pipe(
           Effect.updateService(ClosingActors, (closing) => [...closing, actor]),
-          Effect.ensuring(Ref.update(closingFibers, (fibers) => fibers.filter((id) => id !== fiber)))
+          Effect.ensuring(Ref.update(closingScopes, (scopes) =>
+            Option.match(previousClosures, {
+              onNone: () => HashMap.remove(scopes, fiber),
+              onSome: (previous) => HashMap.set(scopes, fiber, previous),
+            })
+          ))
         )
       }).pipe(Effect.uninterruptible)
 
@@ -2126,10 +2143,10 @@ const build = <
      * A not-started actor keeps its snapshot and never runs its initial actions.
      */
     const stopActor = (fromFinalizer: boolean, claimed?: ProcessingStatus): Effect.Effect<void> => Effect.gen(function* () {
-      const closers = Ref.getUnsafe(closingFibers)
       const adapterFiber = Ref.getUnsafe(terminalAdapterFiberId)
       const caller = yield* Effect.fiberId
-      if (!fromFinalizer && (closers.includes(caller) || Option.exists(adapterFiber, (id) => id === caller))) {
+      const closures = scopesClosingOn(caller)
+      if (!fromFinalizer && (closures.includes(lifetime) || Option.exists(adapterFiber, (id) => id === caller))) {
         // A closing or terminal callback fiber cannot wait for its own completion.
         return
       }
@@ -2149,18 +2166,13 @@ const build = <
         } else {
           // A fork can inherit the actor marker while remaining independent of cleanup.
           const ownedWorker = ownsWorker(caller) || callers.some((ref) =>
-            Option.exists(internalsOf(ref), (child) => {
-              if (!child.ownsWorker(caller)) return false
-              // Owner closure can join a descendant before any queued stop creates a wait edge.
-              let scope: Scope.Scope | undefined = child.lifetime
-              while (scope !== undefined && scope !== lifetime) scope = scope.parent
-              return scope === lifetime
-            })
+            Option.exists(internalsOf(ref), (child) => child.ownsWorker(caller) && scopeIsWithin(child.lifetime, lifetime))
           )
+          const closingChild = closures.some((scope) => scopeIsWithin(scope, lifetime))
           const waitingOnCaller = startupWouldCycle(
             Ref.getUnsafe(startupWaits), callers.filter((ref) => ref !== actor), actor
           )
-          if (ownedWorker || waitingOnCaller) return
+          if (ownedWorker || closingChild || waitingOnCaller) return
 
           if (!(yield* Deferred.isDone(startup))) {
             yield* Deferred.done(stopping, Exit.void)
@@ -2277,8 +2289,7 @@ const build = <
             const starting = status === Types.ProcessingStatus.NotStarted && lifetime.state._tag !== "Closed"
             return [[starting, pending] as const, starting ? Types.ProcessingStatus.Running : status] as const
           })
-          const closers = Ref.getUnsafe(closingFibers)
-          if (!starting && closers.length > 0 && closers.includes(yield* Effect.fiberId)) {
+          if (!starting && scopesClosingOn(yield* Effect.fiberId).includes(lifetime)) {
             // Captured finalizer services can omit this actor's current closing marker.
             return
           }
@@ -2826,7 +2837,7 @@ const build = <
       revokeRegistration: Ref.set(registrationAllowed, false),
       stop,
       stopAfterQueued: Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
-        if (Ref.getUnsafe(closingFibers).includes(yield* Effect.fiberId)) {
+        if (scopesClosingOn(yield* Effect.fiberId).includes(lifetime)) {
           return yield* stop
         }
         const claimed = yield* Ref.modify(processingStatus, (status) => {
