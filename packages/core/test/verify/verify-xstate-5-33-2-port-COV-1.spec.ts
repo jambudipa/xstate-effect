@@ -1276,13 +1276,13 @@ describe("COV-1 terminal publication", () => {
   )
 
   it.effect("[COV-1] [P0] a child cleanup fiber can stop its waiting parent with captured context", () =>
-    Effect.gen(function* () {
+    Effect.forEach([true, false], (overlapping) => Effect.gen(function* () {
       const owner = yield* Scope.make()
       const callers = yield* Scope.make()
       const entered = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
       const independent = yield* Deferred.make<Fiber.Fiber<void>>()
-      const reenter = yield* Deferred.make<void>()
+      const releaseCleanup = yield* Deferred.make<void>()
       const returned = yield* Deferred.make<void>()
       let stopParent = Effect.void
       const child = makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
@@ -1291,42 +1291,51 @@ describe("COV-1 terminal publication", () => {
           yield* Effect.addFinalizer(() => Effect.gen(function* () {
             yield* Deferred.succeed(entered, undefined)
             yield* Deferred.await(release)
-            yield* Deferred.succeed(independent, yield* Effect.forkIn(stopParent, callers, { startImmediately: true }))
-            yield* Deferred.await(reenter)
             yield* stopParent
             yield* Deferred.succeed(returned, undefined)
+            if (overlapping) {
+              yield* Deferred.succeed(independent, yield* Effect.forkIn(stopParent, callers, { startImmediately: true }))
+            }
+            yield* Deferred.await(releaseCleanup)
           }))
           return { ...active(), count: 0 }
         }),
         transition: (snapshot, event: EventObject) =>
           Effect.succeed(event.type === "INC" ? { ...snapshot, status: "done" } : snapshot),
       })
-      const parent = yield* Scope.provide(createActor(createMachine({
-        initial: "idle",
-        states: {
-          idle: { on: { OPEN: "running" } },
-          running: { invoke: { id: "child", src: child } },
-        },
-      })), owner)
+      const machine = overlapping
+        ? createMachine({
+          initial: "idle",
+          states: {
+            idle: { on: { OPEN: "running" } },
+            running: { invoke: { id: "child", src: child } },
+          },
+        })
+        : createMachine({ invoke: { id: "child", src: child } })
+      const parent = yield* Scope.provide(createActor(machine), owner)
       stopParent = parent.stop
       yield* parent.start
-      yield* parent.send({ type: "OPEN" })
+      if (overlapping) yield* parent.send({ type: "OPEN" })
       const reference = (yield* parent.getSnapshot).children.child
       if (reference === undefined) return yield* Effect.die("child actor is unavailable")
       yield* reference.sendUntyped({ type: "INC" })
       const cleaning = yield* waitForStartupLatch(entered)
-      const stopping = yield* Effect.forkIn(parent.stop, callers, { startImmediately: true })
+      const stopping = overlapping
+        ? yield* Effect.forkIn(parent.stop, callers, { startImmediately: true })
+        : undefined
       yield* settle
-      const waited = stopping.pollUnsafe() === undefined
+      const waited = stopping?.pollUnsafe() === undefined
       yield* Deferred.succeed(release, undefined)
-      const forked = yield* eventually(Deferred.isDone(independent))
-      assert.isTrue(forked)
-      const otherStop = yield* Deferred.await(independent)
+      const reentered = yield* eventually(Deferred.isDone(returned))
+      const forked = overlapping && (yield* eventually(Deferred.isDone(independent)))
+      const otherStop = forked
+        ? yield* Deferred.await(independent)
+        : yield* Effect.forkIn(parent.stop, callers, { startImmediately: true })
       yield* settle
       const independentWaited = otherStop.pollUnsafe() === undefined
-      yield* Deferred.succeed(reenter, undefined)
+      yield* Deferred.succeed(releaseCleanup, undefined)
       const completed = yield* eventually(Effect.sync(() =>
-        stopping.pollUnsafe() !== undefined && otherStop.pollUnsafe() !== undefined))
+        (stopping === undefined || stopping.pollUnsafe() !== undefined) && otherStop.pollUnsafe() !== undefined))
       if (completed) {
         yield* Scope.close(owner, Exit.void)
         yield* Scope.close(callers, Exit.void)
@@ -1334,10 +1343,12 @@ describe("COV-1 terminal publication", () => {
 
       assert.isTrue(cleaning)
       assert.isTrue(waited)
+      assert.isTrue(reentered, overlapping ? "the child re-enters parent stop" : "the child requests parent stop first")
+      assert.isTrue(!overlapping || forked, "the finalizer starts the independent fork")
       assert.isTrue(independentWaited, "the independent fork still waits for cleanup")
-      assert.isTrue(yield* Deferred.isDone(returned), "the cleanup fiber returns from parent stop")
       assert.isTrue(completed)
-    })
+      assert.strictEqual((yield* parent.getSnapshot).status, "stopped")
+    }), { discard: true })
   )
 
   it.effect("[COV-1] [P0] a parallel resource finalizer requests stop under an independent supervisor", () =>

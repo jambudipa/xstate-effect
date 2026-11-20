@@ -2156,8 +2156,9 @@ const build = <
         return
       }
       const callers = yield* ProcessingActors
-      // A startup awaited by this actor must not wait for this actor's stop.
-      const inside = callers.includes(actor) || startupWouldCycle(yield* Ref.get(startupWaits), callers, actor)
+      // A child closer and an awaited startup both need to return before this actor finishes.
+      const closingChild = !fromFinalizer && closures.some((scope) => scopeIsWithin(scope, lifetime))
+      const inside = closingChild || callers.includes(actor) || startupWouldCycle(yield* Ref.get(startupWaits), callers, actor)
       const previous = yield* Ref.modify(processingStatus, (status) =>
         !fromFinalizer && lifetime.state._tag === "Closed"
           ? [Types.ProcessingStatus.Stopped, status] as const
@@ -2173,7 +2174,6 @@ const build = <
           const ownedWorker = ownsWorker(caller) || callers.some((ref) =>
             Option.exists(internalsOf(ref), (child) => child.ownsWorker(caller) && scopeIsWithin(child.lifetime, lifetime))
           )
-          const closingChild = closures.some((scope) => scopeIsWithin(scope, lifetime))
           const waitingOnCaller = startupWouldCycle(
             Ref.getUnsafe(startupWaits), callers.filter((ref) => ref !== actor), actor
           )
