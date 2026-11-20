@@ -366,9 +366,10 @@ interrupts the timers.
 |---|---|---|
 | `clock` | `ActorSystem.Clock` | The clock every delayed event of the system starts on. Default: the Effect clock. |
 | `logger` | `(...args: ReadonlyArray<unknown>) => void` | The function every `log` action of the system calls, unless its actor has its own. Errors that nothing handles do not reach it. Default: Effect logging. |
+| `diagnostics` | `boolean` | Captures the Effect metric registry and records pending timer counts for this system. Default: `false`. See [optional diagnostics](./create-actor.md#optional-diagnostics). |
 
-Each root actor creates its own system in this way, with its `clock` and `logger` options. A
-system that `makeActorSystem` creates has no actors, and `createActor` does not use it.
+Each root actor creates a separate system with its `clock`, `logger` and `diagnostics` options.
+A direct call to `makeActorSystem` creates a standalone system.
 
 ```ts
 import { Effect } from "effect"
