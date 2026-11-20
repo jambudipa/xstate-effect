@@ -86,7 +86,7 @@ flowchart TD
 
 - **Binds:** logging, inspection, metrics, queue pressure and latency.
 - **Prevents:** changed execution semantics, high-cardinality metrics and payload disclosure by default.
-- **Rule:** Preserve XState inspection. Make Effect diagnostics optional and behavior-preserving. Use low-cardinality metric labels and omit event, context and agent payloads by default. Optional diagnostics must not add a required Effect service or change behavior when disabled. One diagnostics story chooses the shared activation boundary before optional instrumentation is added; record any proposed public contract change first. Measure queue pressure and stop latency before choosing performance changes.
+- **Rule:** Preserve XState inspection. Make Effect diagnostics optional and behavior-preserving. Use low-cardinality metric labels and omit event, context and agent payloads by default. Optional diagnostics must not add a required Effect service or change behavior when disabled. A root opts in through its actor options and captures the metric registry for its own system. Children use that system setting. Record any proposed public contract change first. Measure queue pressure and stop latency before choosing performance changes.
 
 ### AD-10 — Verification [ADOPTED]
 
@@ -94,16 +94,16 @@ flowchart TD
 - **Prevents:** a focused test standing in for the full compatibility and settlement gates.
 - **Rule:** Put regressions in the existing coverage spec for each changed source folder. Control interleavings with clocks and latches. Run relevant XState conformance checks, isolated peer-floor checks, `pnpm check` and `pnpm test:coverage` before completion.
 
-### AD-11 — Opt-in startup cleanup order [PROPOSED]
+### AD-11 — Opt-in startup cleanup order [ADOPTED]
 
 - **Binds:** custom actor logic and actor startup termination.
 - **Reason:** A startup interruption finalizer can depend on an actor-scope resource finalizer. Effect does not reveal whether an external release will arrive, so the actor cannot infer when to change the order safely.
-- **Proposed contract:** Add an optional resource-first policy to actor logic. The default retains the existing startup-finalizer, stop-transition and resource-finalizer order. Logic that opts in can close actor resources before startup interruption cleanup finishes. External waiters still wait for both. The option must work for spawned and invoked actors, preserve existing APIs by default, and retain scope ownership and failure reporting.
+- **Rule:** Custom logic selects `startupCleanupOrder: "resource-first"` when actor resources must release before startup interruption cleanup finishes. The default runs startup interruption cleanup, the stop transition and resource finalizers in that order. External waiters wait for both cleanup paths. The policy applies to direct, spawned and invoked actors.
 - **Transition boundary:** An opted-in stop transition must tolerate its actor resources closing while it runs. This allows resource cleanup to unblock startup cleanup that the transition awaits. The actor still completes any earlier macrostep before the stop transition.
 - **Self-interruption boundary:** A self-interruption handler that waits for resource cleanup must close a closeable child resource scope before it waits. The provided actor scope is not itself publicly closeable. The actor cannot observe the dependency through the supported Effect API while the handler is pending.
 - **Source:** The user directed, "Full fidelity. do whatever is best for the cleanest architecture," after the cleanup trade-off was presented. This is an additive public API change; the startup plan records the tests and remaining limitation.
 
-### AD-12 — Opt-in owner close request [PROPOSED]
+### AD-12 — Opt-in owner close request [ADOPTED]
 
 - **Binds:** custom startup that must request closure of its actor's owner scope.
 - **Rule:** `makeOwnerCloseRequest` creates a worker in an explicitly owned supervisor scope. Startup can request the close without joining it. The acknowledgement confirms acceptance; the worker's completion reports its own close attempt and says whether it claimed the owner. An independently winning close retains its own outcome. Existing unmarked closes keep their behavior.
@@ -113,7 +113,7 @@ flowchart TD
 - **Mixed-version limit:** An older actor cannot read the worker's new fiber and supervisor identity. If that actor owns a worker created before an overlapping stop, the resource-first close can still wait for itself. Adding an inherited closing marker would let an independent fork return early; the startup plan records both probes. The witness must name the actual actor lifetime; a false witness can change the result or cause a cycle.
 - **Source:** The user chose, "Add an explicit close marker; callers opt in." The startup plan records the peer tests, the parallel-scope trade-off and the remaining unmarked race.
 
-### AD-13 — Opt-in actor stop request [PROPOSED]
+### AD-13 — Opt-in actor stop request [ADOPTED]
 
 - **Binds:** actor finalizers that must request their actor's stop without waiting for their own cleanup.
 - **Rule:** `makeStopRequest` starts one worker in the caller's supervisor scope. Its request reports acceptance or unavailability. Its completion reports the worker's actual exit after its children finish; it does not report a competing stop's outcome. A cyclic finalizer may await acceptance but must not await completion. Unmarked `actor.stop` retains its existing behavior.

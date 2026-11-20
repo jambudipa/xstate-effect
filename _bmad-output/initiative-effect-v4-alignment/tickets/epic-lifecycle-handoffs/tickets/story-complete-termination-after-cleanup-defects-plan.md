@@ -154,9 +154,9 @@ The reviews led to four verified repairs and the explicit parallel finalizer pol
 
 The prior run blocked on the initial-done `changes` contract. The owner resolved that decision in the handover.
 
-The current build emits the initial done snapshot and completes `changes` before startup. A controlled actor with a scope finalizer completed the stream while its cleanup count was zero. The documented current-snapshot contract and the requested cleanup-before-terminal-notification rule lead to different observable results in that case.
+The pre-repair build at `a9e2c5616f8eb4ae50ebce160c4edff7adca97da` emitted the initial done snapshot and completed `changes` before startup. A controlled actor with a scope finalizer completed the stream while its cleanup count was zero. The documented current-snapshot contract and the requested cleanup-before-terminal-notification rule lead to different observable results in that case.
 
-The remaining cleanup work is independently reproduced: defective cleanup leaves stop and early and late readers pending; concurrent stops do not share the cleanup barrier; a child can deadlock against a parent waiting for its stop; done and error notifications can precede cleanup. No implementation was changed in this run.
+The blocked run also reproduced these cleanup failures: defective cleanup leaves stop and early and late readers pending; concurrent stops do not share the cleanup barrier; a child can deadlock against a parent waiting for its stop; done and error notifications can precede cleanup. No implementation was changed in this run.
 
 The startup review also reproduced a pre-existing self-interruption cycle. A startup interruption handler can wait for an actor-scope finalizer without initiating scope closure. Putting the dependent resource in a closeable child scope and closing that child inside the handler resolves the probe and preserves its interruption-only exit. Review the broader termination policy with the evidence in the [startup plan](story-make-startup-independent-of-its-caller-plan.md).
 
