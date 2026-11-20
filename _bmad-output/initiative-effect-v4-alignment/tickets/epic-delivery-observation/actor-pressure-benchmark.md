@@ -5,6 +5,7 @@ The command writes one hardware record and one JSON record per case and repetiti
 Set `ALIGNMENT_BENCH_REPETITIONS` to change the number of repetitions.
 Set `ALIGNMENT_BENCH_STOP_CONTROL=1` to measure only the two stop cases without queued sends.
 Set `ALIGNMENT_BENCH_EMISSIONS=1` to measure the three slow emission reader cases.
+Set `ALIGNMENT_BENCH_CALLBACKS=1` to measure only the callback outbox.
 Set `ALIGNMENT_BENCH_WAITERS=1` to measure only the three sender bursts and the held burst stop.
 Set `ALIGNMENT_BENCH_RUNTIME_REVISION` and `ALIGNMENT_BENCH_EFFECT_VERSION` to label the measured build.
 
@@ -18,8 +19,38 @@ acknowledgement. Its `sendP95Ms` includes the deliberate hold. Macrostep time ru
 reducer's first instruction to snapshot inspection. The stop case measures from latch release
 to the stop Effect's return. The wide-tree case uses actual invoked actor scopes.
 
+## Callback outbox queue comparison
+
+The [raw samples](./outbox-queue-comparison.jsonl) record five runs per queue on Effect 4.1.4.
+At size 4,000, issue time fell from 22.47–33.74 ms with the array to 1.10–3.30 ms with
+`MutableList`. Drain ranges overlapped and retained heap stayed near 1.3 MB. The outbox tests
+verify that both implementations preserve FIFO delivery, callback re-entry and scoped cleanup.
+
+The original timing script selected `slowCallback` in the emission-only branch. The callback
+selector below runs the same workload. Each sample records the queue variant. Each hardware
+record identifies the source revision and the SHA-256 hash of `outbox.ts`.
+
+The array measurements used revision `ac8752413f1b8f0965c90d4680d1ad49242231e0`. The list
+measurements used an isolated candidate built from that revision. Commit
+`bfa0d296702364b6a321dce60ca0fe56e08bf9e3` adopted the exact candidate source.
+
+To replay, build those revisions and run this command from each revision's `packages/core`.
+Set `ALIGNMENT_BENCH_VARIANT` to `array` for the base or `mutable-list` for the adopted source.
+Set `ALIGNMENT_BENCHMARK_DOC` to the absolute path of this file when you replay an older checkout.
+Set `ALIGNMENT_BENCH_EFFECT_VERSION` to the Effect version installed in the measured build.
+
+```sh
+awk '/^```js$/{script=1;next} script && /^```$/{exit} script{print}' "${ALIGNMENT_BENCHMARK_DOC:-../../_bmad-output/initiative-effect-v4-alignment/tickets/epic-delivery-observation/actor-pressure-benchmark.md}" |
+  ALIGNMENT_BENCH_CALLBACKS=1 ALIGNMENT_BENCH_REPETITIONS=5 \
+  ALIGNMENT_BENCH_VARIANT="${ALIGNMENT_BENCH_VARIANT:?Set the queue variant}" \
+  ALIGNMENT_BENCH_EFFECT_VERSION="${ALIGNMENT_BENCH_EFFECT_VERSION:-4.1.4}" ALIGNMENT_BENCH_RUNTIME_REVISION="$(git rev-parse HEAD)" \
+  node --expose-gc --input-type=module
+```
+
 ```js
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { cpus } from "node:os"
 import { Deferred, Effect, Fiber, Stream } from "effect"
 import { active, ActorScope, createActor, createMachine, fromCallback, fromEffect, makeActorLogic } from "./dist/index.js"
@@ -27,7 +58,12 @@ import { active, ActorScope, createActor, createMachine, fromCallback, fromEffec
 const repetitions = Number(process.env.ALIGNMENT_BENCH_REPETITIONS ?? "3")
 const stopControl = process.env.ALIGNMENT_BENCH_STOP_CONTROL === "1"
 const emissionsOnly = process.env.ALIGNMENT_BENCH_EMISSIONS === "1"
+const callbacksOnly = process.env.ALIGNMENT_BENCH_CALLBACKS === "1"
 const waitersOnly = process.env.ALIGNMENT_BENCH_WAITERS === "1"
+const variant = process.env.ALIGNMENT_BENCH_VARIANT
+const outboxSourceSha256 = callbacksOnly
+  ? createHash("sha256").update(readFileSync("src/internal/outbox.ts")).digest("hex")
+  : undefined
 assert(Number.isInteger(repetitions) && repetitions > 0)
 assert.equal(typeof globalThis.gc, "function")
 const sizes = [250, 1000, 4000]
@@ -177,7 +213,10 @@ const slowCallback = (size) => Effect.scoped(Effect.gen(function* () {
   }))
   yield* actor.start
   assert.equal(typeof send, "function")
-  yield* Effect.sync(() => send({ type: "ITEM", index: 0 }))
+  yield* Effect.sync(() => {
+    send({ type: "ITEM", index: 0 })
+    assert.equal(received, 1)
+  })
   yield* Deferred.await(entered)
   const idleHeap = readHeap()
   const started = performance.now()
@@ -272,7 +311,8 @@ const invokedCancellation = Effect.scoped(Effect.gen(function* () {
 }))
 
 console.log(JSON.stringify({ node: process.versions.node, platform: process.platform, arch: process.arch,
-  cpu: cpus()[0]?.model, repetitions, sizes, treeSizes, stopControl, emissionsOnly, waitersOnly,
+  cpu: cpus()[0]?.model, repetitions, sizes, treeSizes, stopControl, emissionsOnly, callbacksOnly, waitersOnly,
+  variant, outboxSourceSha256,
   runtimeRevision: process.env.ALIGNMENT_BENCH_RUNTIME_REVISION,
   effect: process.env.ALIGNMENT_BENCH_EFFECT_VERSION }))
 for (let run = 0; run < repetitions; run++) {
@@ -288,6 +328,10 @@ for (let run = 0; run < repetitions; run++) {
   }
   if (emissionsOnly) {
     for (const size of sizes) console.log(JSON.stringify({ run, ...await Effect.runPromise(slowReader(size, true)) }))
+    continue
+  }
+  if (callbacksOnly) {
+    for (const size of sizes) console.log(JSON.stringify({ variant, run, ...await Effect.runPromise(slowCallback(size)) }))
     continue
   }
   for (const size of sizes) {
