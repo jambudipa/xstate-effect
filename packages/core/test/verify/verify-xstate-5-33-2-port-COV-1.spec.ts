@@ -716,6 +716,77 @@ describe("COV-1 timer registration and ownership", () => {
     })
   )
 
+  it.effect("[COV-1] cancellation can clear a native handle as soon as the clock returns it", () =>
+    Effect.gen(function* () {
+      const held = heldActorScheduler()
+      let paused = false
+      const installer: Scheduler.Scheduler = { ...held.scheduler, shouldYield: () => paused }
+      const callbacks: Array<() => void> = []
+      const cleared: Array<unknown> = []
+      const clock = {
+        setTimeout: (callback: () => void) => {
+          callbacks.push(callback)
+          paused = true
+          held.hold()
+          return 1
+        },
+        clearTimeout: (handle: unknown) => { cleared.push(handle) },
+      }
+      const actor = yield* createActor(ticker, { clock })
+      yield* actor.start
+      const scheduler = actor.system.scheduler
+      const registration = scheduler.schedule(actor, actor, { type: "TICK" }, 0, Option.some("tick"))
+      const fiber = yield* Effect.forkChild(Effect.provideService(registration, Scheduler.Scheduler, installer), {
+        startImmediately: true,
+      })
+      yield* scheduler.cancel(actor, "tick")
+      paused = false
+      held.release()
+      yield* Fiber.join(fiber)
+
+      assert.lengthOf(callbacks, 1)
+      assert.deepStrictEqual(cleared, [1])
+      assert.deepStrictEqual(yield* scheduler.scheduledEvents, {})
+    })
+  )
+
+  it.effect("[COV-1] cancellation can claim a scoped Effect timer before its handle is installed", () =>
+    Effect.gen(function* () {
+      const actor = yield* createActor(ticker)
+      yield* actor.start
+      const scheduler = actor.system.scheduler
+      const tasks: Array<() => void> = []
+      let released = false
+      const installer: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => !released && tasks.length === 0 && Object.keys(Effect.runSync(scheduler.scheduledEvents)).length > 0,
+        makeDispatcher: () => ({
+          scheduleTask: (task) => {
+            if (released) task()
+            else tasks.push(task)
+          },
+          flush: () => {},
+        }),
+      }
+      const registration = scheduler.schedule(actor, actor, { type: "TICK" }, 0, Option.some("tick"))
+      const fiber = yield* Effect.forkChild(Effect.provideService(registration, Scheduler.Scheduler, installer), {
+        startImmediately: true,
+      })
+      const paused = tasks.length === 1 && fiber.pollUnsafe() === undefined
+      yield* scheduler.cancel(actor, "tick")
+      // Let the zero-delay worker run before the installer receives its handle.
+      released = true
+      for (const task of tasks) task()
+      yield* Fiber.join(fiber)
+      yield* TestClock.adjust("1 millis")
+      yield* actor.send({ type: "BARRIER" })
+
+      assert.isTrue(paused)
+      assert.strictEqual((yield* actor.getSnapshot).context.ticks, 0)
+      assert.deepStrictEqual(yield* scheduler.scheduledEvents, {})
+    })
+  )
+
   it.effect("[COV-1] failed native registration restores the earlier record and keeps its handle", () =>
     Effect.gen(function* () {
       const defect = new Error("native registration failed")
@@ -784,45 +855,137 @@ describe("COV-1 timer registration and ownership", () => {
     }), { discard: true })
   )
 
-  it.effect("[COV-1] overlapping native registration failures restore the last valid record", () =>
+  it.effect("[COV-1] overlapping Effect registration failures restore the last valid record", () =>
     Effect.gen(function* () {
-      const defect = new Error("native registration failed")
-      let duringInstall = () => {}
-      let attempts = 0
-      const clock = {
-        setTimeout: () => {
-          attempts += 1
-          if (attempts === 1) return 1
-          if (attempts === 2) duringInstall()
-          throw defect
-        },
-        clearTimeout: () => {},
-      }
-      const actor = yield* createActor(ticker, { clock })
+      const defect = new Error("Effect timer fork failed")
+      const actor = yield* createActor(ticker)
       const scheduler = actor.system.scheduler
       const schedule = (type: string) => scheduler.schedule(actor, actor, { type }, 10, Option.some("same"))
       const pending = Effect.map(scheduler.scheduledEvents, (events) => Object.values(events).map((entry) => entry.event.type))
       yield* schedule("ORIGINAL")
 
-      const held = heldActorScheduler()
-      const holdAfterRegistration: Scheduler.Scheduler = {
-        ...held.scheduler,
-        shouldYield: () => held.pending === 0 && Effect.runSync(pending).includes("INNER"),
+      const tasks: Array<() => void> = []
+      let released = false
+      const innerScheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => tasks.length === 0 && !released && Effect.runSync(pending).includes("INNER"),
+        makeDispatcher: () => ({
+          scheduleTask: (task) => {
+            if (released) throw defect
+            tasks.push(task)
+          },
+          flush: () => {},
+        }),
       }
-      held.hold()
       const state: { inner?: Fiber.Fiber<void> } = {}
-      duringInstall = () => {
-        state.inner = Effect.runFork(Effect.provideService(schedule("INNER"), Scheduler.Scheduler, holdAfterRegistration))
+      const outerScheduler: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => false,
+        makeDispatcher: () => ({
+          scheduleTask: () => {
+            state.inner = Effect.runFork(Effect.provideService(schedule("INNER"), Scheduler.Scheduler, innerScheduler))
+            throw defect
+          },
+          flush: () => {},
+        }),
       }
 
-      const outer = yield* Effect.exit(schedule("OUTER"))
+      const outer = yield* Effect.exit(Effect.provideService(schedule("OUTER"), Scheduler.Scheduler, outerScheduler))
       assert.isTrue(Exit.isFailure(outer) && Cause.squash(outer.cause) === defect)
-      assert.strictEqual(held.pending, 1)
+      assert.lengthOf(tasks, 1)
       assert.deepStrictEqual(yield* pending, ["INNER"])
-      held.release()
+      released = true
+      for (const task of tasks) task()
       const inner = yield* Fiber.await(Option.getOrThrow(Option.fromUndefinedOr(state.inner)))
       assert.isTrue(Exit.isFailure(inner) && Cause.squash(inner.cause) === defect)
       assert.deepStrictEqual(yield* pending, ["ORIGINAL"])
+    })
+  )
+
+  it.effect("[COV-1] a failed native callback cannot erase a restored record or retract an inline delivery", () =>
+    Effect.forEach(["late", "inline"] as const, (timing) => Effect.gen(function* () {
+      const defect = new Error("native registration failed")
+      const callbacks: Array<() => void> = []
+      const clock = {
+        setTimeout: (callback: () => void) => {
+          callbacks.push(callback)
+          if (callbacks.length === 1) return 1
+          if (timing === "inline") callback()
+          throw defect
+        },
+        clearTimeout: () => {},
+      }
+      const received: Array<string> = []
+      const logic = fromTransition((count: number, event: EventObject) => {
+        received.push(event.type)
+        return count
+      }, 0)
+      const actor = yield* createActor(logic, { clock })
+      yield* actor.start
+      const scheduler = actor.system.scheduler
+      const schedule = (type: string) => scheduler.schedule(actor, actor, { type }, 10, Option.some("same"))
+      const pending = Effect.map(scheduler.scheduledEvents, (events) => Object.values(events).map((entry) => entry.event.type))
+      yield* schedule("FIRST")
+      const failed = yield* Effect.exit(schedule("FAILED"))
+      assert.isTrue(Exit.isFailure(failed) && Cause.squash(failed.cause) === defect)
+
+      yield* Effect.sync(() => callbacks[1]?.())
+      yield* actor.send({ type: "BARRIER" })
+      assert.deepStrictEqual(yield* pending, timing === "late" ? ["FIRST"] : [])
+      yield* Effect.sync(() => callbacks[0]?.())
+      yield* actor.send({ type: "BARRIER" })
+      assert.deepStrictEqual(received, timing === "late"
+        ? ["BARRIER", "FIRST", "BARRIER"]
+        : ["FAILED", "BARRIER", "FIRST", "BARRIER"])
+      assert.deepStrictEqual(yield* pending, [])
+    }), { discard: true })
+  )
+
+  it.effect("[COV-1] yielding cannot separate a simulated timer's registration and physical order", () =>
+    Effect.gen(function* () {
+      const clock = new SimulatedClock()
+      const setEffectTimeout = clock._setEffectTimeout.bind(clock)
+      let registered = 0
+      clock._setEffectTimeout = (fire, delay) => {
+        registered += 1
+        return setEffectTimeout(fire, delay)
+      }
+      const received: Array<string> = []
+      const logic = fromTransition((count: number, event: EventObject) => {
+        received.push(event.type)
+        return count
+      }, 0)
+      const actor = yield* createActor(logic, { clock })
+      yield* actor.start
+      const scheduler = actor.system.scheduler
+      const schedule = (type: string) => scheduler.schedule(actor, actor, { type }, 1, Option.some(type))
+      const pending = Effect.map(scheduler.scheduledEvents, (events) => Object.values(events).map((entry) => entry.event.type))
+      const tasks: Array<() => void> = []
+      const installer: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: (fiber) => fiber.currentOpCount >= 1,
+        makeDispatcher: () => ({ scheduleTask: (task) => { tasks.push(task) }, flush: () => {} }),
+      }
+      const first = yield* Effect.forkChild(Effect.provideService(schedule("FIRST"), Scheduler.Scheduler, installer), {
+        startImmediately: true,
+      })
+      let recordBeforeClock = false
+      for (let turn = 0; turn < 100 && registered === 0; turn++) {
+        if ((yield* pending).length > 0) {
+          recordBeforeClock = true
+          break
+        }
+        tasks.shift()?.()
+      }
+      yield* schedule("SECOND")
+      while (tasks.length > 0) tasks.shift()?.()
+      yield* Fiber.join(first)
+      const order = yield* pending
+      yield* clock.increment(1)
+
+      assert.isFalse(recordBeforeClock)
+      assert.deepStrictEqual(order, ["FIRST", "SECOND"])
+      assert.deepStrictEqual(received, order)
     })
   )
 
