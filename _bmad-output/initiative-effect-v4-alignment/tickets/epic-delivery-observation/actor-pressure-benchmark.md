@@ -7,6 +7,7 @@ Set `ALIGNMENT_BENCH_STOP_CONTROL=1` to measure only the two stop cases without 
 Set `ALIGNMENT_BENCH_EMISSIONS=1` to measure the three slow emission reader cases.
 Set `ALIGNMENT_BENCH_CALLBACKS=1` to measure only the callback outbox.
 Set `ALIGNMENT_BENCH_WAITERS=1` to measure only the three sender bursts and the held burst stop.
+Set `ALIGNMENT_BENCH_DIAGNOSTICS=1` to enable optional Effect diagnostics on the burst root.
 Set `ALIGNMENT_BENCH_RUNTIME_REVISION` and `ALIGNMENT_BENCH_EFFECT_VERSION` to label the measured build.
 
 ```sh
@@ -61,6 +62,7 @@ const emissionsOnly = process.env.ALIGNMENT_BENCH_EMISSIONS === "1"
 const callbacksOnly = process.env.ALIGNMENT_BENCH_CALLBACKS === "1"
 const waitersOnly = process.env.ALIGNMENT_BENCH_WAITERS === "1"
 const variant = process.env.ALIGNMENT_BENCH_VARIANT
+const diagnostics = process.env.ALIGNMENT_BENCH_DIAGNOSTICS === "1"
 const outboxSourceSha256 = callbacksOnly
   ? createHash("sha256").update(readFileSync("src/internal/outbox.ts")).digest("hex")
   : undefined
@@ -98,12 +100,14 @@ const burst = (size, stop) => Effect.scoped(Effect.gen(function* () {
       yield* Deferred.succeed(entered, undefined)
       yield* Deferred.await(release)
     } else if (event.type === "ITEM") {
+      assert.equal(event.index, processed)
       macrostepStarted = performance.now()
       processed += 1
       return { ...snapshot, count: snapshot.count + 1 }
     }
     return snapshot
   })), {
+    diagnostics,
     inspect: (inspection) => Effect.gen(function* () {
       if (inspection.type === "@xstate.event" && inspection.event.type === "ITEM") {
         issued += 1
@@ -312,7 +316,7 @@ const invokedCancellation = Effect.scoped(Effect.gen(function* () {
 
 console.log(JSON.stringify({ node: process.versions.node, platform: process.platform, arch: process.arch,
   cpu: cpus()[0]?.model, repetitions, sizes, treeSizes, stopControl, emissionsOnly, callbacksOnly, waitersOnly,
-  variant, outboxSourceSha256,
+  variant, diagnostics, outboxSourceSha256,
   runtimeRevision: process.env.ALIGNMENT_BENCH_RUNTIME_REVISION,
   effect: process.env.ALIGNMENT_BENCH_EFFECT_VERSION }))
 for (let run = 0; run < repetitions; run++) {
