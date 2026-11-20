@@ -63,5 +63,5 @@ The package behavior and its checks meet the owned initiative requirements witho
 ## Notes
 
 - Decision: 2026-11-17 — Make startup independent of its caller is the tracer; termination follows because both change actor lifetime handoffs.
-- Evidence: See the initiative Notes for the callback listener that leaves owner closure pending. Include that path in the termination story.
+- Follow-up: A callback listener that directly closes its owner can join its outbox's own cleanup. The [delivery epic](../epic-delivery-observation/epic-delivery-observation.md#notes) records the current reproduction for story 4.5.
 - Review: The final lifecycle build at `a2063df25679481c71c5361e3c4917924570b442` passed `pnpm check`, 4,049 coverage tests, 168 affected XState checks and both Effect peer probes. The startup and termination plans preserve the review findings and the follow-ups assigned to actor execution.
