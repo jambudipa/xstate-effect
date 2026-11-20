@@ -1527,6 +1527,8 @@ describe("COV-1 mailbox waiters", () => {
     Effect.forEach(["drain", "stop"] as const, (outcome) => Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
+      const secondEntered = yield* Deferred.make<void>()
+      const releaseSecond = yield* Deferred.make<void>()
       const processed: Array<number> = []
       const acknowledged: Array<number> = []
       const actor = yield* createActor(makeActorLogic<CountSnapshot, { type: "ITEM"; index: number }, unknown>({
@@ -1536,6 +1538,10 @@ describe("COV-1 mailbox waiters", () => {
           if (event.index === 0) {
             yield* Deferred.succeed(entered, undefined)
             yield* Deferred.await(release)
+          }
+          if (event.index === 1) {
+            yield* Deferred.succeed(secondEntered, undefined)
+            yield* Deferred.await(releaseSecond)
           }
           processed.push(event.index)
           return { ...snapshot, count: snapshot.count + 1 }
@@ -1560,6 +1566,12 @@ describe("COV-1 mailbox waiters", () => {
       const held = [...processed]
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(first)
+      if (outcome === "drain") {
+        yield* Deferred.await(secondEntered)
+        const stillPending = [second, last].every((fiber) => fiber.pollUnsafe() === undefined)
+        yield* Deferred.succeed(releaseSecond, undefined)
+        assert.isTrue(stillPending)
+      }
       yield* Fiber.join(second)
       yield* Fiber.join(last)
       if (stop !== undefined) yield* Fiber.join(stop)
@@ -1570,6 +1582,40 @@ describe("COV-1 mailbox waiters", () => {
       assert.deepStrictEqual(processed, outcome === "stop" ? [0] : [0, 1, 2, 3])
       assert.deepStrictEqual(acknowledged, [0, 1, 3])
     }), { discard: true }))
+
+  it.effect("[COV-1] deferred work holds snapshot delivery after the actor commits state", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const actor = yield* createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event) => Effect.gen(function* () {
+          if (event.type !== "INC") return snapshot
+          const scope = yield* ActorScope
+          yield* scope.defer(Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)))
+          return { ...snapshot, count: snapshot.count + 1 }
+        }),
+      }))
+      yield* actor.start
+      const sending = yield* Effect.forkChild(actor.send({ type: "INC" }), { startImmediately: true })
+      yield* Deferred.await(entered)
+      const held = yield* actor.getSnapshot
+      const changes = yield* Effect.forkChild(
+        Stream.runCollect(Stream.take(actor.changes, 2)),
+        { startImmediately: true }
+      )
+      const delivered: Array<number> = []
+      yield* actor.subscribe((snapshot) => Effect.sync(() => { delivered.push(snapshot.count) }))
+      const beforeRelease = [...delivered]
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(sending)
+      const replayAndUpdate = yield* Fiber.join(changes)
+
+      assert.strictEqual(held.count, 1)
+      assert.deepStrictEqual(beforeRelease, [])
+      assert.deepStrictEqual(Array.from(replayAndUpdate, (snapshot) => snapshot.count), [0, 1])
+      assert.deepStrictEqual(delivered, [1])
+    }))
 })
 
 describe("COV-1 terminal publication", () => {
