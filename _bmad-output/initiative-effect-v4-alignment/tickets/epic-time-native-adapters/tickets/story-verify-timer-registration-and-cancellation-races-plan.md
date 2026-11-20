@@ -77,6 +77,7 @@ The source and tests exceed the oneshot route. Keep the timer changes local to t
 - 2026-11-20 — A controlled overlap showed that a failed registration could restore a second failed registration. Rollback now follows failed entries to the last valid predecessor. COV-1 pins this order.
 - 2026-11-20 — Review found a registration gap on either side of the clock call. Make logical registration, the native clock call, and native handle publication one synchronous operation. A clock can still re-enter before returning its handle, per the pinned rule. For the Effect clock, keep the existing scoped worker and verify cancellation hands off safely. Do not hold a lock over a clock callback.
 - Keep the earlier successful rollback, ordering, owner closure, captured services, synchronous prefix and peer-floor results. Guard callbacks from a failed attempt once the failure is known. Already committed deliveries and successful duplicates retain their existing semantics.
+- 2026-11-20 — Native registration now publishes its record and its handle in one synchronous operation. Failed setup rolls back in that operation. The Effect worker retains its scope and accepts cancellation before its handle arrives. The overlap test now exercises the Effect path, where two registrations can still suspend.
 
 ## Review Triage Log
 
@@ -112,3 +113,11 @@ Effect 4.0.0 compiled with `./node_modules/.bin/tsc -p tsconfig.build.json` in `
 - `node --input-type=module < /tmp/effect-stop-review.DCLhZq/timer-registration-cancel.mjs` returned `{"pending":[],"delivered":1,"cleared":false}`.
 - `node --input-type=module < /tmp/effect-alignment-review-probes/creator-scheduler-timer.mjs` returned `{"closed":true,"started":"Success","timerInstalled":true,"events":1,"close":"Success"}`.
 - `node --input-type=module < scripts/probe-termination-peer-floor.mjs` reported `Termination peer probe passed`. The 4.0.0 run read the script from the 4.1.4 package.
+
+### First review repair verification on 2026-11-20
+
+- `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-{COV-1,A4,P4,P11,P11b,P11c}.spec.ts` passed all 275 tests. After strengthening the Effect handoff test, `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` passed all 245 COV-1 tests. `CI=true pnpm exec vitest run --config vitest.upstream.config.ts test/upstream/{after,clock,order,rehydration,system}.test.ts` passed all 51 upstream tests.
+- `pnpm exec eslint src/ActorSystem.ts test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts --max-warnings=0` passed. Strict Effect diagnostics reported zero errors and warnings for both changed files.
+- `pnpm build && node dist/scripts/certify.js scripts/settlement.config.mjs` passed and regenerated all three proofs. `./node_modules/.bin/tsc -p tsconfig.build.json` compiled the updated source in `/tmp/effect-timer-peer-floor.GQ6W6Z` with Effect 4.0.0.
+- `node --input-type=module < /tmp/effect-stop-review.DCLhZq/timer-handle-gaps.mjs` passed on Effect 4.1.4. Effect 4.0.0 resumed into another yield under the probe's one-operation budget. `node --input-type=module < /tmp/effect-stop-review.DCLhZq/timer-handle-gaps-peer-floor.mjs` used a one-shot yield at the suspected gap and gave the same result. Cancellation cleared the returned handle, and equal-deadline delivery and records both followed `[FIRST, SECOND]`.
+- `node --input-type=module < /tmp/effect-stop-review.DCLhZq/failed-timer-callback.mjs` preserved the original defect and `[FIRST]` before and after the failed callback on both peers. The earlier timer alone delivered. The four earlier compiled probes also passed on both peers.
