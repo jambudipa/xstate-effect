@@ -5,6 +5,7 @@ The command writes one hardware record and one JSON record per case and repetiti
 Set `ALIGNMENT_BENCH_REPETITIONS` to change the number of repetitions.
 Set `ALIGNMENT_BENCH_STOP_CONTROL=1` to measure only the two stop cases without queued sends.
 Set `ALIGNMENT_BENCH_EMISSIONS=1` to measure the three slow emission reader cases.
+Set `ALIGNMENT_BENCH_WAITERS=1` to measure only the three sender bursts and the held burst stop.
 Set `ALIGNMENT_BENCH_RUNTIME_REVISION` and `ALIGNMENT_BENCH_EFFECT_VERSION` to label the measured build.
 
 ```sh
@@ -26,6 +27,7 @@ import { active, ActorScope, createActor, createMachine, fromCallback, fromEffec
 const repetitions = Number(process.env.ALIGNMENT_BENCH_REPETITIONS ?? "3")
 const stopControl = process.env.ALIGNMENT_BENCH_STOP_CONTROL === "1"
 const emissionsOnly = process.env.ALIGNMENT_BENCH_EMISSIONS === "1"
+const waitersOnly = process.env.ALIGNMENT_BENCH_WAITERS === "1"
 assert(Number.isInteger(repetitions) && repetitions > 0)
 assert.equal(typeof globalThis.gc, "function")
 const sizes = [250, 1000, 4000]
@@ -270,10 +272,15 @@ const invokedCancellation = Effect.scoped(Effect.gen(function* () {
 }))
 
 console.log(JSON.stringify({ node: process.versions.node, platform: process.platform, arch: process.arch,
-  cpu: cpus()[0]?.model, repetitions, sizes, treeSizes, stopControl, emissionsOnly,
+  cpu: cpus()[0]?.model, repetitions, sizes, treeSizes, stopControl, emissionsOnly, waitersOnly,
   runtimeRevision: process.env.ALIGNMENT_BENCH_RUNTIME_REVISION,
   effect: process.env.ALIGNMENT_BENCH_EFFECT_VERSION }))
 for (let run = 0; run < repetitions; run++) {
+  if (waitersOnly) {
+    for (const size of sizes) console.log(JSON.stringify({ run, ...await Effect.runPromise(burst(size, false)) }))
+    console.log(JSON.stringify({ run, ...await Effect.runPromise(burst(sizes.at(-1), true)) }))
+    continue
+  }
   if (stopControl) {
     console.log(JSON.stringify({ run, ...await Effect.runPromise(statechartActionStop) }))
     console.log(JSON.stringify({ run, ...await Effect.runPromise(invokedCancellation) }))

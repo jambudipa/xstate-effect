@@ -68,12 +68,12 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R7 | Pending | Pending |
 | R8 | Pending | Pending |
 | R15 | Evaluated | Retain run-to-completion. A statechart entry action held stop. A scoped invoked Effect interrupted on stop. [Results](tickets/story-measure-queue-pressure-and-stop-latency-plan.md#results) |
-| R16 | Pending | Pending |
-| R17 | Pending | Pending |
-| R18 | Pending | Pending |
-| R20 | Pending | Pending |
-| R21 | Pending | Pending |
-| R22 | Pending | Pending |
+| R16 | Retained | Atomic claims and recursive callbacks passed CONC-3 and the COV-1 registration cases. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R17 | Retained | Deferred acknowledgements passed held, interrupted, dropped and worker-failure cases in COV-1 and CONC-2. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R18 | Retained | Single-cell registry and mailbox updates preserve their boundary. The optimized waiter map remains actor-local. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R20 | Retained | FIFO, recursive actor sends, stop drops and lifecycle delivery passed COV-1, CONC-2, CONC-3, A3 and C13b. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R21 | Retained | A second held macrostep proved individual acknowledgement. Pre-start and internal delivery passed COV-1 and CONC-2. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R22 | Retained | A held deferred effect verified current state, `changes` replay and `subscribe` timing. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
 | R24 | Pending | Pending |
 | R25 | Pending | Pending |
 | R26 | Evaluated | Measured waiting sends, slow snapshot and emission readers, callback delivery and a wide actor tree. [Results](tickets/story-measure-queue-pressure-and-stop-latency-plan.md#results) |
