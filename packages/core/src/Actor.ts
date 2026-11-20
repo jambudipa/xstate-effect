@@ -11,6 +11,7 @@ import {
   Effect,
   Exit,
   Fiber,
+  MutableHashMap,
   Option,
   Queue,
   Ref,
@@ -623,12 +624,21 @@ const ActorProto = Object.assign(Object.create(ActorClass.prototype) as object, 
 // ============================================================
 
 /** One event in an actor's mailbox. */
+/** A send or start barrier and its identity in the actor's waiter map. */
+interface Waiter {
+  readonly key: symbol
+  readonly done: Deferred.Deferred<void>
+}
+
+/** Allocates a fresh identity and acknowledgement on every execution. */
+const makeWaiter = Effect.map(Deferred.make<void>(), (done): Waiter => ({ key: Symbol(), done }))
+
 type Envelope<TEvent extends EventObject> =
   | {
       readonly kind: "event"
       readonly event: TEvent
       /** Completed after the event's macrostep commits, for an external send that waits for it (SD-23). */
-      readonly processed: Option.Option<Deferred.Deferred<void>>
+      readonly processed: Option.Option<Waiter>
     }
   | {
       /**
@@ -644,7 +654,7 @@ type Envelope<TEvent extends EventObject> =
        * processes its mailbox before it returns (SD-23).
        */
       readonly kind: "barrier"
-      readonly processed: Deferred.Deferred<void>
+      readonly processed: Waiter
     }
 
 /** The stop entry of a mailbox. */
@@ -1358,7 +1368,7 @@ const build = <
     // One result belongs to the actor, not to the fiber that first calls start.
     const startup = yield* Deferred.make<void>()
     // External starts share the initial mailbox barrier; later starts do not enqueue another.
-    const startupBarrier = yield* Deferred.make<void>()
+    const startupBarrier = yield* makeWaiter
     // A startup that closes its own scope completes its result after its final cleanup.
     const startupFinishing = yield* Ref.make(false)
     // A failed installation has one outcome, claimed before a competing stop.
@@ -1471,14 +1481,14 @@ const build = <
 
     // The external sends that wait for their macrostep (SD-23). Each one returns at the
     // latest when the actor finishes, so no sender waits for a stopped actor.
-    const pendingSends = yield* Ref.make(new Set<Deferred.Deferred<void>>())
-    // The Set keeps identity and insertion order. Each update reads and mutates
-    // the current Set synchronously, so finishing owns the detached batch.
-    const trackWaiter = (waiter: Deferred.Deferred<void>) => Effect.sync(() => {
-      Ref.getUnsafe(pendingSends).add(waiter)
+    const pendingSends = yield* Ref.make(MutableHashMap.empty<symbol, Deferred.Deferred<void>>())
+    // Symbol keys keep identity and insertion order without hashing Deferreds.
+    // Each update reads and mutates the current map synchronously.
+    const trackWaiter = (waiter: Waiter) => Effect.sync(() => {
+      MutableHashMap.set(Ref.getUnsafe(pendingSends), waiter.key, waiter.done)
     })
-    const forgetWaiter = (waiter: Deferred.Deferred<void>) => Effect.sync(() => {
-      Ref.getUnsafe(pendingSends).delete(waiter)
+    const forgetWaiter = (waiter: Waiter) => Effect.sync(() => {
+      MutableHashMap.remove(Ref.getUnsafe(pendingSends), waiter.key)
     })
 
     // The processing fiber, once `start` forked it
@@ -1650,10 +1660,10 @@ const build = <
      * mailbox refuses the entry.
      */
     const queueAndWait = (
-      makeEntry: (processed: Deferred.Deferred<void>) => Envelope<TEvent>
+      makeEntry: (processed: Waiter) => Envelope<TEvent>
     ): Effect.Effect<boolean> =>
       Effect.gen(function* () {
-        const processed = yield* Deferred.make<void>()
+        const processed = yield* makeWaiter
         yield* trackWaiter(processed)
         const accepted = yield* Effect.sync(() =>
           Ref.getUnsafe(processingStatus) !== Types.ProcessingStatus.Stopped &&
@@ -1664,15 +1674,15 @@ const build = <
           yield* forgetWaiter(processed)
           return false
         }
-        yield* withSynchronousFlush(Deferred.await(processed))
+        yield* withSynchronousFlush(Deferred.await(processed.done))
         return true
       })
 
     /** Lets a waiting sender, or a waiting `start`, return. */
-    const releaseWaiter = (processed: Deferred.Deferred<void>): Effect.Effect<void> =>
+    const releaseWaiter = (processed: Waiter): Effect.Effect<void> =>
       Effect.andThen(
         forgetWaiter(processed),
-        Deferred.done(processed, Exit.void)
+        Deferred.done(processed.done, Exit.void)
       )
 
     /**
@@ -1895,8 +1905,8 @@ const build = <
             }
             yield* SubscriptionRef.set(streamItems, { snapshot, last: true })
             yield* endEmissions
-            const waiting = yield* Ref.getAndSet(pendingSends, new Set())
-            yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
+            const waiting = yield* Ref.getAndSet(pendingSends, MutableHashMap.empty())
+            yield* Effect.forEach(waiting, ([, done]) => Deferred.done(done, Exit.void), { discard: true })
             yield* Deferred.done(ended, Exit.void)
           })
         )
@@ -2730,7 +2740,7 @@ const build = <
             }
             if (!starting && !overlapping) {
               const outcome = yield* Effect.exit(Deferred.await(startup))
-              if (Exit.isFailure(outcome) || (yield* Deferred.isDone(startupBarrier))) {
+              if (Exit.isFailure(outcome) || (yield* Deferred.isDone(startupBarrier.done))) {
                 // A later start is a no-op, including after a startup defect.
                 return
               }
@@ -2739,7 +2749,7 @@ const build = <
             // Caller waits stay interruptible; they do not own the startup worker.
             yield* restore(withSynchronousFlush(Deferred.await(startup)))
             if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Running) {
-              yield* restore(withSynchronousFlush(Deferred.await(startupBarrier)))
+              yield* restore(withSynchronousFlush(Deferred.await(startupBarrier.done)))
             }
             // A stop that overtakes the barrier still owes this caller its scope cleanup.
             if ((yield* Ref.get(processingStatus)) === Types.ProcessingStatus.Stopped) {
