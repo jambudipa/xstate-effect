@@ -1069,6 +1069,222 @@ const waitForStartupLatch = (entered: Deferred.Deferred<void>) =>
     return Option.isSome(yield* Fiber.join(waiting))
   })
 
+describe("COV-1 terminal publication", () => {
+  it.effect("[COV-1] [P0] a child publishes its outcome after defective cleanup", () =>
+    Effect.forEach(["done", "error"] as const, (outcome) => {
+      const original = new Error("original child error")
+      const firstDefect = new Error("first child cleanup defect")
+      const secondDefect = new Error("second child cleanup defect")
+      const reported: Array<Cause.Cause<unknown>> = []
+      return Effect.provide(Effect.gen(function* () {
+        const owner = yield* Scope.make()
+        const callers = yield* Scope.make()
+        const cleanupEntered = yield* Deferred.make<void>()
+        const releaseCleanup = yield* Deferred.make<void>()
+        const cleanups: Array<Error> = []
+        const notifications: Array<unknown> = []
+        const snapshots: Array<string> = []
+        const parent = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, EventObject, unknown>({
+          ...counterMembers,
+          transition: (snapshot, event) => Effect.sync(() => {
+            if (event.type === "xstate.done.actor.terminal-child") notifications.push(event.type)
+            if (event.type === "xstate.error.actor.terminal-child" && "error" in event) notifications.push(event.error)
+            return snapshot
+          }),
+        })), owner)
+        yield* parent.start
+        const child = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+          ...counterMembers,
+          start: () => Effect.gen(function* () {
+            yield* Effect.addFinalizer(() => Effect.andThen(
+              Effect.sync(() => { cleanups.push(secondDefect) }),
+              Effect.die(secondDefect)
+            ))
+            yield* Effect.addFinalizer(() => Effect.gen(function* () {
+              yield* Deferred.succeed(cleanupEntered, undefined)
+              yield* Deferred.await(releaseCleanup)
+              cleanups.push(firstDefect)
+              return yield* Effect.die(firstDefect)
+            }))
+          }),
+          transition: (snapshot) => outcome === "done"
+            ? Effect.succeed({ ...snapshot, status: "done" })
+            : Effect.die(original),
+        }), { id: "terminal-child", parent }), owner)
+        yield* child.start
+        yield* child.subscribe((snapshot) => Effect.sync(() => { snapshots.push(snapshot.status) }))
+        const early = yield* Effect.forkIn(Stream.runCollect(child.changes), callers, { startImmediately: true })
+        const emissions = yield* Effect.forkIn(Stream.runCollect(child.emissions), callers, { startImmediately: true })
+        const sending = yield* Effect.forkIn(child.send({ type: "INC" }), callers, { startImmediately: true })
+        const entered = yield* waitForStartupLatch(cleanupEntered)
+        const late = yield* Effect.forkIn(Stream.runCollect(child.changes), callers, { startImmediately: true })
+        const held = yield* child.getSnapshot
+        yield* settle
+        const waited = [early, late, emissions, sending].every((fiber) => fiber.pollUnsafe() === undefined)
+        const notifiedBeforeCleanup = snapshots.length + notifications.length
+        yield* Deferred.succeed(releaseCleanup, undefined)
+        const returned = yield* eventually(Effect.sync(() =>
+          [early, late, emissions, sending].every((fiber) => fiber.pollUnsafe() !== undefined)))
+        yield* parent.send({ type: "BARRIER" })
+        const earlyExit = early.pollUnsafe()
+        const lateExit = late.pollUnsafe()
+        if (returned) {
+          const after = yield* Effect.exit(Stream.runCollect(child.changes))
+          assert.deepStrictEqual(after, lateExit)
+          assert.deepStrictEqual(yield* Stream.runCollect(child.emissions), [])
+          yield* Scope.close(owner, Exit.void)
+          yield* Scope.close(callers, Exit.void)
+        }
+
+        assert.isTrue(entered)
+        assert.strictEqual(held.status, outcome)
+        assert.isTrue(waited, "all readers and the send await cleanup")
+        assert.strictEqual(notifiedBeforeCleanup, 0)
+        assert.isTrue(returned, "defective cleanup releases readers and the send")
+        assert.deepStrictEqual(cleanups, [firstDefect, secondDefect])
+        assert.lengthOf(reported, 1, "only the lifetime closer reports its cleanup cause")
+        assert.deepStrictEqual(reported[0]?.reasons.flatMap((reason) =>
+          Cause.isDieReason(reason) ? [reason.defect] : []), [firstDefect, secondDefect])
+        if (outcome === "done") {
+          assert.isTrue(earlyExit !== undefined && Exit.isSuccess(earlyExit))
+          assert.isTrue(lateExit !== undefined && Exit.isSuccess(lateExit))
+          if (earlyExit !== undefined && Exit.isSuccess(earlyExit)) {
+            assert.deepStrictEqual(earlyExit.value.map((snapshot) => snapshot.status), ["active", "done"])
+          }
+          if (lateExit !== undefined && Exit.isSuccess(lateExit)) {
+            assert.deepStrictEqual(lateExit.value.map((snapshot) => snapshot.status), ["active", "done"])
+          }
+          assert.deepStrictEqual(snapshots, ["done"])
+          assert.deepStrictEqual(notifications, ["xstate.done.actor.terminal-child"])
+        } else {
+          assert.strictEqual(Option.getOrUndefined(held.error), original)
+          assert.isTrue(earlyExit !== undefined && Exit.isFailure(earlyExit) && Cause.squash(earlyExit.cause) === original)
+          assert.isTrue(lateExit !== undefined && Exit.isFailure(lateExit) && Cause.squash(lateExit.cause) === original)
+          assert.deepStrictEqual(snapshots, [])
+          assert.deepStrictEqual(notifications, [original])
+        }
+      }), Logger.layer([Logger.make((entry) => {
+        if (entry.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === firstDefect)) {
+          reported.push(entry.cause)
+          if (outcome === "error") throw new Error("cleanup reporter defect")
+        }
+      })]))
+    }, { discard: true })
+  )
+
+  it.effect("[COV-1] [P0] independent stops and owner closure share held cleanup", () =>
+    Effect.forEach(["stop", "owner"] as const, (claimant) => Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const callers = yield* Scope.make()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const releaseCleanup = yield* Deferred.make<void>()
+      const reentered = yield* Deferred.make<void>()
+      const defect = new Error("root cleanup defect")
+      let cleanupCount = 0
+      let stopSelf = Effect.void
+      const actor = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.addFinalizer(() => Effect.gen(function* () {
+          yield* Deferred.succeed(cleanupEntered, undefined)
+          yield* stopSelf
+          yield* Deferred.succeed(reentered, undefined)
+          yield* Deferred.await(releaseCleanup)
+          cleanupCount += 1
+          return yield* Effect.die(defect)
+        })),
+      })), owner)
+      stopSelf = actor.stop
+      yield* actor.start
+      const early = yield* Effect.forkIn(Stream.runCollect(actor.changes), callers, { startImmediately: true })
+      const close = Scope.close(owner, Exit.void)
+      const first = yield* Effect.forkIn(claimant === "stop" ? actor.stop : close, callers, { startImmediately: true })
+      const entered = yield* waitForStartupLatch(cleanupEntered)
+      const reentryReturned = yield* eventually(Deferred.isDone(reentered))
+      const second = yield* Effect.forkIn(actor.stop, callers, { startImmediately: true })
+      const third = yield* Effect.forkIn(claimant === "stop" ? close : actor.stop, callers, { startImmediately: true })
+      const late = yield* Effect.forkIn(Stream.runCollect(actor.changes), callers, { startImmediately: true })
+      yield* settle
+      const fibers = [first, second, third, early, late]
+      const waited = fibers.every((fiber) => fiber.pollUnsafe() === undefined)
+      yield* Deferred.succeed(releaseCleanup, undefined)
+      const returned = yield* eventually(Effect.sync(() => fibers.every((fiber) => fiber.pollUnsafe() !== undefined)))
+      if (returned) {
+        assert.isTrue(Exit.isSuccess(yield* Fiber.await(second)))
+        assert.isTrue(Exit.isSuccess(yield* Fiber.await(late)))
+        yield* close
+        yield* Scope.close(callers, Exit.void)
+      }
+
+      assert.isTrue(entered)
+      assert.isTrue(reentryReturned, "the running finalizer can call stop")
+      assert.isTrue(waited, claimant + " holds independent callers")
+      assert.isTrue(returned, claimant + " releases independent callers after the defect")
+      assert.strictEqual(cleanupCount, 1)
+    }), { discard: true })
+  )
+
+  it.effect("[COV-1] [P0] readers see an initial done snapshot once and await cleanup", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const releaseCleanup = yield* Deferred.make<void>()
+      const defect = new Error("initial done cleanup defect")
+      const seen: Array<CountSnapshot> = []
+      const duringCleanup: Array<CountSnapshot> = []
+      const finalizerReads: Array<CountSnapshot> = []
+      let readSnapshot: Effect.Effect<CountSnapshot> = Effect.die("snapshot reader is unavailable")
+      const actor = yield* Scope.provide(createActor(makeActorLogic<CountSnapshot, Inc, unknown, EventObject, Scope.Scope>({
+        ...counterMembers,
+        getInitialSnapshot: () => Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.gen(function* () {
+            const snapshot = yield* readSnapshot
+            finalizerReads.push(snapshot)
+            yield* Deferred.succeed(cleanupEntered, undefined)
+            yield* Deferred.await(releaseCleanup)
+            return yield* Effect.die(defect)
+          }))
+          return { ...active(), status: "done", count: 0 }
+        }),
+      })), owner)
+      readSnapshot = actor.getSnapshot
+      const initial = yield* readSnapshot
+      const read = (snapshots: Array<CountSnapshot>) => Stream.runForEach(actor.changes, (snapshot) =>
+        Effect.sync(() => { snapshots.push(snapshot) }))
+      const early = yield* Effect.forkChild(read(seen), { startImmediately: true })
+      const cancelled = yield* Effect.forkChild(Stream.runDrain(actor.changes), { startImmediately: true })
+      yield* settle
+      const beforeStart = early.pollUnsafe()
+      yield* Fiber.interrupt(cancelled)
+      const cancellation = yield* Fiber.await(cancelled)
+      const bounded = yield* Stream.runCollect(Stream.take(actor.changes, 1))
+      const starting = yield* Effect.forkChild(actor.start, { startImmediately: true })
+      const entered = yield* waitForStartupLatch(cleanupEntered)
+      const later = yield* Effect.forkChild(read(duringCleanup), { startImmediately: true })
+      yield* settle
+      const seenDuringCleanup = [...duringCleanup]
+      const bothWaited = early.pollUnsafe() === undefined && later.pollUnsafe() === undefined
+      yield* Deferred.succeed(releaseCleanup, undefined)
+      const started = yield* Fiber.await(starting)
+      yield* Fiber.join(early)
+      yield* Fiber.join(later)
+      const late = yield* Stream.runCollect(actor.changes)
+      yield* Scope.close(owner, Exit.void)
+
+      assert.isUndefined(beforeStart)
+      assert.isTrue(Exit.isFailure(cancellation) && Cause.hasInterruptsOnly(cancellation.cause))
+      assert.isTrue(entered)
+      assert.isTrue(bothWaited)
+      assert.deepStrictEqual(bounded, [initial])
+      assert.deepStrictEqual(seenDuringCleanup, [initial])
+      assert.deepStrictEqual(seen, [initial])
+      assert.deepStrictEqual(duringCleanup, [initial])
+      assert.deepStrictEqual(late, [initial])
+      assert.deepStrictEqual(finalizerReads, [initial])
+      assert.isTrue(Exit.isFailure(started) && Cause.squash(started.cause) === defect)
+    })
+  )
+})
+
 describe("COV-1 owner close requests", () => {
   it("[COV-1] [P0] owner-close errors preserve exhaustive XStateError handlers", () => {
     const handleExistingError = (error: RootXStateError): string => {
@@ -6294,6 +6510,7 @@ describe("COV-1 actor-owned startup", () => {
       let parentStop: Effect.Effect<void> = Effect.void
       const child = makeActorLogic<CountSnapshot, { readonly type: "GO" }, unknown>({
         ...counterMembers,
+        start: () => Effect.addFinalizer(() => Effect.sync(() => { seen.push("child-cleanup") })),
         transition: (snapshot, event: EventObject) => {
           if (event.type === "GO") {
             return Effect.gen(function* () {
@@ -6342,7 +6559,7 @@ describe("COV-1 actor-owned startup", () => {
       assert.isTrue(waitedForMacrostep)
       assert.isTrue(returnedBeforeRescue, "the child re-enters its stopping parent without a cycle")
       assert.isTrue(returned)
-      assert.deepStrictEqual(seen, ["parent-stop-returned", "child-stop"])
+      assert.deepStrictEqual(seen, ["parent-stop-returned", "child-stop", "child-cleanup"])
     })
   )
 
