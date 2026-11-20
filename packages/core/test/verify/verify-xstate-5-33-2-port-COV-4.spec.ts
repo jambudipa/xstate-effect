@@ -180,77 +180,93 @@ describe("COV-4 shared private helpers (src/internal)", () => {
     })
   )
 
-  it.effect("[COV-4] outbox: the close interrupts a nested delivery that still waits, and drops every later post", () =>
+  it.effect("[COV-4] outbox: independent close interrupts both deliveries and drops queued and late posts", () =>
     Effect.gen(function* () {
       const order: Array<string> = []
-      const scope = yield* Scope.make()
+      const cleanupStarted = yield* Deferred.make<void>()
+      const releaseCleanup = yield* Deferred.make<void>()
+      const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
       const outbox = yield* Outbox.make.pipe(Scope.provide(scope))
 
       outbox.post(
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          order.push("outer start")
           outbox.post(
-            Effect.never.pipe(
-              Effect.onInterrupt(() =>
-                Effect.sync(() => {
-                  order.push("inner interrupted")
-                })
-              )
-            )
+            Effect.gen(function* () {
+              order.push("inner start")
+              yield* Effect.never
+            }).pipe(Effect.onInterrupt(() => Effect.sync(() => { order.push("inner interrupted") })))
           )
-          order.push("outer end")
-        })
+          yield* Effect.never
+        }).pipe(
+          Effect.onInterrupt(() => Effect.gen(function* () {
+            yield* Deferred.succeed(cleanupStarted, undefined)
+            yield* Deferred.await(releaseCleanup)
+            order.push("outer interrupted")
+          }))
+        )
       )
-      assert.deepStrictEqual(order, ["outer end"])
+      outbox.post(Effect.sync(() => { order.push("queued") }))
+      assert.deepStrictEqual(order, ["outer start", "inner start"])
 
-      yield* Scope.close(scope, Exit.void)
-      assert.deepStrictEqual(order, ["outer end", "inner interrupted"])
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
+      yield* Deferred.await(cleanupStarted)
+      const closePending = closing.pollUnsafe() === undefined
+      outbox.post(Effect.sync(() => { order.push("posted during close") }))
+      yield* Deferred.succeed(releaseCleanup, undefined)
+      yield* Fiber.join(closing)
 
-      outbox.post(
-        Effect.sync(() => {
-          order.push("after close")
-        })
-      )
+      outbox.post(Effect.sync(() => { order.push("posted after close") }))
       yield* settle
-      assert.deepStrictEqual(order, ["outer end", "inner interrupted"])
+      assert.isTrue(closePending)
+      assert.deepStrictEqual(order, ["outer start", "inner start", "outer interrupted", "inner interrupted"])
     })
   )
 
-  it.effect("[COV-4] outbox: deliveries posted from outside run one at a time in post order, and one that dies is reported and the next runs", () =>
+  it.effect("[COV-4] outbox: the first prefix runs inline, a held burst drains in order, and nested defects are isolated", () =>
     Effect.gen(function* () {
-      const order: Array<string> = []
+      const order: Array<string | number> = []
       const entries: Array<Entry> = []
-      const gate = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const drained = yield* Deferred.make<void>()
+      const burst = Array.from({ length: 128 }, (_, index) => index)
       yield* withLogger(
         entries,
         Effect.gen(function* () {
-          const scope = yield* Scope.make()
+          const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
           const outbox = yield* Outbox.make.pipe(Scope.provide(scope))
           outbox.post(
             Effect.gen(function* () {
               order.push("first start")
-              yield* Deferred.await(gate)
+              yield* Deferred.await(release)
+              outbox.post(
+                Effect.gen(function* () {
+                  order.push("nested start")
+                  return yield* Effect.die("nested delivery")
+                })
+              )
               order.push("first end")
             })
           )
-          outbox.post(Effect.die("dead delivery"))
-          outbox.post(
-            Effect.sync(() => {
-              order.push("last")
-            })
-          )
-          // The first delivery waits, so the others wait behind it
           assert.deepStrictEqual(order, ["first start"])
 
-          yield* Deferred.succeed(gate, undefined)
-          yield* settle
+          outbox.post(Effect.die("queued delivery"))
+          for (const value of burst) {
+            outbox.post(Effect.sync(() => { order.push(value) }))
+          }
+          outbox.post(Effect.asVoid(Deferred.succeed(drained, undefined)))
+          assert.deepStrictEqual(order, ["first start"])
+
+          yield* Deferred.succeed(release, undefined)
+          yield* Deferred.await(drained)
           yield* Scope.close(scope, Exit.void)
         })
       )
 
-      assert.deepStrictEqual(order, ["first start", "first end", "last"])
+      assert.deepStrictEqual(order, ["first start", "nested start", "first end", ...burst])
       assert.deepStrictEqual(
         entries.map((entry) => [entry.logLevel, entry.message]),
-        [["Error", ["dead delivery"]]]
+        [["Error", ["nested delivery"]], ["Error", ["queued delivery"]]]
       )
     })
   )
