@@ -3,7 +3,7 @@ title: "Complete termination after cleanup defects"
 type: bugfix
 ticket: 2
 created: '2026-11-18'
-status: in-progress
+status: done
 baseline_revision: a9e2c5616f8eb4ae50ebce160c4edff7adca97da
 route: full
 route_source: auto
@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 1
+review_loop_iteration: 2
 followup_review_recommended: false
 context:
   - _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md
@@ -100,6 +100,8 @@ Planning checks from the startup baseline:
 2. Define the boundary for parallel application scopes. Effect runs parallel finalizers on other fibers and exposes no supported way to identify which arbitrary fork a closer joins. Use the existing `makeStopRequest` with an independent supervisor. Test that the parallel finalizer receives acceptance and that an external caller waits for all finalizers.
 3. An active snapshot returned by the stop transition is still terminal. Publish it to snapshot subscribers through the existing post-cleanup delivery, along with the `changes` update.
 
+2026-11-20 — The follow-up review found a child closer that requests the first parent stop. Apply the tracked descendant rule when it claims termination as well as when it observes termination already in progress. Keep independent callers waiting. Record the terminal timing change in the compatibility ledger.
+
 ## Review Triage Log
 
 ### 2026-11-20 — First review pass
@@ -110,6 +112,13 @@ Planning checks from the startup baseline:
   - `[high]` `[defer]` An inherited child marker can release an independent parent stop before cleanup — both builds returned the fork while a latch held child cleanup. Story 5.2 owns the existing joined and independent fork boundary.
   - `[high]` `[bad_plan]` A dynamically invoked child's initial resource finalizer can block parent stop — the new build stranded both when the finalizer restored the parent's processing context. The startup baseline returned. Track the actual cleanup fiber through the scope tree.
   - `[high]` `[patch]` A stop transition that returns an active snapshot notifies subscribers during cleanup — both builds produced the snapshot before release. The story requires the new cleanup barrier to cover that notification.
+
+### 2026-11-20 — Follow-up review
+
+- verdicts: 2 findings — high 1, medium 1, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[patch]` A child closer can deadlock by requesting the first stop on a running parent — the baseline returned, but the follow-up build reproduced the cycle. Apply the exact closer check to the initial stop claim.
+  - `[medium]` `[patch]` SD-24 and DEV-24 still claim upstream terminal subscriber timing — the port now publishes terminal snapshots after its own cleanup. Amend the records with the decision and scope.
 ## Verification
 
 Run the focused Vitest and upstream commands in the story. Run both Effect builds and the committed peer probe. Regenerate the certificate and run `pnpm check` and `pnpm test:coverage --maxWorkers=2`.
@@ -121,6 +130,25 @@ Results at `d682bcbc0af01cfa6246c1918b80f30384a3d28c`:
 - `pnpm check` and `pnpm docs:audit` passed. The regenerated certificate kept all three proofs.
 - `pnpm test:coverage --maxWorkers=2` passed all 4,046 tests. Lines reached 98.40% and branches reached 95.38%.
 - A separate runtime probe verified stopped pre-start error readers and no parent event from an unstarted child.
+
+Results after both review repairs at `a2063df25679481c71c5361e3c4917924570b442`:
+
+- The existing COV-1 regressions cover direct and overlapping child cleanup, parallel finalizer stop requests and active stop snapshots. The repaired cases passed.
+- The five XState files passed 168 checks. Both Effect builds passed the committed termination probe and the first-stop child cleanup probe.
+- The coverage gate passed 4,049 tests in 160 files. Lines reached 98.40% and branches reached 95.38%.
+- `pnpm check` passed lint, typecheck, build, the settlement gate and 14 bin tests.
+- The compatibility ledger and SD-24 now record the terminal timing change. The documentation audit passed.
+
+## Auto Run Result
+
+The initial done snapshot is available immediately. An uncancelled stream waits for cleanup before it ends. The actor preserves the original error and reports the separate cleanup cause even when the cleanup reporter defects. Terminal publication releases the send and stop waiters. Child cleanup can initiate its parent's stop or re-enter an ongoing stop.
+
+- `packages/core/src/Actor.ts` — scope claims, cleanup reporting, terminal delivery and exact closer tracking.
+- `packages/core/test/verify/` — controlled regressions and the exact CONF-8 allowance for the standalone peer probe.
+- `packages/core/scripts/probe-termination-peer-floor.mjs` and `packages/core/test/settlement/certificate.ts` — peer verification and regenerated settlement proofs.
+- The actor reference and compatibility ledger document the initial done exception and terminal timing. Finalizers in parallel application scopes can await a supervised stop request's acceptance. Finalizers obtain information without waiting for a stream whose completion depends on them.
+
+The reviews led to four verified repairs and the explicit parallel finalizer policy. Story 5.2 owns the inherited child marker case that both the startup baseline and this build reproduce. The follow-up probes exercised the first and overlapping stop orders.
 
 ## Prior Blocked Run
 
