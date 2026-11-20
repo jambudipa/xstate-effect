@@ -913,6 +913,14 @@ const startupWouldCycle = (
 /** The key of an actor's internals: module-private, so only this module reads them. */
 const ActorInternalsKey: unique symbol = Symbol("@jambudipa/xstate-effect/Actor/internals")
 
+/** Lets a startup waiter observe a caller's stop without owning its stop signal. */
+const ActorStoppingWaitKey: unique symbol = Symbol.for("@jambudipa/xstate-effect/Actor/stoppingWait")
+
+/** Checks that the caller from a separately loaded copy supplies a stop wait. */
+const hasStoppingWait = (caller: AR.ActorRefBase): caller is AR.ActorRefBase & {
+  readonly [ActorStoppingWaitKey]: Effect.Effect<void>
+} => Predicate.hasProperty(caller, ActorStoppingWaitKey) && Effect.isEffect(caller[ActorStoppingWaitKey])
+
 /** The internals of an actor this module created; none for any other reference. */
 const internalsOf = (ref: unknown): Option.Option<ActorInternals> =>
   Predicate.hasProperty(ref, ActorInternalsKey) ? Option.some(ref[ActorInternalsKey] as ActorInternals) : Option.none()
@@ -2729,11 +2737,10 @@ const build = <
             if (caller !== undefined) {
               // Internal callers wait for startup unless that wait would form a cycle.
               if (registered) {
-                const callerInternals = internalsOf(caller)
-                const waiting = Option.isSome(callerInternals)
+                const waiting = hasStoppingWait(caller)
                   ? Effect.raceFirst(
                     Effect.interruptible(Deferred.await(startup)),
-                    Effect.interruptible(Deferred.await(callerInternals.value.stopping))
+                    Effect.interruptible(caller[ActorStoppingWaitKey])
                   )
                   : Deferred.await(startup)
                 yield* restore(withSynchronousFlush(waiting))
@@ -2916,6 +2923,7 @@ const build = <
       })),
     }
     Object.defineProperty(actor, ActorInternalsKey, { value: internals })
+    Object.defineProperty(actor, ActorStoppingWaitKey, { value: Deferred.await(stopping) })
     Object.defineProperty(actor, StartupWaitsKey, { value: ownedStartupWaits })
     Object.defineProperty(actor, ActorLifetimeKey, { value: lifetime })
     const allowsRegistration = () => Ref.getUnsafe(registrationAllowed) &&
