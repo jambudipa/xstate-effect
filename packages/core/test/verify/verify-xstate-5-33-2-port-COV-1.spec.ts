@@ -7082,13 +7082,14 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
-  it.effect("[COV-1] [P0] an independently starting child keeps the parent's child start order", () =>
+  it.effect.each(["fresh", "restored"] as const)("[COV-1] [P0] a %s parent keeps its child start order", (mode) =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
       const order: Array<string> = []
       const first = makeActorLogic<CountSnapshot, Inc, unknown>({
         ...counterMembers,
+        getPersistedSnapshot: Effect.succeed,
         start: () => Effect.gen(function* () {
           order.push("first:enter")
           yield* Deferred.succeed(entered, undefined)
@@ -7098,13 +7099,25 @@ describe("COV-1 actor-owned startup", () => {
       })
       const second = makeActorLogic<CountSnapshot, Inc, unknown>({
         ...counterMembers,
+        getPersistedSnapshot: Effect.succeed,
         start: () => Effect.sync(() => { order.push("second:start") }),
       })
-      const parent = yield* createActor(createMachine({
+      const machine = createMachine({
         id: "startup-independent-children",
         invoke: [{ id: "first", src: first }, { id: "second", src: second }],
-      }))
-      const child = (yield* parent.getSnapshot).children.first
+      })
+      const source = yield* createActor(machine)
+      const parent = mode === "restored"
+        ? yield* createActor(machine, { snapshot: yield* source.getPersistedSnapshot })
+        : source
+      const { children } = yield* parent.getSnapshot
+      assert.deepStrictEqual(Object.keys(children), ["first", "second"])
+      if (mode === "restored") {
+        const original = (yield* source.getSnapshot).children
+        assert.notStrictEqual(children.first, original.first)
+        assert.notStrictEqual(children.second, original.second)
+      }
+      const child = children.first
       if (!ActorClass.isActor(child)) {
         return yield* Effect.die("the first child was not built")
       }
