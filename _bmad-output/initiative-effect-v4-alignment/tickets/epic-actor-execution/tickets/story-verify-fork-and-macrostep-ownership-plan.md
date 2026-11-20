@@ -49,11 +49,11 @@ deferred: []
 
 ## Code Map
 
-- `packages/core/src/Actor.ts` — the scoped startup waiter races startup with the caller's private `stopping` Deferred. `ActorInternalsKey` is intentionally local. Add a narrow, validated shared symbol for the existing stop signal. Keep the internal stop ownership and public stop-request validation local. The isolated prototype is `/tmp/effect-shared-stop-candidate.VCU2Gc/packages/core/src/Actor.ts`.
+- `packages/core/src/Actor.ts` — the scoped startup waiter races startup with the caller's private `stopping` Deferred. `ActorInternalsKey` is intentionally local. Add a narrow, validated shared symbol for the existing stop signal. Keep the internal stop ownership and public stop-request validation local. The adopted source is `d1188446`.
 - `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` and `packages/core/test/verify/verify-xstate-5-33-2-port-COV-4.spec.ts` — use a literal module import after `vi.resetModules()`. Place the root runtime regression in COV-1. Reuse the other cross-copy and supervised-start/stop regressions.
 - `packages/core/docs/reference/actors/custom-logic.md` — document raw inherited re-entry and supported independent completion. Link the existing supervisor requirements. Use a pre-created coordinator for an independent start from a finalizer.
 - `packages/core/test/settlement/certificate.ts` — regenerate through the normal build and certify command.
-- Reuse the compiled probes `/tmp/effect-stop-review.DCLhZq/cross-copy-start-stop.mjs`, `/tmp/effect-stop-review.DCLhZq/startup-fork-ownership.mjs` and `/tmp/effect-stop-review.DCLhZq/queued-child-fork-ownership.mjs`. The current matching copies strand stop until the independent target releases. The signal candidate passes on both 4.1.4 and 4.0.0. The paired raw-fork probes demonstrate the observable boundary. Preserve these probes in a reproducible artifact in this epic.
+- Use the committed [compiled fork probes](../fork-and-macrostep-verification.md#compiled-probes). They compare matching and mixed copies, application and raw fork context, and independent cleanup completion on both peers.
 
 ## Tasks & Acceptance
 

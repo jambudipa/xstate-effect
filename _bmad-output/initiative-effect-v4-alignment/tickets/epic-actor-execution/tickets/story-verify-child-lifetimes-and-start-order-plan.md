@@ -54,7 +54,7 @@ deferred: []
 - `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — existing construction registration suite and helpers. Add one latch-controlled regression with an uncooperative parent registry double and both startup policies. Hold inspection or the write to expose the two cases. Check both existing owners and the closed-parent fallback through the already present COV-1 cases. Add a narrow real two-invocation permit test if needed to preserve a runnable record.
 - `packages/core/test/verify/verify-xstate-5-33-2-port-COV-4.spec.ts` — existing matching-copy registration test. Keep it. Its module resets and literal imports comply with the conformance test walk.
 - `packages/core/test/settlement/certificate.ts` — regenerate using the existing package build and certify CLI.
-- Reuse the isolated guard candidate at `/tmp/effect-old-parent-guard.GN6T7x/packages/core/src/Actor.ts` and the strict replay `/tmp/effect-stop-review.DCLhZq/parent-registry-interleavings.mjs`. The synthetic registry proof in `/tmp/effect-parent-write-shim.k1Qefv` passed on the candidate and exposes both baseline gaps. `/tmp/effect-stop-review.DCLhZq/invoked-scope-permits.mjs` verified peaks of two and one and the two releases.
+- Use the committed [mixed-version and permit probes](../child-lifetime-verification.md#compiled-probe). The pinned baseline and candidate reproduce the same registry phases on both peers.
 
 ## Tasks & Acceptance
 

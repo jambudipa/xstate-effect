@@ -8,7 +8,7 @@ companions: [_bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-
 after: ["epic-delivery-observation"]
 refined: true
 risk: high
-status: in-progress
+status: done
 ---
 
 # Actor execution and child ownership
@@ -73,6 +73,12 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R32 | Retained | A held parent action commits. Stop waits for the invoked Effect to finish cleanup. [Verification](tickets/story-verify-fork-and-macrostep-ownership-plan.md#auto-run-result) |
 | R47 | Retained | Mailbox, startup, adapter and observer workers keep their explicit scopes. The application coordinator and supervised request wait independently. [Verification](tickets/story-verify-fork-and-macrostep-ownership-plan.md#auto-run-result) |
 | R48 | Retained | The inspection traced every runtime fork to its actor, system, subscriber or bounded operation. [Verification](tickets/story-verify-fork-and-macrostep-ownership-plan.md#auto-run-result) |
+
+## Closure
+
+The closure review traced all 11 outcomes to two completed stories. The package passed 4,078 tests in 160 files, with 98.42% lines and 95.41% branches. Both supported Effect peers passed the compiled checks.
+
+A legacy registry controls visibility inside its own write. The updated child removes its entry before snapshot initialization. A mixed-version startup wait can still last until the target startup releases. The updated stop notification applies when both copies support it.
 
 ## Notes
 
