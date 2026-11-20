@@ -50,6 +50,7 @@ flowchart TD
 - **Rule:** Claim termination once. Complete cleanup before terminal publication and waiter release, including when cleanup defects. Report the full cleanup cause through the existing Effect error-reporting boundary even when optional diagnostics are disabled. Isolate reporter defects so they cannot prevent signals. Streams and parent notification observe the same terminal outcome. External stop waits for cleanup and termination; finalizer re-entry must not await itself.
 - **Initial done snapshot:** A reader of `changes` can see an actor's initial done snapshot before cleanup, even before startup. Only actor-driven completion of that stream waits for cleanup. The owner selected this timing on 20 November 2026 in the [handover](../handover.md).
 - **Stream waits in finalizers:** A finalizer must return independently of stream termination when that termination waits for the finalizer. Read the needed snapshot directly, or collect the needed events outside that cleanup dependency. Keep the same cleanup barrier for external readers.
+- **Stop waits in finalizers:** The runtime recognizes a tracked cleanup fiber, including a child cleanup that its parent waits for. A parallel application scope can run finalizers in separate fibers. Use a supervised `makeStopRequest` in a finalizer that cannot join stop safely. Await request acceptance only.
 
 ### AD-4 — Macrostep and child order [ADOPTED]
 

@@ -8,15 +8,23 @@ baseline_revision: a9e2c5616f8eb4ae50ebce160c4edff7adca97da
 route: full
 route_source: auto
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
-review_loop_iteration: 0
+review: quick
+review_source: pinned
+lenses_ran: [quick]
+review_loop_iteration: 1
 followup_review_recommended: false
 context:
   - _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md
 warnings: []
-deferred: []
+deferred:
+  - summary: >-
+      A fork with an inherited child marker can bypass the parent's queued stop.
+    evidence: |-
+      An independently owned fork returned during held child cleanup on both the
+      startup baseline and the termination build. The existing joined-fork test
+      depends on this same classification. Story 5.2 owns the fork boundary.
+    location: packages/core/src/Actor.ts
+    severity: high
 ---
 
 <intent-contract>
@@ -57,11 +65,11 @@ deferred: []
 
 **Execution:**
 
-- [ ] `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — add red Vitest regressions for story criteria 1–10.
-- [ ] `packages/core/src/Actor.ts` — repair terminal publication and stop re-entry. Verify the startup and XState paths that the change affects.
-- [ ] `packages/core/docs/reference/create-actor.md` — document the stream timing and the finalizer policy.
-- [ ] `packages/core/scripts/probe-termination-peer-floor.mjs` — verify terminal paths on both Effect versions.
-- [ ] `packages/core/test/settlement/certificate.ts` — regenerate after source changes. Run the package checks and coverage.
+- [x] `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — add red Vitest regressions for story criteria 1–10.
+- [x] `packages/core/src/Actor.ts` — repair terminal publication and stop re-entry. Verify the startup and XState paths that the change affects.
+- [x] `packages/core/docs/reference/create-actor.md` — document the stream timing and the finalizer policy.
+- [x] `packages/core/scripts/probe-termination-peer-floor.mjs` — verify terminal paths on both Effect versions.
+- [x] `packages/core/test/settlement/certificate.ts` — regenerate after source changes. Run the package checks and coverage.
 
 **Acceptance Criteria:**
 
@@ -86,11 +94,33 @@ Planning checks from the startup baseline:
 
 2026-11-20 — The owner resolved the initial-done timing. The BMad CLI cleared the block. The story and architecture record the explicit policy for cyclic stream consumers.
 
+2026-11-20 — The first review found two cleanup cycles and an early observer notification. Preserve the closure claim, wait barriers, parent relay, initial done timing, emissions order and passing peer probes. Repair the three affected paths without reverting those results.
+
+1. Track actual child cleanup fibers so a child's sequential finalizer can stop a waiting parent even after the finalizer restores captured context. Verify the exact child fiber. An independent fork must still wait.
+2. Define the boundary for parallel application scopes. Effect runs parallel finalizers on other fibers and exposes no supported way to identify which arbitrary fork a closer joins. Use the existing `makeStopRequest` with an independent supervisor. Test that the parallel finalizer receives acceptance and that an external caller waits for all finalizers.
+3. An active snapshot returned by the stop transition is still terminal. Publish it to snapshot subscribers through the existing post-cleanup delivery, along with the `changes` update.
+
 ## Review Triage Log
 
+### 2026-11-20 — First review pass
+
+- verdicts: 4 findings — high 4, medium 0, low 0, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A parallel finalizer can wait for its own actor stop — the startup baseline returned, but the termination build left both the finalizer and stop waiting. Use the explicit stop request for this scope boundary.
+  - `[high]` `[defer]` An inherited child marker can release an independent parent stop before cleanup — both builds returned the fork while a latch held child cleanup. Story 5.2 owns the existing joined and independent fork boundary.
+  - `[high]` `[bad_plan]` A dynamically invoked child's initial resource finalizer can block parent stop — the new build stranded both when the finalizer restored the parent's processing context. The startup baseline returned. Track the actual cleanup fiber through the scope tree.
+  - `[high]` `[patch]` A stop transition that returns an active snapshot notifies subscribers during cleanup — both builds produced the snapshot before release. The story requires the new cleanup barrier to cover that notification.
 ## Verification
 
 Run the focused Vitest and upstream commands in the story. Run both Effect builds and the committed peer probe. Regenerate the certificate and run `pnpm check` and `pnpm test:coverage --maxWorkers=2`.
+
+Results at `d682bcbc0af01cfa6246c1918b80f30384a3d28c`:
+
+- COV-1 and CONC-2 passed 237 checks. The five affected XState files passed 168 checks.
+- The source builds and compiled termination probes passed on Effect 4.0.0 and 4.1.4.
+- `pnpm check` and `pnpm docs:audit` passed. The regenerated certificate kept all three proofs.
+- `pnpm test:coverage --maxWorkers=2` passed all 4,046 tests. Lines reached 98.40% and branches reached 95.38%.
+- A separate runtime probe verified stopped pre-start error readers and no parent event from an unstarted child.
 
 ## Prior Blocked Run
 

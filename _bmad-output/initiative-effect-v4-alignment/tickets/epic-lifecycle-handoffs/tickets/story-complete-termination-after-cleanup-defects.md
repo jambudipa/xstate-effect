@@ -56,9 +56,10 @@ Terminal readers, sends and parent stop complete after cleanup, including defect
    **And** no caller observes terminal notification before cleanup finishes, with the initial snapshot exception in criterion 9.
 
 7. **Finalizer re-entry** (R13)
-   **Given** a finalizer is running during actor termination
-   **When** it calls the actor's stop operation
+   **Given** a finalizer runs during actor termination
+   **When** it calls stop from the actor's tracked cleanup fiber
    **Then** the re-entrant call returns without waiting for its own scope closure
+   **And** finalizers in parallel application scopes can use `makeStopRequest` and await acceptance
    **And** cleanup, terminal publication and external waiters complete afterward.
 
 8. **Reporter failure** (R12, R13)
