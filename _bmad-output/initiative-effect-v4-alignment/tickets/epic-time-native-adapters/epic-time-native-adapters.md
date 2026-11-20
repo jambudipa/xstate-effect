@@ -63,8 +63,8 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R29 | Retained | A4 and the COV-1 timer cases verify duplicate delivery, latest cancellation before either callback and shared-key deletion. The [timer plan](tickets/story-verify-timer-registration-and-cancellation-races-plan.md) records the checked compatibility boundary. |
 | R30 | Retained | C24 checks scoped retries and the statechart-owned timer, including the visible state, ID and exit cancellation. The [retry plan](tickets/story-verify-retries-and-deadlines-plan.md) records the peer checks. |
 | R31 | Retained | P9 checks match and timeout at the same simulated deadline. COV-2 verifies exact-time refusal and accepted deliveries crossing the agent deadline. See the [retry plan](tickets/story-verify-retries-and-deadlines-plan.md). |
-| R36 | Pending | A direct `tryPromise` signal candidate was rejected below; the full adapter review remains pending. |
-| R37 | Pending | Pending |
+| R36 | Evaluated | The direct `tryPromise` signal candidate changes synchronous throw input. Retained the current adapter. Both peer probes verify timing, parent delivery, emission and abort. See the [adapter plan](tickets/story-verify-native-adapter-boundaries-plan.md). |
+| R37 | Retained | C7, C8, C9, A7, A11, COV-2 and CONF-6 verify the boundary behaviors. The added COV-2 case checks joined reducer work, re-entry and stop. See the [adapter plan](tickets/story-verify-native-adapter-boundaries-plan.md). |
 
 ## Notes
 

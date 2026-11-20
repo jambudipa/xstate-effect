@@ -38,7 +38,8 @@ Promise and callback boundary tests and comparisons preserve synchronous behavio
    **Then** the target sees events in source order.
    **And** a thrown callback reaches the parent with the original error.
    **And** an Observable supplies its values before its completion or original error.
-   **And** termination invokes the callback disposer or Observable unsubscribe once.
+   **And** stopping an active actor invokes the callback disposer or Observable unsubscribe once.
+   **And** the Observable that terminates itself needs no unsubscribe afterward.
 
 4. **Preserve reducer and guard boundaries** (R37)
    **Given** a synchronous reducer calls a scope member that starts Effect work
