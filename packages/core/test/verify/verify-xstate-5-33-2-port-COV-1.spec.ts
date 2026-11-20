@@ -9885,6 +9885,49 @@ describe("COV-1 src root modules: runtime, engine, persistence", () => {
     })
   )
 
+  it.effect("[COV-1] a slow emissions reader drains its buffer on stop, done, and error", () =>
+    Effect.forEach(["stop", "done", "error"], (outcome) => Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const received: Array<string> = []
+      const actor = yield* createActor(makeActorLogic<CountSnapshot, EventObject, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event) => Effect.gen(function* () {
+          if (event.type === "FAIL") return yield* Effect.die("actor error")
+          if (event.type === "FINISH") return { ...snapshot, status: "done" }
+          if (event.type === "FIRST" || event.type === "SECOND") {
+            const { emit } = yield* ActorScope
+            yield* emit(event)
+          }
+          return snapshot
+        }),
+      }))
+      const draining = yield* Effect.forkChild(Stream.runForEach(actor.emissions, (event) => Effect.gen(function* () {
+        received.push(event.type)
+        if (event.type === "FIRST") {
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+        }
+      })), { startImmediately: true })
+
+      yield* actor.start
+      yield* actor.send({ type: "FIRST" })
+      yield* Deferred.await(entered)
+      yield* actor.send({ type: "SECOND" })
+      if (outcome === "stop") {
+        yield* actor.stop
+      } else {
+        yield* actor.send({ type: outcome === "done" ? "FINISH" : "FAIL" })
+      }
+
+      assert.deepStrictEqual(received, ["FIRST"])
+      assert.deepStrictEqual(yield* Stream.runCollect(actor.emissions), [])
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(draining)
+      assert.deepStrictEqual(received, ["FIRST", "SECOND"])
+    }), { discard: true })
+  )
+
   it.effect("[COV-1] the emissions stream ends when the actor stops or is done, after the last event it gives; a stream run after the end ends at once", () =>
     Effect.gen(function* () {
       const machine = createMachine({
