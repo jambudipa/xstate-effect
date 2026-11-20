@@ -19,6 +19,7 @@ import {
   Fiber,
   Predicate,
   Record,
+  Scheduler as EffectScheduler,
   Scope,
   Duration,
   pipe,
@@ -586,8 +587,12 @@ const makeSystem = (
 /**
  * The outbox of a system, in the system's scope: what a clock's plain timer callback posts runs
  * at once, inside the callback (upstream relays inside it).
+ * Keep the creator's execution mode while giving these callbacks their own scheduler lifetime.
  */
-const makeSystemOutbox: Effect.Effect<Outbox.Outbox, never, Scope.Scope> = Outbox.make
+const makeSystemOutbox: Effect.Effect<Outbox.Outbox, never, Scope.Scope> =
+  Effect.flatMap(EffectScheduler.Scheduler, ({ executionMode }) =>
+    Effect.provideService(Outbox.make, EffectScheduler.Scheduler, new EffectScheduler.MixedScheduler(executionMode))
+  )
 
 // ============================================================
 // SCHEDULER LIVE LAYER

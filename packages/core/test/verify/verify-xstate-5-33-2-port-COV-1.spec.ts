@@ -876,6 +876,84 @@ describe("COV-1 timer registration and ownership", () => {
       assert.strictEqual(snapshot.status, "active")
     })
   )
+
+  it.effect("[COV-1] native timer delivery retains its own scheduler, context and scope", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.make()
+      const fallback = new Scheduler.MixedScheduler("async")
+      let retired = false
+      let forceYield = false
+      const creator: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => forceYield,
+        makeDispatcher: () => {
+          const dispatcher = fallback.makeDispatcher()
+          return {
+            scheduleTask: (task, priority) => { if (!retired) dispatcher.scheduleTask(task, priority) },
+            flush: () => dispatcher.flush(),
+          }
+        },
+      }
+      const captured = Context.Reference("cov1/timerContext", { defaultValue: () => "default" })
+      const observed: Array<string> = []
+      let fire = () => {}
+      const clock = {
+        setTimeout: (callback: () => void) => { fire = callback; return 1 },
+        clearTimeout: () => {},
+      }
+      const actor = yield* Effect.scoped(Effect.gen(function* () {
+        yield* Effect.addFinalizer(() => Effect.sync(() => { retired = true }))
+        return yield* Scope.provide(Effect.provideService(
+          Effect.provideService(createActor(ticker, { clock }), captured, "captured"),
+          Scheduler.Scheduler,
+          creator
+        ), owner)
+      }))
+      const blocked = yield* Deferred.make<void>()
+      let interrupted = false
+      yield* actor.start
+      yield* actor.system.inspect((event) => Effect.gen(function* () {
+        if (event.type !== "@xstate.event") return
+        switch (event.event.type) {
+          case "INLINE":
+            observed.push(yield* captured)
+            return
+          case "TICK":
+            yield* Effect.yieldNow
+            observed.push(yield* captured)
+            return
+          case "BLOCKED":
+            yield* Effect.onInterrupt(
+              Effect.andThen(Deferred.succeed(blocked, undefined), Effect.never),
+              () => Effect.sync(() => { interrupted = true })
+            )
+        }
+      }))
+      const schedule = (type: string) => actor.system.scheduler.schedule(actor, actor, { type }, 0, Option.some("timer"))
+      yield* schedule("INLINE")
+      yield* Effect.sync(() => fire())
+      assert.deepStrictEqual(observed, ["captured"])
+      yield* actor.send({ type: "BARRIER" })
+
+      forceYield = true
+      yield* schedule("TICK")
+      yield* Effect.sync(() => fire())
+      const delivered = yield* eventually(Effect.map(actor.getSnapshot, (snapshot) => snapshot.context.ticks === 1))
+      assert.isTrue(delivered)
+      assert.deepStrictEqual(observed, ["captured", "captured"])
+
+      yield* schedule("BLOCKED")
+      yield* Effect.sync(() => fire())
+      assert.isTrue(yield* waitForStartupLatch(blocked))
+      const observers = yield* Scope.make()
+      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      assert.isTrue(yield* eventually(Effect.sync(() => closing.pollUnsafe() !== undefined)))
+      yield* Fiber.join(closing)
+      yield* Scope.close(observers, Exit.void)
+      assert.isTrue(retired)
+      assert.isTrue(interrupted)
+    })
+  )
 })
 
 describe("COV-1 supervised stop requests", () => {
