@@ -623,16 +623,18 @@ const ActorProto = Object.assign(Object.create(ActorClass.prototype) as object, 
 // MAILBOX
 // ============================================================
 
-/** One event in an actor's mailbox. */
 /** A send or start barrier and its identity in the actor's waiter map. */
 interface Waiter {
+  /** A unique key for this acknowledgement. */
   readonly key: symbol
+  /** The acknowledgement observed by the sender or startup caller. */
   readonly done: Deferred.Deferred<void>
 }
 
 /** Allocates a fresh identity and acknowledgement on every execution. */
 const makeWaiter = Effect.map(Deferred.make<void>(), (done): Waiter => ({ key: Symbol(), done }))
 
+/** One event in an actor's mailbox. */
 type Envelope<TEvent extends EventObject> =
   | {
       readonly kind: "event"
