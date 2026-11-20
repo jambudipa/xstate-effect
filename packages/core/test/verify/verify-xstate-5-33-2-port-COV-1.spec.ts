@@ -1522,6 +1522,56 @@ const waitForStartupLatch = (entered: Deferred.Deferred<void>) =>
     return Option.isSome(yield* Fiber.join(waiting))
   })
 
+describe("COV-1 mailbox waiters", () => {
+  it.effect("[COV-1] a held burst preserves event and acknowledgement order across sender interruption and stop", () =>
+    Effect.forEach(["drain", "stop"] as const, (outcome) => Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const processed: Array<number> = []
+      const acknowledged: Array<number> = []
+      const actor = yield* createActor(makeActorLogic<CountSnapshot, { type: "ITEM"; index: number }, unknown>({
+        ...counterMembers,
+        transition: (snapshot, event) => Effect.gen(function* () {
+          if (event.type !== "ITEM") return snapshot
+          if (event.index === 0) {
+            yield* Deferred.succeed(entered, undefined)
+            yield* Deferred.await(release)
+          }
+          processed.push(event.index)
+          return { ...snapshot, count: snapshot.count + 1 }
+        }),
+      }))
+      yield* actor.start
+      const send = (index: number) => Effect.forkChild(
+        Effect.tap(actor.send({ type: "ITEM", index }), () => Effect.sync(() => { acknowledged.push(index) })),
+        { startImmediately: true }
+      )
+      const first = yield* send(0)
+      yield* Deferred.await(entered)
+      const second = yield* send(1)
+      const interrupted = yield* send(2)
+      const last = yield* send(3)
+      const pending = [first, second, interrupted, last].every((fiber) => fiber.pollUnsafe() === undefined)
+      yield* Fiber.interrupt(interrupted)
+      const interruption = yield* Fiber.await(interrupted)
+      const stop = outcome === "stop"
+        ? yield* Effect.forkChild(actor.stop, { startImmediately: true })
+        : undefined
+      const held = [...processed]
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(first)
+      yield* Fiber.join(second)
+      yield* Fiber.join(last)
+      if (stop !== undefined) yield* Fiber.join(stop)
+
+      assert.isTrue(pending)
+      assert.isTrue(Exit.isFailure(interruption) && Cause.hasInterruptsOnly(interruption.cause))
+      assert.deepStrictEqual(held, [])
+      assert.deepStrictEqual(processed, outcome === "stop" ? [0] : [0, 1, 2, 3])
+      assert.deepStrictEqual(acknowledged, [0, 1, 3])
+    }), { discard: true }))
+})
+
 describe("COV-1 terminal publication", () => {
   it.effect("[COV-1] [P0] a child publishes its outcome after defective cleanup", () =>
     Effect.forEach(["done", "error"] as const, (outcome) => {
