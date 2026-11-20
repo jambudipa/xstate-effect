@@ -664,6 +664,220 @@ interface CountSnapshot extends SnapshotType {
   readonly count: number
 }
 
+describe("COV-1 timer registration and ownership", () => {
+  it.effect("[COV-1] immediate Effect and native timers deliver once and leave no pending record", () =>
+    Effect.forEach(["effect", "native"] as const, (mode) => Effect.gen(function* () {
+      const immediate: Scheduler.Scheduler = {
+        executionMode: "async",
+        shouldYield: () => false,
+        makeDispatcher: () => ({ scheduleTask: (task) => task(), flush: () => {} }),
+      }
+      const clock = {
+        setTimeout: (callback: () => void) => { callback(); return 1 },
+        clearTimeout: () => {},
+      }
+      const actor = yield* createActor(ticker, mode === "native" ? { clock } : {})
+      yield* actor.start
+      const scheduler = actor.system.scheduler
+      const schedule = scheduler.schedule(actor, actor, { type: "TICK" }, 0, Option.some("tick"))
+      yield* Effect.provideService(schedule, Scheduler.Scheduler, immediate)
+      yield* actor.send({ type: "BARRIER" })
+
+      assert.deepStrictEqual(yield* scheduler.scheduledEvents, {}, mode)
+      assert.strictEqual((yield* actor.getSnapshot).context.ticks, 1, mode)
+    }), { discard: true })
+  )
+
+  it.effect("[COV-1] cancellation during native registration drops the record before the handle exists", () =>
+    Effect.gen(function* () {
+      let duringInstall = Effect.void
+      let fire = () => {}
+      const cleared: Array<unknown> = []
+      const clock = {
+        setTimeout: (callback: () => void) => {
+          fire = callback
+          Effect.runSync(duringInstall)
+          return 1
+        },
+        clearTimeout: (handle: unknown) => { cleared.push(handle) },
+      }
+      const actor = yield* createActor(ticker, { clock })
+      yield* actor.start
+      const scheduler = actor.system.scheduler
+      duringInstall = scheduler.cancel(actor, "tick")
+      yield* scheduler.schedule(actor, actor, { type: "TICK" }, 0, Option.some("tick"))
+
+      assert.deepStrictEqual(yield* scheduler.scheduledEvents, {})
+      assert.deepStrictEqual(cleared, [])
+      yield* Effect.sync(() => fire())
+      yield* actor.send({ type: "BARRIER" })
+      assert.strictEqual((yield* actor.getSnapshot).context.ticks, 1)
+      assert.deepStrictEqual(yield* scheduler.scheduledEvents, {})
+    })
+  )
+
+  it.effect("[COV-1] failed native registration restores the earlier record and keeps its handle", () =>
+    Effect.gen(function* () {
+      const defect = new Error("native registration failed")
+      let failInstall = false
+      let inspectInstall = Effect.void
+      let installing: ReadonlyArray<string> = []
+      const cleared: Array<unknown> = []
+      const clock = {
+        setTimeout: () => {
+          if (failInstall) {
+            Effect.runSync(inspectInstall)
+            throw defect
+          }
+          return 1
+        },
+        clearTimeout: (handle: unknown) => { cleared.push(handle) },
+      }
+      const actor = yield* createActor(ticker, { clock })
+      const scheduler = actor.system.scheduler
+      yield* scheduler.schedule(actor, actor, { type: "TICK" }, 10, Option.some("same"))
+      const original = yield* scheduler.scheduledEvents
+      inspectInstall = Effect.map(scheduler.scheduledEvents, (pending) => {
+        installing = Object.values(pending).map((entry) => entry.event.type)
+      })
+      failInstall = true
+
+      for (const id of ["new", "same"]) {
+        const exit = yield* Effect.exit(scheduler.schedule(actor, actor, { type: "FAILED" }, 20, Option.some(id)))
+        assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) === defect)
+        assert.include(installing, "FAILED")
+        assert.deepStrictEqual(yield* scheduler.scheduledEvents, original)
+      }
+
+      yield* scheduler.cancel(actor, "same")
+      assert.deepStrictEqual(yield* scheduler.scheduledEvents, {})
+      assert.deepStrictEqual(cleared, [1])
+    })
+  )
+
+  it.effect("[COV-1] failed native registration preserves intervening cancellation and replacement", () =>
+    Effect.forEach(["cancel", "replace"] as const, (operation) => Effect.gen(function* () {
+      const defect = new Error("native registration failed")
+      let duringInstall = Effect.void
+      let attempts = 0
+      const clock = {
+        setTimeout: () => {
+          attempts += 1
+          if (attempts === 2) {
+            Effect.runSync(duringInstall)
+            throw defect
+          }
+          return attempts
+        },
+        clearTimeout: () => {},
+      }
+      const actor = yield* createActor(ticker, { clock })
+      const scheduler = actor.system.scheduler
+      const schedule = (type: string) => scheduler.schedule(actor, actor, { type }, 10, Option.some("same"))
+      yield* schedule("TICK")
+      duringInstall = operation === "cancel" ? scheduler.cancel(actor, "same") : schedule("REPLACED")
+
+      const exit = yield* Effect.exit(schedule("FAILED"))
+      assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) === defect)
+      const pending = Object.values(yield* scheduler.scheduledEvents).map((event) => event.event.type)
+      assert.deepStrictEqual(pending, operation === "cancel" ? [] : ["REPLACED"])
+    }), { discard: true })
+  )
+
+  it.effect("[COV-1] overlapping native registration failures restore the last valid record", () =>
+    Effect.gen(function* () {
+      const defect = new Error("native registration failed")
+      let duringInstall = () => {}
+      let attempts = 0
+      const clock = {
+        setTimeout: () => {
+          attempts += 1
+          if (attempts === 1) return 1
+          if (attempts === 2) duringInstall()
+          throw defect
+        },
+        clearTimeout: () => {},
+      }
+      const actor = yield* createActor(ticker, { clock })
+      const scheduler = actor.system.scheduler
+      const schedule = (type: string) => scheduler.schedule(actor, actor, { type }, 10, Option.some("same"))
+      const pending = Effect.map(scheduler.scheduledEvents, (events) => Object.values(events).map((entry) => entry.event.type))
+      yield* schedule("ORIGINAL")
+
+      const held = heldActorScheduler()
+      const holdAfterRegistration: Scheduler.Scheduler = {
+        ...held.scheduler,
+        shouldYield: () => held.pending === 0 && Effect.runSync(pending).includes("INNER"),
+      }
+      held.hold()
+      const state: { inner?: Fiber.Fiber<void> } = {}
+      duringInstall = () => {
+        state.inner = Effect.runFork(Effect.provideService(schedule("INNER"), Scheduler.Scheduler, holdAfterRegistration))
+      }
+
+      const outer = yield* Effect.exit(schedule("OUTER"))
+      assert.isTrue(Exit.isFailure(outer) && Cause.squash(outer.cause) === defect)
+      assert.strictEqual(held.pending, 1)
+      assert.deepStrictEqual(yield* pending, ["INNER"])
+      held.release()
+      const inner = yield* Fiber.await(Option.getOrThrow(Option.fromUndefinedOr(state.inner)))
+      assert.isTrue(Exit.isFailure(inner) && Cause.squash(inner.cause) === defect)
+      assert.deepStrictEqual(yield* pending, ["ORIGINAL"])
+    })
+  )
+
+  it.effect("[COV-1] a duplicate's first delivery removes the key and leaves its later delivery eligible", () =>
+    Effect.gen(function* () {
+      const clock = new SimulatedClock()
+      const received: Array<string> = []
+      const logic = fromTransition((count: number, event: EventObject) => {
+        received.push(event.type)
+        return count
+      }, 0)
+      const actor = yield* createActor(logic, { clock })
+      yield* actor.start
+      const scheduler = actor.system.scheduler
+      yield* scheduler.schedule(actor, actor, { type: "FIRST" }, 10, Option.some("same"))
+      yield* scheduler.schedule(actor, actor, { type: "SECOND" }, 20, Option.some("same"))
+      yield* scheduler.schedule(actor, actor, { type: "THIRD" }, 20, Option.some("other"))
+
+      yield* clock.increment(10)
+      assert.deepStrictEqual(received, ["FIRST"])
+      assert.deepStrictEqual(Object.keys(yield* scheduler.scheduledEvents), [`${actor.sessionId}.other`])
+      yield* scheduler.cancel(actor, "same")
+      yield* clock.increment(10)
+      assert.deepStrictEqual(received, ["FIRST", "SECOND", "THIRD"])
+      assert.deepStrictEqual(yield* scheduler.scheduledEvents, {})
+    })
+  )
+
+  it.effect("[COV-1] stopping a timer's source prevents delivery to a live sibling", () =>
+    Effect.gen(function* () {
+      const clock = new SimulatedClock()
+      const root = yield* createActor(createMachine({
+        entry: [
+          spawnChild(ticker, { id: "source", systemId: "source" }),
+          spawnChild(ticker, { id: "target", systemId: "target" }),
+        ],
+        on: { STOP_SOURCE: { actions: stopChild("source") } },
+      }), { clock })
+      yield* root.start
+      const source = Option.getOrThrow(yield* root.system.get("source"))
+      const target = Option.getOrThrow(yield* root.system.get("target"))
+      const scheduler = root.system.scheduler
+      yield* scheduler.schedule(source, target, { type: "TICK" }, 10, Option.some("tick"))
+      assert.deepStrictEqual(Object.keys(yield* scheduler.scheduledEvents), [`${source.sessionId}.tick`])
+
+      yield* root.send({ type: "STOP_SOURCE" })
+      assert.deepStrictEqual(yield* scheduler.scheduledEvents, {})
+      yield* clock.increment(10)
+      const snapshot = yield* target.getSnapshotUntyped
+      assert.deepStrictEqual(contextOf(snapshot), { ticks: 0 })
+      assert.strictEqual(snapshot.status, "active")
+    })
+  )
+})
+
 describe("COV-1 supervised stop requests", () => {
   it.effect("[COV-1] [P0] a terminal finalizer requests stop without waiting for its own cleanup", () =>
     Effect.forEach(["sequential", "parallel"] as const, (strategy) =>
