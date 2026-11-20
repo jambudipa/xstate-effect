@@ -3,14 +3,14 @@ title: "End emissions through PubSub"
 type: refactor
 ticket: 1
 created: '2026-11-20'
-status: in-progress
+status: done
 baseline_revision: 835374d06016ae4c831a6fa8143ca2da415a7b13
 route: oneshot
 route_source: auto
 risk: medium
-review: ''
-review_source: ''
-lenses_ran: []
+review: quick
+review_source: pinned
+lenses_ran: [quick]
 review_loop_iteration: 0
 followup_review_recommended: false
 context: []
@@ -36,8 +36,30 @@ The source change is local to `packages/core/src/Actor.ts`. The COV-1 emission t
 
 ## Review Triage Log
 
+### 2026-11-20 — Quick review
+
+- verdicts: 1 finding — high 0, medium 0, low 1, false 0, maybe-false 0
+- findings:
+  - `[low]` `[reject]` The draft named suites without exact commands. This is a plan documentation item. The verification section records the commands and results below.
+
 ## Verification
 
-- Run COV-1 and CONC-2 from `packages/core`. Run the `emit`, `actor`, `invoke` and `errors` upstream rewrites.
-- Build the source on Effect 4.1.4 and 4.0.0. Run the compiled actor termination probe and a focused emissions drain probe on both versions. Confirm the primitive rejects a publish after end.
-- Regenerate the settlement certificate and run the package checks. Run full coverage on the resulting source.
+Run the following from `packages/core`:
+
+- `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts` — 241 tests passed.
+- `CI=true pnpm exec vitest run --config vitest.upstream.config.ts test/upstream/actor.test.ts test/upstream/invoke.test.ts test/upstream/errors.test.ts test/upstream/emit.test.ts` — 164 tests passed.
+- `pnpm build && node dist/scripts/certify.js scripts/settlement.config.mjs` — the build passed and the certifier regenerated the proofs.
+- `pnpm check` — passed lint, typecheck, build, settlement and 14 bin tests.
+- `pnpm test:coverage --maxWorkers=2` — 4,050 tests passed in 160 files. Line coverage was 98.40% and branch coverage was 95.38%.
+
+The same source built against Effect 4.0.0 in isolation with `./node_modules/.bin/tsc -p tsconfig.build.json`. The commands below passed from the 4.0.0 and 4.1.4 package roots. Give each reader the same terminal behavior on both versions.
+
+- `node --input-type=module < scripts/probe-termination-peer-floor.mjs` from the development root. From the isolated root, read the same script from the development package. The termination probe passes.
+- `node --input-type=module < /tmp/effect-stop-review.DCLhZq/actor-emissions.mjs` — drains buffered values in order after stop, done, error or owner closure. Late readers get no values. SHA-256 `153906b6807f15f3f7c7f32cc61d010c2b10a082bb64b2f2bca78f9679de973d`.
+- `node --input-type=module < /tmp/effect-alignment-review-probes/pubsub-end-peer.mjs` — returns `{"ended":true,"afterEnd":false,"early":["first","second"],"late":[]}`. SHA-256 `7813ce58c1ee442fef0cd0d5e8263140d06616b809d150eb1239ae7fdf02ffb7`.
+
+## Auto Run Result
+
+Commit `3cb41488` uses `PubSub.end` for the existing actor termination signals. `Stream.fromPubSub` receives the terminal marker and ends the stream. The existing lifecycle owns the timing. The new COV-1 test holds the first callback until termination so the second item remains in the buffer. Both Effect peers preserve buffered order and end late reads.
+
+The quick review found one documentation gap. The commands above record the expected and observed results from `0da9144f7e4e78ffbdeed32095d80fc0c995de34`.
