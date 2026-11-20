@@ -254,8 +254,9 @@ A joined fork can inherit the re-entry context, which lets the finalizer join th
 continue. A raw `Effect.forkIn` can also inherit that context in an independent scope. Its result
 can arrive before cleanup completes.
 
-For independent startup completion, create a coordinator before the finalizer runs. Give it a
-supervisor scope that stays open through cleanup.
+For independent startup completion, create the coordinator from an application fiber outside
+actor processing and cleanup. A fork made during actor startup or an action can inherit that
+actor's processing context. Give the coordinator a supervisor scope that stays open through cleanup.
 
 ```ts
 import type { AnyActor } from "@jambudipa/xstate-effect"
@@ -276,8 +277,9 @@ export const makeStartCoordinator = (actor: AnyActor, supervisor: Scope.Scope) =
   })
 ```
 
-Use `request` in the finalizer. Await `completion` from outside the cleanup cycle. To start a
-replacement after cleanup, create a new actor reference.
+Use `request` in the finalizer. Await `completion` for the old actor in the supervisor, outside
+the cleanup cycle. To replace the old actor, create and start a new actor in the supervisor
+scope after that wait.
 
 For an independent stop, wait for request acceptance in the finalizer. Observe completion
 outside the cleanup cycle. Follow the supervisor requirements for [makeStopRequest](#makestoprequest).
