@@ -38,7 +38,7 @@ export interface Outbox {
   readonly post: (deliver: Effect.Effect<void>) => void
 }
 
-/** What an outbox holds: whether it is open, the fiber that runs its deliveries, and those waiting. */
+/** Whether the outbox is open and the state of its delivery runner. */
 interface OutboxState {
   /** True until the scope closes; a closed outbox drops every post and never opens again. */
   readonly open: boolean
