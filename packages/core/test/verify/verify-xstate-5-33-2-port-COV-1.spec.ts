@@ -3220,9 +3220,10 @@ describe("COV-1 actor construction registration", () => {
 
 describe("COV-1 invoked actor resource ownership", () => {
   it.effect.each([
-    { constrained: false, expectedPeak: 2 },
-    { constrained: true, expectedPeak: 1 },
-  ])("[COV-1] invoked resources reach peak $expectedPeak and release on state exit", ({ constrained, expectedPeak }) =>
+    { scenario: "independent work", constrained: false, exitWhileWaiting: false, expectedPeak: 2 },
+    { scenario: "shared permit handoff", constrained: true, exitWhileWaiting: false, expectedPeak: 1 },
+    { scenario: "state exit with a held permit", constrained: true, exitWhileWaiting: true, expectedPeak: 1 },
+  ])("[COV-1] invoked resources release after $scenario", ({ constrained, exitWhileWaiting, expectedPeak }) =>
     Effect.gen(function* () {
       const SharedPermit = Context.Service<Semaphore.Semaphore>("COV-1/SharedPermit")
       const permit = yield* Semaphore.make(1)
@@ -3233,6 +3234,7 @@ describe("COV-1 invoked actor resource ownership", () => {
       const releases: Array<string> = []
       let active = 0
       let peak = 0
+      let secondInterrupted = false
       const work = (id: string, entered: Deferred.Deferred<void>, hold: Effect.Effect<void>) => {
         const resource = Effect.acquireUseRelease(
           Effect.sync(() => {
@@ -3245,23 +3247,29 @@ describe("COV-1 invoked actor resource ownership", () => {
             releases.push(id)
           })
         )
-        return fromEffect(() => Effect.gen(function* () {
-          if (id === "second") yield* Deferred.succeed(secondReady, undefined)
+        const run = Effect.gen(function* () {
+          if (id === "second") {
+            yield* Deferred.await(firstEntered)
+            yield* Deferred.succeed(secondReady, undefined)
+          }
           if (constrained) {
             const shared = yield* SharedPermit
             return yield* shared.withPermit(resource)
           }
           return yield* resource
-        }))
+        })
+        return fromEffect(() => id === "second"
+          ? Effect.onInterrupt(run, () => Effect.sync(() => { secondInterrupted = true }))
+          : run)
       }
+      const holder = { id: "first", src: work("first", firstEntered, Deferred.await(releaseFirst)) }
+      const waiter = { id: "second", src: work("second", secondEntered, Effect.never) }
       const machine = createMachine({
         initial: "work",
         states: {
           work: {
-            invoke: [
-              { id: "first", src: work("first", firstEntered, Deferred.await(releaseFirst)) },
-              { id: "second", src: work("second", secondEntered, Effect.never) },
-            ],
+            // Stop the waiter while the holder still has the permit.
+            invoke: exitWhileWaiting ? [waiter, holder] : [holder, waiter],
             on: { LEAVE: "idle" },
           },
           idle: {},
@@ -3273,15 +3281,17 @@ describe("COV-1 invoked actor resource ownership", () => {
       yield* Deferred.await(secondReady)
       if (constrained) {
         assert.isFalse(yield* Deferred.isDone(secondEntered), "the second child waits for the shared permit")
-        yield* Deferred.succeed(releaseFirst, undefined)
+        if (!exitWhileWaiting) yield* Deferred.succeed(releaseFirst, undefined)
       }
-      yield* Deferred.await(secondEntered)
+      if (!exitWhileWaiting) yield* Deferred.await(secondEntered)
       assert.strictEqual(peak, expectedPeak)
       assert.strictEqual(active, expectedPeak)
 
       yield* actor.send({ type: "LEAVE" })
       assert.strictEqual(active, 0)
-      assert.sameMembers(releases, ["first", "second"])
+      assert.isTrue(secondInterrupted)
+      assert.strictEqual(yield* Deferred.isDone(secondEntered), !exitWhileWaiting)
+      assert.sameMembers(releases, exitWhileWaiting ? ["first"] : ["first", "second"])
       assert.isTrue(Option.isSome(yield* permit.withPermitsIfAvailable(1)(Effect.void)))
     }))
 })
