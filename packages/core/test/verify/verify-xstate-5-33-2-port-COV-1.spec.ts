@@ -11896,56 +11896,69 @@ describe("COV-1 diagnostics ownership and sample points", () => {
     })
   )
 
-  it.effect("[COV-1] owner closure counts each original cleanup failure without changing its cause", () =>
-    Effect.forEach(["propagated", "independent", "reused"], (variant) => {
+  it.effect("[COV-1] optional cleanup reports match the failed lifetime closes without changing their causes", () =>
+    Effect.forEach(["propagated", "independent", "reused", "invoked"], (variant) => {
+      const invoked = variant === "invoked"
+      const reused = variant === "reused" || invoked
       const childDefect = new Error("child cleanup")
-      const parentDefect = variant === "reused" ? childDefect : new Error("independent parent cleanup")
+      const parentDefect = reused ? childDefect : new Error("independent parent cleanup")
       const siblingDefect = new Error("sibling cleanup")
       const childFailure = Effect.die(childDefect)
-      const parentFailure = variant === "reused" ? childFailure : Effect.die(parentDefect)
-      const reports: Array<unknown> = []
+      const parentFailure = reused ? childFailure : Effect.die(parentDefect)
+      const reports: Array<{ readonly actorId: unknown; readonly reasons: unknown }> = []
+      const causes: Array<Cause.Cause<unknown>> = []
 
       return Effect.gen(function* () {
         const owner = yield* Scope.fork(yield* Effect.scope)
-        const parent = yield* Scope.provide(createActor(makeActorLogic({
-          ...counterMembers,
-          start: () => variant === "propagated" ? Effect.void : Effect.addFinalizer(() => parentFailure),
-        }), { id: "parent", diagnostics: true }), owner)
+        const options = { id: "parent", diagnostics: true }
+        const install = Effect.addFinalizer(() => childFailure)
+        const parent = invoked
+          ? yield* Scope.provide(createActor(createMachine({
+            entry: () => install,
+            invoke: { id: "worker", src: fromEffect(() => Effect.andThen(install, Effect.never)) },
+          }), options), owner)
+          : yield* Scope.provide(createActor(makeActorLogic({
+            ...counterMembers,
+            start: () => variant === "propagated" ? Effect.void : Effect.addFinalizer(() => parentFailure),
+          }), options), owner)
         yield* parent.start
-        const children = [{ id: "child", defect: childDefect, failure: childFailure }]
+        const children = [{ id: invoked ? "worker" : "child", defect: childDefect, failure: childFailure }]
         if (variant === "independent") {
           children.push({ id: "sibling", defect: siblingDefect, failure: Effect.die(siblingDefect) })
         }
-        for (const { id, failure } of children) {
-          const child = yield* createActor(makeActorLogic({
-            ...counterMembers,
-            start: () => Effect.addFinalizer(() => failure),
-          }), { id, parent })
-          yield* child.start
+        if (!invoked) {
+          for (const { id, failure } of children) {
+            const child = yield* createActor(makeActorLogic({
+              ...counterMembers,
+              start: () => Effect.addFinalizer(() => failure),
+            }), { id, parent })
+            yield* child.start
+          }
         }
         const closed = yield* Effect.exit(Scope.close(owner, Exit.void))
         if (!Exit.isFailure(closed)) return assert.fail("expected the original cleanup cause")
         const defects = children.map(({ defect }) => defect)
-        const actors = children.map(({ id }) => id)
-        if (variant !== "propagated") {
-          defects.push(parentDefect)
-          actors.push("parent")
-        }
+        if (variant !== "propagated") defects.push(parentDefect)
         const { reasons } = closed.cause
         assert.lengthOf(reasons, defects.length)
         assert.sameMembers(reasons.flatMap((reason) => Cause.isDieReason(reason) ? [reason.defect] : []), defects)
-        if (variant === "reused") assert.strictEqual(reasons[0], reasons[1])
+        if (reused) assert.strictEqual(reasons[0], reasons[1])
         assert.strictEqual((yield* parent.getSnapshot).status, "stopped")
 
         const metrics = yield* Metric.snapshot
         const cleanup = metrics.find(({ id }) => id === "xstate.actor.cleanup_failures")?.state
-        assert.strictEqual(cleanup && "incremental" in cleanup ? cleanup.count : undefined, actors.length)
-        assert.sameDeepMembers(reports, actors.map((actorId) => ({ actorId, reasons: 1 })))
+        assert.strictEqual(cleanup && "incremental" in cleanup ? cleanup.count : undefined, causes.length)
+        assert.deepStrictEqual(reports.map(({ reasons }) => reasons), causes.map((cause) => cause.reasons.length))
+        assert.sameDeepMembers(reports, [
+          ...children.map(({ id }) => ({ actorId: id, reasons: 1 })),
+          { actorId: "parent", reasons: invoked ? 1 : defects.length },
+        ])
       }).pipe(
         Effect.provide(Context.make(Metric.MetricRegistry, new Map()).pipe(
           Context.add(References.MinimumLogLevel, "Debug")
         )),
-        Effect.provide(Logger.layer([Logger.make(({ logLevel, message }) => {
+        Effect.provide(Logger.layer([Logger.make(({ logLevel, message, cause }) => {
+          if (logLevel === "Error" && cause.reasons.some(Cause.isDieReason)) causes.push(cause)
           if (logLevel !== "Debug" || !Array.isArray(message)) return
           for (const entry of message) {
             if (Predicate.hasProperty(entry, "actorId") && Predicate.hasProperty(entry, "reasons")) {

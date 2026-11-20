@@ -2,7 +2,7 @@
  * @since 0.4.2
  * @module internal/diagnostics
  */
-import { Cause, Clock, Context, Duration, Effect, Exit, Metric, Option, Predicate, References } from "effect"
+import { Clock, Context, Duration, Effect, Exit, Metric, Option, Predicate, References } from "effect"
 
 /** Marks an opted-in actor system so matching copies of the library share its setting. */
 const DiagnosticsEnabled = Symbol.for("@jambudipa/xstate-effect/diagnostics")
@@ -63,64 +63,22 @@ export const terminated = (metrics: Context.Context<never>): Effect.Effect<void>
 export const timers = (metrics: Context.Context<never>, count: number): Effect.Effect<void> =>
   update(metrics, timerCount, count)
 
-/** The reasons already reported by cleanups nested within one actor's close. */
-interface CleanupClosure {
-  /** The owning system's captured metric context. */
-  readonly metrics: Context.Context<never>
-  /** Occurrence counts for propagated reasons from closures of the same system. */
-  readonly reasons: WeakMap<Cause.Reason<unknown>, number>
-}
-
-/** Carries the active closures so each system can filter its own propagated reasons. */
-const CleanupClosures = Context.Reference<ReadonlyArray<CleanupClosure>>(
-  "@jambudipa/xstate-effect/diagnostics/CleanupClosures",
-  { defaultValue: () => [] }
-)
-
-/** Tracks descendant failures for this invocation of a lifetime's finalizers. */
-export const withCleanup = <A, E, R>(
-  metrics: Context.Context<never>,
-  work: Effect.Effect<A, E, R>
-): Effect.Effect<A, E, R> =>
-  Effect.updateService(work, CleanupClosures, (ancestors) => [
-    ...ancestors,
-    { metrics, reasons: new WeakMap<Cause.Reason<unknown>, number>() },
-  ])
-
-/** Records a failed cleanup's own reasons and leaves the original cause with its caller. */
+/** Counts a failed lifetime close and summarizes the existing cleanup report. */
 export const cleanup = (
   metrics: Context.Context<never>,
   actorId: string,
   sessionId: string,
-  cause: Cause.Cause<unknown>
+  reasons: number
 ): Effect.Effect<void> =>
-  Effect.flatMap(CleanupClosures, (closures) => {
-    const descendants = closures.at(-1)?.reasons
-    const own = cause.reasons.filter((reason) => {
-      if (descendants === undefined) return true
-      const occurrences = descendants.get(reason)
-      if (occurrences === undefined) return true
-      if (occurrences === 1) descendants.delete(reason)
-      else descendants.set(reason, occurrences - 1)
-      return false
-    })
-    for (const ancestor of closures.slice(0, -1)) {
-      if (ancestor.metrics === metrics) {
-        const reasons = ancestor.reasons
-        for (const reason of own) reasons.set(reason, (reasons.get(reason) ?? 0) + 1)
-      }
-    }
-    if (own.every(Cause.isInterruptReason)) return Effect.void
-    return Effect.andThen(
-      update(metrics, cleanupCounter, 1),
-      observe(Effect.provide(Effect.logDebug({
-        type: "xstate.diagnostics.cleanup",
-        actorId,
-        sessionId,
-        reasons: own.length,
-      }), summaryContext))
-    )
-  })
+  Effect.andThen(
+    update(metrics, cleanupCounter, 1),
+    observe(Effect.provide(Effect.logDebug({
+      type: "xstate.diagnostics.cleanup",
+      actorId,
+      sessionId,
+      reasons,
+    }), summaryContext))
+  )
 
 /** Reads the monotonic clock synchronously and keeps clock defects in the measurement. */
 const timestamp = Effect.exit(Effect.map(Clock.Clock, (clock) => clock.monotonicTimeNanosUnsafe()))

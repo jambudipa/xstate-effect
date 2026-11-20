@@ -1831,14 +1831,12 @@ const build = <
         })
         const cleanup = Effect.onExit(interrupt, () =>
           resourceFirst ? Effect.onExit(releaseTransition, () => finalizers) : finalizers)
-        const close = Effect.onExit(cleanup, (cleanupExit) => Effect.gen(function* () {
+        yield* Effect.onExit(cleanup, (cleanupExit) => Effect.gen(function* () {
           // Only the fiber that ran the finalizers receives the full scope cause.
-          if (Exit.isFailure(cleanupExit)) {
-            if (!Cause.hasInterruptsOnly(cleanupExit.cause)) {
-              yield* Effect.catchCause(reportUnhandledError(cleanupExit.cause), () => Effect.void)
-            }
+          if (Exit.isFailure(cleanupExit) && !Cause.hasInterruptsOnly(cleanupExit.cause)) {
+            yield* Effect.catchCause(reportUnhandledError(cleanupExit.cause), () => Effect.void)
             if (Option.isSome(diagnostics)) {
-              yield* Diagnostics.cleanup(diagnostics.value, id, sessionId, cleanupExit.cause)
+              yield* Diagnostics.cleanup(diagnostics.value, id, sessionId, cleanupExit.cause.reasons.length)
             }
           }
           yield* Deferred.done(closed, Exit.void)
@@ -1846,8 +1844,7 @@ const build = <
           if (waitForPublication && stopInstalled && !reentrant) {
             yield* withSynchronousFlush(Deferred.await(ended))
           }
-        }))
-        yield* (Option.isSome(diagnostics) ? Diagnostics.withCleanup(diagnostics.value, close) : close).pipe(
+        })).pipe(
           Effect.updateService(ClosingActors, (closing) => [...closing, actor]),
           Effect.ensuring(Ref.update(closingScopes, (scopes) =>
             Option.match(previousClosures, {

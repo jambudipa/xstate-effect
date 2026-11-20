@@ -575,21 +575,6 @@ describe("COV-4 optional diagnostics helpers", () => {
     })
   )
 
-  it.effect("[COV-4] nested cleanup of a different system does not claim the caller's reasons", () =>
-    Effect.gen(function* () {
-      const first = yield* Diagnostics.capture
-      const second = yield* Diagnostics.capture
-      const reason = Cause.die("propagated across roots")
-      yield* Diagnostics.withCleanup(first, Effect.andThen(
-        Diagnostics.withCleanup(second, Diagnostics.cleanup(second, "second", "x:0", reason)),
-        Diagnostics.cleanup(first, "first", "x:0", reason)
-      ))
-
-      const cleanup = (yield* Metric.snapshot).find(({ id }) => id === "xstate.actor.cleanup_failures")?.state
-      assert.strictEqual(cleanup && "incremental" in cleanup ? cleanup.count : undefined, 2)
-    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
-  )
-
   it.effect("[COV-4] a defective timing sample preserves one execution and the macrostep's own failure", () =>
     Effect.forEach([1, 2], (failOnRead) => {
       const metricClockDefect = new Error("timing clock defect")
