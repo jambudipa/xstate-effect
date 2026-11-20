@@ -879,7 +879,7 @@ describe("COV-1 timer registration and ownership", () => {
 
   it.effect("[COV-1] native timer delivery retains its own scheduler, context and scope", () =>
     Effect.gen(function* () {
-      const owner = yield* Scope.make()
+      const owner = yield* Scope.fork(yield* Effect.scope, "sequential")
       const fallback = new Scheduler.MixedScheduler("async")
       let retired = false
       let forceYield = false
@@ -923,7 +923,7 @@ describe("COV-1 timer registration and ownership", () => {
             observed.push(yield* captured)
             return
           case "BLOCKED":
-            yield* Effect.onInterrupt(
+            return yield* Effect.onInterrupt(
               Effect.andThen(Deferred.succeed(blocked, undefined), Effect.never),
               () => Effect.sync(() => { interrupted = true })
             )
@@ -945,11 +945,9 @@ describe("COV-1 timer registration and ownership", () => {
       yield* schedule("BLOCKED")
       yield* Effect.sync(() => fire())
       assert.isTrue(yield* waitForStartupLatch(blocked))
-      const observers = yield* Scope.make()
-      const closing = yield* Effect.forkIn(Scope.close(owner, Exit.void), observers, { startImmediately: true })
+      const closing = yield* Effect.forkChild(Scope.close(owner, Exit.void), { startImmediately: true })
       assert.isTrue(yield* eventually(Effect.sync(() => closing.pollUnsafe() !== undefined)))
       yield* Fiber.join(closing)
-      yield* Scope.close(observers, Exit.void)
       assert.isTrue(retired)
       assert.isTrue(interrupted)
     })
