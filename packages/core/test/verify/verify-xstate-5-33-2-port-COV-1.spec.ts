@@ -62,7 +62,7 @@
  *   function, a cast or copied wrapper and a wrapper with a cast bound stay refused.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Chunk, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, HashMap, Inspectable, Logger, Option, Predicate, Result, Scheduler, Schema, Scope, Stream } from "effect"
+import { Cause, Chunk, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, HashMap, Inspectable, Logger, Option, Predicate, Result, Scheduler, Schema, Scope, Semaphore, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { ActorClass, allocateChild, buildChild, createSpawnFunction, restoreChild } from "../../src/Actor.js"
@@ -3216,6 +3216,74 @@ describe("COV-1 actor construction registration", () => {
         assert.isTrue(Option.exists(afterReplacement, (ref) => ref === replacementExit.value))
       }
     }), { discard: true }))
+})
+
+describe("COV-1 invoked actor resource ownership", () => {
+  it.effect.each([
+    { constrained: false, expectedPeak: 2 },
+    { constrained: true, expectedPeak: 1 },
+  ])("[COV-1] invoked resources reach peak $expectedPeak and release on state exit", ({ constrained, expectedPeak }) =>
+    Effect.gen(function* () {
+      const SharedPermit = Context.Service<Semaphore.Semaphore>("COV-1/SharedPermit")
+      const permit = yield* Semaphore.make(1)
+      const firstEntered = yield* Deferred.make<void>()
+      const secondReady = yield* Deferred.make<void>()
+      const secondEntered = yield* Deferred.make<void>()
+      const releaseFirst = yield* Deferred.make<void>()
+      const releases: Array<string> = []
+      let active = 0
+      let peak = 0
+      const work = (id: string, entered: Deferred.Deferred<void>, hold: Effect.Effect<void>) => {
+        const resource = Effect.acquireUseRelease(
+          Effect.sync(() => {
+            active += 1
+            peak = Math.max(active, peak)
+          }),
+          () => Effect.andThen(Deferred.succeed(entered, undefined), hold),
+          () => Effect.sync(() => {
+            active -= 1
+            releases.push(id)
+          })
+        )
+        return fromEffect(() => Effect.gen(function* () {
+          if (id === "second") yield* Deferred.succeed(secondReady, undefined)
+          if (constrained) {
+            const shared = yield* SharedPermit
+            return yield* shared.withPermit(resource)
+          }
+          return yield* resource
+        }))
+      }
+      const machine = createMachine({
+        initial: "work",
+        states: {
+          work: {
+            invoke: [
+              { id: "first", src: work("first", firstEntered, Deferred.await(releaseFirst)) },
+              { id: "second", src: work("second", secondEntered, Effect.never) },
+            ],
+            on: { LEAVE: "idle" },
+          },
+          idle: {},
+        },
+      })
+      const actor = yield* Effect.provideService(createActor(machine), SharedPermit, permit)
+      yield* actor.start
+      yield* Deferred.await(firstEntered)
+      yield* Deferred.await(secondReady)
+      if (constrained) {
+        assert.isFalse(yield* Deferred.isDone(secondEntered), "the second child waits for the shared permit")
+        yield* Deferred.succeed(releaseFirst, undefined)
+      }
+      yield* Deferred.await(secondEntered)
+      assert.strictEqual(peak, expectedPeak)
+      assert.strictEqual(active, expectedPeak)
+
+      yield* actor.send({ type: "LEAVE" })
+      assert.strictEqual(active, 0)
+      assert.sameMembers(releases, ["first", "second"])
+      assert.isTrue(Option.isSome(yield* permit.withPermitsIfAvailable(1)(Effect.void)))
+    }))
 })
 
 describe("COV-1 actor-owned startup", () => {
