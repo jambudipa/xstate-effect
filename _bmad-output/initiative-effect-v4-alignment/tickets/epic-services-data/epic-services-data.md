@@ -60,7 +60,7 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R19 | Retained | Both peers verified one shared layer resource, private registries and separate child releases. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
 | R33 | Retained | COV-1, COV-2 and C10b verified scoped service propagation and typed requirements. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
 | R34 | Retained | The handler inspection and strict Effect diagnostics verified the conventions. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
-| R35 | Pending | Pending |
+| R35 | Evaluated | Both peers preserved raw actor errors and full cleanup causes. The comparison retained Logger. [Verification](tickets/story-verify-failure-payload-and-cause-boundaries-plan.md#auto-run-result) |
 | R39 | Pending | Preliminary schema and persistence evidence recorded below; the story and final review remain pending. |
 | R40 | Pending | Preliminary boundary review recorded below; the story and final review remain pending. |
 

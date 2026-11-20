@@ -76,3 +76,77 @@ assert.equal(acquired, 1)
 assert.equal(released, 1)
 console.log(JSON.stringify({ acquired, released, childCleanups, rootRegistriesIsolated: true }))
 ```
+
+## Failure boundaries
+
+Set `probe=actor-cleanup`. The actor preserves the original error in its snapshot and stream. Logger receives both finalizer defects in cleanup order.
+
+<!-- probe: actor-cleanup -->
+
+```js
+import assert from "node:assert/strict"
+import { Cause, Effect, Exit, Fiber, Logger, Option, Stream } from "effect"
+import { active, createActor, makeActorLogic } from "./dist/index.js"
+
+const failure = { code: "original actor failure" }
+const first = new Error("first cleanup")
+const second = new Error("second cleanup")
+const causes = []
+const logger = Logger.make(({ cause }) => { if (cause.reasons.length > 0) causes.push(cause) })
+const recorded = Effect.scoped(Effect.gen(function* () {
+  const actor = yield* createActor(makeActorLogic({
+    getInitialSnapshot: () => Effect.succeed(active()),
+    getPersistedSnapshot: Effect.succeed,
+    start: () => Effect.gen(function* () {
+      yield* Effect.addFinalizer(() => Effect.die(first))
+      yield* Effect.addFinalizer(() => Effect.die(second))
+    }),
+    transition: (snapshot, event) => event.type === "FAIL" ? Effect.die(failure) : Effect.succeed(snapshot),
+  }))
+  yield* actor.start
+  const reader = yield* Effect.forkChild(Effect.exit(Stream.runDrain(actor.changes)), { startImmediately: true })
+  yield* actor.send({ type: "FAIL" })
+  const observation = yield* Fiber.join(reader)
+  assert(Exit.isFailure(observation))
+  assert.equal(Cause.squash(observation.cause), failure)
+  const snapshot = yield* actor.getSnapshot
+  assert.equal(snapshot.status, "error")
+  assert.equal(Option.getOrUndefined(snapshot.error), failure)
+}))
+await Effect.runPromise(Effect.provide(recorded, Logger.layer([logger])))
+assert.equal(causes.length, 1)
+assert.equal(causes[0].reasons.length, 2)
+assert.equal(causes[0].reasons[0].defect, second)
+assert.equal(causes[0].reasons[1].defect, first)
+console.log(JSON.stringify({ rawSnapshotAndStreamError: true, cleanupCauses: causes[0].reasons.map(({ defect }) => defect.message) }))
+```
+
+Set `probe=effect-error-reporter`. Logger receives the aggregate Cause with three reasons. ErrorReporter forwards the two distinct non-interruption errors. It copies the Error objects for reporting and suppresses the duplicate report.
+
+<!-- probe: effect-error-reporter -->
+
+```js
+import assert from "node:assert/strict"
+import { Cause, Effect, ErrorReporter, Logger } from "effect"
+
+const failure = new Error("failure")
+const cleanup = new Error("cleanup")
+const aggregate = Cause.combine(Cause.combine(Cause.fail(failure), Cause.die(cleanup)), Cause.interrupt(42))
+const log = []
+const reported = []
+const logger = Logger.make(({ cause }) => { log.push(cause) })
+const reporter = ErrorReporter.make(({ error }) => { reported.push(error) })
+
+await Effect.runPromise(Effect.gen(function* () {
+  yield* Effect.logError(aggregate)
+  yield* ErrorReporter.report(aggregate)
+  yield* ErrorReporter.report(aggregate)
+  yield* ErrorReporter.report(Cause.interrupt(42))
+}).pipe(Effect.provide(Logger.layer([logger])), Effect.provide(ErrorReporter.layer([reporter]))))
+
+assert.equal(log.length, 1)
+assert.equal(log[0], aggregate)
+assert.deepEqual(reported.map(({ message }) => message), ["failure", "cleanup"])
+assert(reported[0] !== failure && reported[1] !== cleanup)
+console.log(JSON.stringify({ logKeepsAggregateIdentity: true, reasons: aggregate.reasons.length, reporterErrors: reported.map(({ message }) => message), reporterCopiesErrors: true }))
+```
