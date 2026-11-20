@@ -15,7 +15,7 @@
  * inside that listener, before the next listener of the first emit (depth first). The port
  * does the same: a delivery posted from inside a delivery of the same outbox runs at once.
  */
-import { Array as Arr, Context, Effect, Fiber, MutableRef, Option } from "effect"
+import { Context, Effect, Fiber, MutableList, MutableRef, Option } from "effect"
 import type { Scope } from "effect"
 import { isolateCallback } from "./reportError.js"
 
@@ -49,12 +49,10 @@ interface OutboxState {
    * the `post` that started it is never recorded. The close interrupts it.
    */
   readonly fiber: Option.Option<Fiber.Fiber<void>>
-  /** The deliveries posted from outside a delivery, in post order; the run takes the head first. */
-  readonly waiting: ReadonlyArray<Effect.Effect<void>>
 }
 
 /** The state of a closed outbox: nothing runs, nothing waits. */
-const closed: OutboxState = { open: false, running: false, fiber: Option.none(), waiting: [] }
+const closed: OutboxState = { open: false, running: false, fiber: Option.none() }
 
 /** The outbox whose delivery the current fiber runs, by its identity; none outside a delivery. */
 const Delivering = Context.Reference<Option.Option<object>>("@jambudipa/xstate-effect/internal/outbox/Delivering", {
@@ -70,7 +68,8 @@ const Delivering = Context.Reference<Option.Option<object>>("@jambudipa/xstate-e
  */
 export const make: Effect.Effect<Outbox, never, Scope.Scope> = Effect.gen(function* () {
   const runFork = Effect.runForkWith(yield* Effect.context())
-  const state = MutableRef.make<OutboxState>({ open: true, running: false, fiber: Option.none(), waiting: [] })
+  const state = MutableRef.make<OutboxState>({ open: true, running: false, fiber: Option.none() })
+  const waiting = MutableList.make<Effect.Effect<void>>()
   // This outbox's identity in the fiber of each of its deliveries
   const identity: object = {}
   // The fibers of the nested deliveries that still run (they wait)
@@ -82,6 +81,7 @@ export const make: Effect.Effect<Outbox, never, Scope.Scope> = Effect.gen(functi
       const nestedFibers = MutableRef.get(nested)
       // Closed first, so that the interrupted delivery runs nothing after it
       MutableRef.set(state, closed)
+      MutableList.clear(waiting)
       MutableRef.set(nested, [])
       return Effect.andThen(
         Option.match(fiber, { onNone: () => Effect.void, onSome: Fiber.interrupt }),
@@ -113,12 +113,12 @@ export const make: Effect.Effect<Outbox, never, Scope.Scope> = Effect.gen(functi
   /** Takes the next waiting delivery off the outbox; with none waiting, the run ends. */
   const takeNext = (): Option.Option<Effect.Effect<void>> => {
     const current = MutableRef.get(state)
-    const next = Arr.head(current.waiting)
-    MutableRef.set(
-      state,
-      Option.isSome(next) ? { ...current, waiting: current.waiting.slice(1) } : { ...current, running: false, fiber: Option.none() }
-    )
-    return next
+    const next = MutableList.take(waiting)
+    if (next === MutableList.Empty) {
+      MutableRef.set(state, { ...current, running: false, fiber: Option.none() })
+      return Option.none()
+    }
+    return Option.some(next)
   }
 
   /** Runs every waiting delivery, in order, until none waits. */
@@ -141,10 +141,11 @@ export const make: Effect.Effect<Outbox, never, Scope.Scope> = Effect.gen(functi
         runNested(deliver)
         return
       }
-      MutableRef.set(state, { ...current, running: true, waiting: [...current.waiting, deliver] })
+      MutableList.append(waiting, deliver)
       if (current.running) {
         return
       }
+      MutableRef.set(state, { ...current, running: true })
       // The fiber runs at once, until a delivery waits or none is left
       const fiber = runFork(runWaiting)
       MutableRef.update(state, (now) => (now.running ? { ...now, fiber: Option.some(fiber) } : now))
