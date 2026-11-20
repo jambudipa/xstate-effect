@@ -40,6 +40,7 @@ All names on this page come from `@jambudipa/xstate-effect`.
 | [`clock`](#actoroptions) | `ActorSystem.Clock` | the Effect clock |
 | [`logger`](#actoroptions) | `(...args: ReadonlyArray<unknown>) => void` | Effect logging |
 | [`inspect`](#actoroptions) | `(event: InspectionEvent) => Effect.Effect<void>` | none |
+| [`diagnostics`](#optional-diagnostics) | `boolean` | `false` |
 | [`devTools`](#actoroptions) | `boolean \| DevToolsAdapter` | `false` |
 
 ### Members of the actor
@@ -175,6 +176,7 @@ optional, except `input` when `RequiredActorOptionsKeys<TLogic>` is `"input"`.
 | `clock` | `ActorSystem.Clock` | The clock that starts and clears the timers of delayed events: an object with `setTimeout` and `clearTimeout`, or a [`SimulatedClock`](./testing/simulated-clock.md). A root actor's system starts every delayed event of the system on it. Without one, timers run on the Effect clock. For an actor with a `parent`, it sets only the actor's `clock` member. |
 | `logger` | `(...args: ReadonlyArray<unknown>) => void` | The function that [`log`](./actions/log.md) actions call: `(label, value)` with a label, `(value)` without one. A root actor's system keeps it, so every child at any depth logs through it unless the child has its own. Without one, `log` actions go to Effect logging at their level. A logger that throws gives the actor status `error`. |
 | `inspect` | `(event: InspectionEvent) => Effect.Effect<void>` | An [inspection function](./inspection.md) for the system of a root actor. It is registered before every other one and stays registered while the actor's scope is open. An actor with a `parent` ignores it. |
+| `diagnostics` | `boolean` | Enables [optional Effect diagnostics](#optional-diagnostics) for the root actor's system. Children inherit the system setting. |
 | `devTools` | `boolean \| DevToolsAdapter` | `true` calls `devToolsAdapter` of the [`/dev` entry point](./dev.md) with the actor in `start`; a function is called instead of it; `false` registers nothing. It runs once, after the actor publishes the snapshot it starts from and before it processes the events sent before `start`. It does not run for an actor that is done or errored before `start`, or whose logic's `start` fails. A failure or a defect of the adapter makes `start` die, and the actor then processes no event. A child does not inherit it. |
 
 `ActorOptionsArgs<TLogic>` is the options argument as a rest tuple: `[options?: ActorOptions<TLogic>]`
@@ -202,6 +204,29 @@ const program = Effect.gen(function* () {
 
 void Effect.runPromise(Effect.scoped(program))
 ```
+
+## Optional diagnostics
+
+Pass `{ diagnostics: true }` to `createActor` for a root actor. The root and its children
+emit measurements through the current Effect metric registry and logger. Diagnostics default
+to off for each root. A child always uses its parent's system setting.
+
+| Effect metric | Type | Sample point |
+|---|---|---|
+| `xstate.actor.lifecycle` | Counter | Counts each completed actor construction with `phase=created` and each terminal publication with `phase=terminated`. |
+| `xstate.actor.cleanup_failures` | Counter | Counts one failed cleanup when the actor lifetime closes with a cause other than interruption alone. |
+| `xstate.actor.macrostep_duration` | Histogram | Records elapsed time in milliseconds when an event macrostep completes. The fixed attribute is `time_unit=milliseconds`. |
+| `xstate.actor.mailbox_depth` | Histogram | Samples the remaining queue depth just after an event leaves the mailbox. The sample is recorded when its macrostep completes. |
+| `xstate.system.pending_timers` | Histogram | Samples the logical pending timer count after a schedule, cancel or fire. |
+
+Read the measurements with Effect's `Metric.snapshot` or export them through the current
+registry. Metric attributes are fixed. The optional signals exclude event and context
+payloads, agent data and cleanup details.
+
+A failed cleanup also produces an `xstate.diagnostics.cleanup` message at Debug level. The
+message contains the actor ID, session ID and number of reasons in the cause. The existing
+cleanup error report still carries the cause. Telemetry defects leave event delivery and
+cleanup intact.
 
 ## The actor
 
