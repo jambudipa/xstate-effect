@@ -8,10 +8,10 @@ baseline_revision: 13331d480f43e87cac71a6d9ae51154c7e4f47fa
 route: full
 route_source: auto
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
-review_loop_iteration: 0
+review: quick
+review_source: pinned
+lenses_ran: [quick]
+review_loop_iteration: 1
 followup_review_recommended: false
 context:
   - _bmad-output/initiative-effect-v4-alignment/tickets/epic-time-native-adapters/tickets/story-verify-timer-registration-and-cancellation-races.md
@@ -75,8 +75,19 @@ The source and tests exceed the oneshot route. Keep the timer changes local to t
 ## Plan Change Log
 
 - 2026-11-20 — A controlled overlap showed that a failed registration could restore a second failed registration. Rollback now follows failed entries to the last valid predecessor. COV-1 pins this order.
+- 2026-11-20 — Review found a registration gap on either side of the clock call. Make logical registration, the native clock call, and native handle publication one synchronous operation. A clock can still re-enter before returning its handle, per the pinned rule. For the Effect clock, keep the existing scoped worker and verify cancellation hands off safely. Do not hold a lock over a clock callback.
+- Keep the earlier successful rollback, ordering, owner closure, captured services, synchronous prefix and peer-floor results. Guard callbacks from a failed attempt once the failure is known. Already committed deliveries and successful duplicates retain their existing semantics.
 
 ## Review Triage Log
+
+### 2026-11-20 — First review
+
+- verdicts: 4 findings — high 3, medium 0, low 1, false 0, maybe-false 0
+- findings:
+  - `[high]` `[bad_plan]` A timer can survive cancellation after the clock returns its handle. A controlled dispatcher paused the scheduling fiber at this point. Cancellation failed to clear the handle, and the target received `TICK`. Publish the native handle in the clock call.
+  - `[high]` `[bad_plan]` A yielded registration separated snapshot order from physical order. The SimulatedClock probe observed pending `[FIRST, SECOND]` and delivery `[SECOND, FIRST]`. Reserve the record in the same operation that starts the clock.
+  - `[high]` `[patch]` A callback from a failed replacement can erase the restored timer. The probe observed `[FIRST]` after rollback and an empty record after invoking the failed callback. Ignore callbacks whose setup has already failed.
+  - `[low]` `[patch]` The ownership test can leave a detached scope open on assertion failure. Fork its owner from the outer test scope.
 
 ## Verification
 
