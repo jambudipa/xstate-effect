@@ -1,6 +1,7 @@
 ---
 type: epic
 title: Actor startup and termination
+status: done
 parent: initiative-effect-v4-alignment
 covers: ["R10", "R11", "R12", "R13"]
 sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md]
