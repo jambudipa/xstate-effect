@@ -124,6 +124,8 @@ describe("P9 waitFor supports a signal and rejects on termination", () => {
         currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
         currentTimeNanos: clock.currentTimeNanos,
         currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
         sleep: (duration) => Effect.andThen(clock.sleep(duration), Effect.andThen(
           Deferred.succeed(deadline, undefined),
           Deferred.await(releaseTimeout)
