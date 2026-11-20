@@ -51,7 +51,7 @@ All names on this page come from `@jambudipa/xstate-effect`.
 | [`send`](#send) | `(event) => Effect.Effect<void>` | after the event's macrostep commits | never |
 | [`getSnapshot`](#getsnapshot) | `Effect.Effect<TSnapshot>` | at once | never |
 | [`getPersistedSnapshot`](#getpersistedsnapshot) | `Effect.Effect<unknown, SerializationError>` | at once | `SerializationError` |
-| [`changes`](#changes) | `Stream.Stream<TSnapshot, unknown>` | ends when the actor is done or stopped | the actor's error |
+| [`changes`](#changes) | `Stream.Stream<TSnapshot, unknown>` | after cleanup when the actor is done or stopped | the actor's error |
 | [`snapshotStream`](#snapshotstream) | `SnapshotStream<TSnapshot, unknown>` | as `changes` | the actor's error |
 | [`subscribe`](#subscribe) | `(observer) => Effect.Effect<void, never, Scope>` | at once | never |
 | [`on`](#on) | `(type, handler) => Effect.Effect<void, never, Scope>` | at once | never |
@@ -272,7 +272,9 @@ and the actor goes on. Its parent stops it.
 - The snapshot after the stop: machine, promise, callback and observable logic give status
   `stopped` (a machine stops its children and keeps none in `children`); transition logic gives
   what its reducer returns for the stop event, and stays `active`.
-- A second `stop` does nothing. A not-started actor keeps its snapshot and never starts.
+- Concurrent external stops wait for the same cleanup. A stop after cleanup returns at once.
+- A root actor's finalizer can call its actor's `stop` during cleanup and then continue.
+- A not-started actor keeps its snapshot and never starts.
 - Closing the scope that owns the actor stops it too, but its logic does not take the stop
   event: a running, active actor ends with status `stopped`.
 
@@ -409,17 +411,24 @@ void Effect.runPromise(Effect.scoped(program))
 
 **Type:** `Stream.Stream<TSnapshot, unknown>`
 
-**Gives:** the snapshot the actor holds when the stream runs, then each snapshot the actor
-publishes: one per processed event. It works before `start`.
+**Gives:** the latest published snapshot when the stream runs, then each snapshot the actor
+publishes. It works before `start`.
 
-**Ends:** after the done snapshot when the actor is done. After the snapshot that the logic
-gives for the stop when the actor stops, once its children and finalizers have stopped. The
-stop of an actor that never started ends it with no new snapshot. A stream that runs after the
-actor ended gives the final snapshot, then ends.
+**Ends:** after the final snapshot and the actor's cleanup, including its children's cleanup.
+During cleanup, `getSnapshot` can already give the snapshot that the actor will publish at
+termination. After cleanup, a new stream gives the final snapshot once and ends.
 
-**Fails with:** the actor's error, the original value, when the actor errors. It never gives a
-snapshot with status `error`. A stream that runs after the error fails too.
+**Fails with:** the original actor error after cleanup. The stream never emits a snapshot
+with status `error`. A new stream fails with the same error after cleanup.
 
+- An initially done actor gives its initial snapshot immediately, even before `start`.
+  Each reader receives that snapshot once. The stream stays open until the actor finishes
+  cleanup. A reader can cancel or use `Stream.take` to complete its own read earlier.
+- When cleanup defects, the actor reports its full cleanup cause through the Effect logger.
+  The stream still completes or fails with the actor's original outcome.
+- If a finalizer needs the actor's state, read it with `getSnapshot`. If it needs emitted
+  events, collect those events outside the finalizer's cleanup dependency. A finalizer must
+  return before a stream that depends on that finalizer can end.
 - A running `changes` stream is an observer with an error listener. A root actor whose error
   reaches at least one such stream, and no `subscribe` observer, does not log the error.
 - The stream reads the actor when it runs, not when it is built. A stream forked with
@@ -510,6 +519,7 @@ void Effect.runPromise(Effect.scoped(program))
 - `observer` receives each snapshot that the actor publishes after the call, one per processed
   event, and nothing at subscription time.
 - An observer added before `start` receives the initial snapshot once, at `start`.
+  The actor publishes a done snapshot to observers after cleanup.
 - It never receives a snapshot with status `error` or `stopped`. At a stop, it receives the
   active snapshot that a transition logic gives for the stop event.
 - An observer that throws, fails or dies is reported with `Effect.logError`, through the Effect
