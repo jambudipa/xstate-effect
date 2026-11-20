@@ -183,8 +183,10 @@ describe("COV-4 shared private helpers (src/internal)", () => {
   it.effect("[COV-4] outbox: independent close interrupts both deliveries and drops queued and late posts", () =>
     Effect.gen(function* () {
       const order: Array<string> = []
-      const cleanupStarted = yield* Deferred.make<void>()
-      const releaseCleanup = yield* Deferred.make<void>()
+      const outerCleanupStarted = yield* Deferred.make<void>()
+      const releaseOuterCleanup = yield* Deferred.make<void>()
+      const innerCleanupStarted = yield* Deferred.make<void>()
+      const releaseInnerCleanup = yield* Deferred.make<void>()
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
       const outbox = yield* Outbox.make.pipe(Scope.provide(scope))
 
@@ -194,32 +196,45 @@ describe("COV-4 shared private helpers (src/internal)", () => {
           outbox.post(
             Effect.gen(function* () {
               order.push("inner start")
-              yield* Effect.never
-            }).pipe(Effect.onInterrupt(() => Effect.sync(() => { order.push("inner interrupted") })))
+              return yield* Effect.never
+            }).pipe(
+              Effect.onInterrupt(() => Effect.gen(function* () {
+                yield* Deferred.succeed(innerCleanupStarted, undefined)
+                yield* Deferred.await(releaseInnerCleanup)
+                order.push("inner interrupted")
+              }))
+            )
           )
-          yield* Effect.never
+          return yield* Effect.never
         }).pipe(
           Effect.onInterrupt(() => Effect.gen(function* () {
-            yield* Deferred.succeed(cleanupStarted, undefined)
-            yield* Deferred.await(releaseCleanup)
+            yield* Deferred.succeed(outerCleanupStarted, undefined)
+            yield* Deferred.await(releaseOuterCleanup)
             order.push("outer interrupted")
           }))
         )
       )
       outbox.post(Effect.sync(() => { order.push("queued") }))
-      assert.deepStrictEqual(order, ["outer start", "inner start"])
+      const beforeClose = [...order]
 
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
-      yield* Deferred.await(cleanupStarted)
-      const closePending = closing.pollUnsafe() === undefined
+      yield* Deferred.await(outerCleanupStarted)
+      const pendingDuringOuterCleanup = closing.pollUnsafe() === undefined
       outbox.post(Effect.sync(() => { order.push("posted during close") }))
-      yield* Deferred.succeed(releaseCleanup, undefined)
+      yield* Deferred.succeed(releaseOuterCleanup, undefined)
+
+      yield* Deferred.await(innerCleanupStarted)
+      const pendingDuringInnerCleanup = closing.pollUnsafe() === undefined
+      yield* Deferred.succeed(releaseInnerCleanup, undefined)
       yield* Fiber.join(closing)
+      order.push("close completed")
 
       outbox.post(Effect.sync(() => { order.push("posted after close") }))
       yield* settle
-      assert.isTrue(closePending)
-      assert.deepStrictEqual(order, ["outer start", "inner start", "outer interrupted", "inner interrupted"])
+      assert.deepStrictEqual(beforeClose, ["outer start", "inner start"])
+      assert.isTrue(pendingDuringOuterCleanup)
+      assert.isTrue(pendingDuringInnerCleanup)
+      assert.deepStrictEqual(order, ["outer start", "inner start", "outer interrupted", "inner interrupted", "close completed"])
     })
   )
 
