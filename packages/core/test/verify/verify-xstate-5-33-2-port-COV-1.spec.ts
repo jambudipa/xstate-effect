@@ -3033,6 +3033,84 @@ describe("COV-1 owner close requests", () => {
 })
 
 describe("COV-1 actor construction registration", () => {
+  it.effect.each([
+    { policy: "startup-first", phase: "inspection" },
+    { policy: "startup-first", phase: "write" },
+    { policy: "resource-first", phase: "inspection" },
+    { policy: "resource-first", phase: "write" },
+  ] as const)("[COV-1] [P0] legacy registry with $policy cleanup and a held $phase", ({ policy, phase }) =>
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope
+      const owner = yield* Scope.fork(scope)
+      const held = yield* Deferred.make<void>()
+      const resume = yield* Deferred.make<void>()
+      const snapshot = yield* Deferred.make<Option.Option<ActorRefModule.ActorRefBase>>()
+      const resumeSnapshot = yield* Deferred.make<void>()
+      const key = "legacy-child"
+      const hold = Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(resume))
+      const parent = yield* Scope.provide(createActor(makeActorLogic(counterMembers), {
+        inspect: (event) => phase === "inspection" &&
+            event.type === "@xstate.actor" && event.actorRef.id === "child"
+          ? hold
+          : Effect.void,
+      }), owner)
+
+      // This legacy registry slot never checks the child's registration guard.
+      let registered = Option.none<ActorRefModule.ActorRefBase>()
+      let writes = 0
+      const set = parent.system._set
+      const get = parent.system.get
+      const unregister = parent.system.unregister
+      const setMock = vi.spyOn(parent.system, "_set").mockImplementation((id, ref) =>
+        id !== key ? set(id, ref) : Effect.gen(function* () {
+          writes += 1
+          if (phase === "write" && ref.id === "child") yield* hold
+          registered = Option.some(ref)
+        }))
+      const getMock = vi.spyOn(parent.system, "get").mockImplementation((id) =>
+        id === key ? Effect.sync(() => registered) : get(id))
+      const unregisterMock = vi.spyOn(parent.system, "unregister").mockImplementation((ref) =>
+        Effect.andThen(unregister(ref), Effect.sync(() => {
+          if (Option.exists(registered, (current) => current === ref)) registered = Option.none()
+        })))
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        setMock.mockRestore()
+        getMock.mockRestore()
+        unregisterMock.mockRestore()
+      }))
+
+      const logic = makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        startupCleanupOrder: policy,
+        getInitialSnapshot: () => Effect.gen(function* () {
+          yield* Deferred.succeed(snapshot, yield* parent.system.get(key))
+          yield* Deferred.await(resumeSnapshot)
+          return yield* counterMembers.getInitialSnapshot(undefined)
+        }),
+      })
+      const creating = yield* Effect.forkChild(createActor(logic, {
+        parent,
+        id: "child",
+        systemId: key,
+      }), { startImmediately: true })
+      yield* Deferred.await(held)
+      yield* Scope.close(owner, Exit.void)
+      const afterClose = yield* parent.system.get(key)
+      yield* Deferred.succeed(resume, undefined)
+      const atSnapshot = yield* Deferred.await(snapshot)
+      const childWrites = writes
+      const replacement = yield* createActor(makeActorLogic(counterMembers), { parent, systemId: key })
+      yield* Deferred.succeed(resumeSnapshot, undefined)
+      const original = yield* Fiber.join(creating)
+      const afterCreation = yield* parent.system.get(key)
+
+      assert.isTrue(Option.isNone(afterClose))
+      assert.isTrue(Option.isNone(atSnapshot), "the legacy slot is empty when the snapshot starts")
+      assert.strictEqual(childWrites, phase === "inspection" ? 0 : 1)
+      assert.strictEqual((yield* original.getSnapshot).count, 0)
+      assert.isTrue(Option.exists(afterCreation, (ref) => ref === replacement))
+    }))
+
   it.effect("[COV-1] [P0] owner closure revokes construction registration before held work resumes", () =>
     Effect.forEach(["startup-first", "resource-first"] as const, (policy) =>
       Effect.forEach(["inspection", "snapshot"] as const, (phase) => Effect.gen(function* () {

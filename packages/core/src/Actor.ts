@@ -2918,10 +2918,9 @@ const build = <
     Object.defineProperty(actor, ActorInternalsKey, { value: internals })
     Object.defineProperty(actor, StartupWaitsKey, { value: ownedStartupWaits })
     Object.defineProperty(actor, ActorLifetimeKey, { value: lifetime })
-    Object.defineProperty(actor, RegistrationAllowedKey, {
-      value: () => Ref.getUnsafe(registrationAllowed) &&
-        enclosing.state._tag !== "Closed" && lifetime.state._tag !== "Closed",
-    })
+    const allowsRegistration = () => Ref.getUnsafe(registrationAllowed) &&
+      enclosing.state._tag !== "Closed" && lifetime.state._tag !== "Closed"
+    Object.defineProperty(actor, RegistrationAllowedKey, { value: allowsRegistration })
     // Construction can be interrupted before the normal stop finalizer exists.
     constructionCleanup = Effect.andThen(Ref.set(registrationAllowed, false), system.unregister(actor))
     // The enclosing finalizer runs before actor resource finalizers while creation is pending.
@@ -3055,7 +3054,13 @@ const build = <
     // invoke the parent's transition turns it into status `error` (SD-4)
     yield* Option.match(systemId, {
       onNone: () => Effect.void,
-      onSome: (key) => Effect.orDie(system._set(key, actor)),
+      // An older parent system can finish its write after the owner revokes registration.
+      onSome: (key) => Effect.suspend(() => allowsRegistration()
+        ? Effect.ensuring(
+          Effect.orDie(system._set(key, actor)),
+          Effect.suspend(() => allowsRegistration() ? Effect.void : system.unregister(actor))
+        )
+        : Effect.void),
     })
 
     // The snapshot at creation (upstream `_initState`); the input reaches the logic as given.
