@@ -273,7 +273,10 @@ and the actor goes on. Its parent stops it.
   `stopped` (a machine stops its children and keeps none in `children`); transition logic gives
   what its reducer returns for the stop event, and stays `active`.
 - Concurrent external stops wait for the same cleanup. A stop after cleanup returns at once.
-- A root actor's finalizer can call its actor's `stop` during cleanup and then continue.
+- A root actor's sequential finalizer can call its actor's `stop` directly and continue.
+- Create a [`makeStopRequest`](./actors/custom-logic.md#makestoprequest) under an independent
+  supervisor scope for a parallel finalizer. In the finalizer, await acceptance from
+  `request`. Await `completion` outside the actor's cleanup.
 - A not-started actor keeps its snapshot and never starts.
 - Closing the scope that owns the actor stops it too, but its logic does not take the stop
   event: a running, active actor ends with status `stopped`.
@@ -520,8 +523,8 @@ void Effect.runPromise(Effect.scoped(program))
   event, and nothing at subscription time.
 - An observer added before `start` receives the initial snapshot once, at `start`.
   The actor publishes a done snapshot to observers after cleanup.
-- It never receives a snapshot with status `error` or `stopped`. At a stop, it receives the
-  active snapshot that a transition logic gives for the stop event.
+- It never receives a snapshot with status `error` or `stopped`. After stop cleanup, it
+  receives the active snapshot that a transition logic gives for the stop event.
 - An observer that throws, fails or dies is reported with `Effect.logError`, through the Effect
   logger, and keeps its subscription.
 - An observer has no error listener: an actor that errors while it is subscribed logs the error.
