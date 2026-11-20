@@ -3294,6 +3294,68 @@ describe("COV-1 invoked actor resource ownership", () => {
       assert.sameMembers(releases, exitWhileWaiting ? ["first"] : ["first", "second"])
       assert.isTrue(Option.isSome(yield* permit.withPermitsIfAvailable(1)(Effect.void)))
     }))
+
+  it.effect("[COV-1] [P0] stop waits for a held action and then for invoked Effect cleanup", () =>
+    Effect.gen(function* () {
+      const actionEntered = yield* Deferred.make<void>()
+      const releaseAction = yield* Deferred.make<void>()
+      const invocationEntered = yield* Deferred.make<void>()
+      const cleanupEntered = yield* Deferred.make<void>()
+      const releaseCleanup = yield* Deferred.make<void>()
+      const cleanupFinished = yield* Deferred.make<void>()
+      const invoked = fromEffect(() => Effect.onInterrupt(
+        Effect.andThen(Deferred.succeed(invocationEntered, undefined), Effect.never),
+        () => Effect.gen(function* () {
+          yield* Deferred.succeed(cleanupEntered, undefined)
+          yield* Deferred.await(releaseCleanup)
+          yield* Deferred.succeed(cleanupFinished, undefined)
+        })
+      ))
+      const parent = yield* createActor(createMachine({
+        context: { committed: false },
+        initial: "working",
+        states: {
+          working: {
+            invoke: { src: invoked },
+            on: {
+              HOLD: {
+                actions: [
+                  () => Effect.andThen(Deferred.succeed(actionEntered, undefined), Deferred.await(releaseAction)),
+                  assign({ committed: true }),
+                ],
+              },
+            },
+          },
+        },
+      }))
+      yield* parent.start
+      const invokedBeforeAction = yield* waitForStartupLatch(invocationEntered)
+      const sending = yield* Effect.forkChild(parent.send({ type: "HOLD" }), { startImmediately: true })
+      const reachedAction = yield* waitForStartupLatch(actionEntered)
+      const stopping = yield* Effect.forkChild(parent.stop, { startImmediately: true })
+      const stoppedBeforeAction = yield* eventually(Effect.sync(() => stopping.pollUnsafe() !== undefined))
+      const interruptedBeforeAction = yield* Deferred.isDone(cleanupEntered)
+
+      yield* Deferred.succeed(releaseAction, undefined)
+      const reachedCleanup = yield* waitForStartupLatch(cleanupEntered)
+      const stoppedBeforeCleanup = yield* eventually(Effect.sync(() => stopping.pollUnsafe() !== undefined))
+      yield* Deferred.succeed(releaseCleanup, undefined)
+      yield* Fiber.join(stopping)
+      const finishedAtStop = yield* Deferred.isDone(cleanupFinished)
+      yield* Fiber.join(sending)
+
+      assert.isTrue(invokedBeforeAction)
+      assert.isTrue(reachedAction)
+      assert.isFalse(stoppedBeforeAction)
+      assert.isFalse(interruptedBeforeAction)
+      assert.isTrue(reachedCleanup)
+      assert.isFalse(stoppedBeforeCleanup)
+      assert.isTrue(finishedAtStop)
+      const snapshot = yield* parent.getSnapshot
+      assert.strictEqual(snapshot.status, "stopped")
+      assert.isTrue(snapshot.context.committed)
+    })
+  )
 })
 
 describe("COV-1 actor-owned startup", () => {
