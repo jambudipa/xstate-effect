@@ -1,7 +1,7 @@
 ---
 type: epic
 title: Time and native adapters
-status: in-progress
+status: done
 parent: initiative-effect-v4-alignment
 covers: ["R27", "R28", "R29", "R30", "R31", "R36", "R37"]
 sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md]
@@ -67,6 +67,8 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R37 | Retained | C7, C8, C9, A7, A11, COV-2 and CONF-6 verify the boundary behaviors. The added COV-2 case checks joined reducer work, re-entry and stop. See the [adapter plan](tickets/story-verify-native-adapter-boundaries-plan.md). |
 
 ## Notes
+
+- Closure review: All seven requirements have evidence. The package runtime at `99d9cdcdc` passed the package check, 4,062 coverage tests and both Effect builds. The later C24, P9 and COV-2 additions passed their focused suites and typecheck. The independent checker found matching compiled timer code at the peer floor. Story 4.3 owns the stream adapter experiment, and story 4.5 owns the generic outbox case.
 
 - Evidence: 2026-11-20 — The compiled build at `0da9144f7e4e78ffbdeed32095d80fc0c995de34` delivered a zero-delay event before recording its handle. Both an immediate Effect dispatcher and a synchronous foreign clock left a stale record after delivery. A second probe canceled from inside the foreign clock before it returned the handle. The port restored the canceled record and later delivered the event. XState 5.33.2 records the logical event before starting the native timer, so its early cancellation removes that record even when the handle is unavailable. The probes are `/tmp/effect-stop-review.DCLhZq/timer-registration.mjs` and `/tmp/effect-stop-review.DCLhZq/timer-registration-cancel.mjs`. The creator-scheduler probe below still reproduced zero deliveries and a pending close on this build.
 
