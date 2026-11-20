@@ -3,7 +3,7 @@ title: "Evaluate the callback outbox"
 type: feature
 ticket: 5
 created: '2026-11-20'
-status: in-review
+status: done
 baseline_revision: ac8752413f1b8f0965c90d4680d1ad49242231e0
 route: full
 route_source: auto
@@ -104,7 +104,7 @@ The two provisional changes leave the first case open. The owner request supplie
 - `[medium] [patch]` The example could wait for an unavailable notification after startup failed. The example returns the raw startup error and states the raw close dependency. The throwing and successful example paths passed.
 - `[low] [patch]` The state comment still described the old queue. Corrected it to describe the runner state.
 
-The 129 affected tests and strict Effect file diagnostics passed after the review fixes. The original package gate identified three terminal generators that needed explicit returns. The reviewed tests now use those returns. The root package gate is running against this revision.
+The 129 affected tests and strict Effect file diagnostics passed after the review fixes. The original package gate identified three terminal generators that needed explicit returns. The reviewed tests now use those returns. The root package gate passed against the reviewed source and tests.
 
 ## Verification
 
@@ -120,3 +120,13 @@ pnpm test:coverage --maxWorkers=2
 ```
 
 Expect all focused cases and conformance to pass. Expect the build and gate to pass above the package thresholds. Compile the same source on Effect 4.0.0 and 4.1.4. Run the callback-only benchmark at both peers for correctness and the supervised close case for matching interruption and release. Avoid rerunning valid full gates in the implementer. Root runs the independent package and peer gates.
+
+## Auto Run Result
+
+Adopted the measured callback FIFO and kept the existing inline foreign runner. The 4,000-post median issue time fell from 24.36 ms to 1.31 ms across the five local repetitions. The [raw comparison](../outbox-queue-comparison.jsonl) preserves both variants. The drain ranges overlapped and retained heap stayed near 1.3 MB.
+
+The raw close experiments support the existing supervised request. The new callback test proves acceptance, interruption and external completion. The reference includes the supported use and the startup failure branch. The direct before-registration case still permits a continuation after raw close. The documented request avoids that path.
+
+The candidate passed 196 focused tests and 143 upstream tests. After review, the two affected COV files passed 129 tests and their strict Effect checks. Both peer builds passed the compiled FIFO, raw baseline and independent supervisor probes. `pnpm check`, the documentation audit and the settlement certificate passed. Full coverage passed all 4,068 tests in 160 files, with 98.42% line and 95.44% branch coverage.
+
+The five review findings and three diagnostics were corrected. No unresolved implementation finding requires follow-up.

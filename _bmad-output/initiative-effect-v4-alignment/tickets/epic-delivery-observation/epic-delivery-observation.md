@@ -77,11 +77,11 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R24 | Evaluated | The callback stream prototype preserved bursts and terminal outcomes. The existing bridge preserves inline nested delivery. [Results](tickets/story-verify-native-stream-boundaries-plan.md#auto-run-result) |
 | R25 | Retained | The bounded source queue and independently draining actor mailbox passed separate flow control probes. [Results](tickets/story-verify-native-stream-boundaries-plan.md#auto-run-result) |
 | R26 | Evaluated | Measured waiting sends, slow snapshot and emission readers, callback delivery and a wide actor tree. [Results](tickets/story-measure-queue-pressure-and-stop-latency-plan.md#results) |
-| R38 | Pending | Pending |
+| R38 | Evaluated | Adopted the measured FIFO. Kept the runner and verified the independent owner request. [Results](tickets/story-evaluate-the-callback-outbox-plan.md#auto-run-result) |
 
 ## Notes
 
 - Decision: 2026-11-17 — Measure queue pressure and stop latency is the tracer; the stream prototype precedes fiber collection changes, and both follow measurement.
 - Decision: 2026-11-17 — Compare outbox replacements after pressure measurement; prototype Stream.callback before refactoring compatibility adapters.
 - Evidence: See the initiative Notes for the re-entrant outbox close probes. Include the direct sequence in the R38 comparison.
-- Follow-up for story 4.5: The callback listener still joins its own close path when it calls raw `Scope.close(owner)` during delivery. On the timer build at `dcbeeaf346cf77d0b7b54d64f554d83fd3971a46`, the disposer ran, but the listener and owner finalizer stayed pending after the release signal. Reuse `/tmp/effect-alignment-review-probes/callback-emit-self-close.mjs` (SHA-256 `cb3cca4ca4dd1398203672239f614683abf09bdad5b47d5771d88a90763bd7f6`). Compare the existing supervised owner-close request and a direct outbox repair under R38.
+- Story 4.5 compared the tracked raw close cases and two direct repairs on both Effect peers. The supported supervised request completes after the disposer and listener interruption. [Recorded comparison](tickets/story-evaluate-the-callback-outbox-plan.md#direct-closure-comparison)
