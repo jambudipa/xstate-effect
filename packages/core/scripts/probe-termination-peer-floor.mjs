@@ -1,9 +1,9 @@
 /**
- * Verifies termination against a compiled package and the installed Effect peer.
+ * Verifies termination and optional diagnostics against a compiled package and the installed Effect peer.
  * Run from its package directory: node --input-type=module < scripts/probe-termination-peer-floor.mjs
  */
 import assert from "node:assert/strict"
-import { Cause, Deferred, Effect, Exit, Fiber, Logger, Option, Scope, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Logger, Metric, Option, Scope, Stream } from "effect"
 import { active, createActor, makeActorLogic } from "@jambudipa/xstate-effect"
 
 /** Gives ready fibers a bounded opportunity to reach the expected state. */
@@ -16,7 +16,7 @@ const until = (condition) => Effect.gen(function* () {
 })
 
 /** Checks the early and late observers of a runtime done or error outcome. */
-const probeRuntime = (status) => Effect.gen(function* () {
+const probeRuntime = (status, diagnostics = false) => Effect.gen(function* () {
   const owner = yield* Scope.make()
   const callers = yield* Scope.make()
   const entered = yield* Deferred.make()
@@ -31,7 +31,7 @@ const probeRuntime = (status) => Effect.gen(function* () {
       notifications.push(event)
       return snapshot
     }),
-  })), owner)
+  }), { diagnostics }), owner)
   yield* parent.start
   const logger = Logger.layer([Logger.make((entry) => {
     const reported = entry.cause.reasons.flatMap((reason) => Cause.isDieReason(reason) ? [reason.defect] : [])
@@ -85,6 +85,17 @@ const probeRuntime = (status) => Effect.gen(function* () {
   assert.deepEqual(yield* Stream.runCollect(child.emissions), [])
   yield* Scope.close(owner, Exit.void)
   yield* Scope.close(callers, Exit.void)
+  if (diagnostics) {
+    const metrics = yield* Metric.snapshot
+    const cleanup = metrics.find(({ id }) => id === "xstate.actor.cleanup_failures")
+    assert.equal(cleanup?.state.count, 1)
+    assert.deepEqual(cleanup?.attributes ?? {}, {})
+    const lifecycle = metrics.filter(({ id }) => id === "xstate.actor.lifecycle")
+    assert.deepEqual(lifecycle.map(({ attributes, state }) => [attributes, state.count]), [
+      [{ phase: "created" }, 2],
+      [{ phase: "terminated" }, 2],
+    ])
+  }
 })
 
 /** Checks that initial visibility and terminal completion have separate timing. */
@@ -127,5 +138,7 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* probeRuntime("done")
   yield* probeRuntime("error")
   yield* probeInitialDone
+  yield* Effect.provideService(probeRuntime("done", true), Metric.MetricRegistry, new Map())
 }))
 console.log("Termination peer probe passed")
+console.log("Diagnostics peer sample passed")
