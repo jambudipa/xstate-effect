@@ -6878,6 +6878,58 @@ describe("COV-1 actor-owned startup", () => {
     })
   )
 
+  it.effect("[COV-1] [P0] caller stop releases a cross-copy startup wait before the target starts", () =>
+    Effect.gen(function* () {
+      const copy = yield* Effect.promise(() => {
+        vi.resetModules()
+        return import("../../src/Actor.js")
+      })
+      const scope = yield* Effect.scope
+      const callerOwner = yield* Scope.fork(scope)
+      const targetOwner = yield* Scope.fork(scope)
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const started = yield* Deferred.make<void>()
+      const target = yield* Scope.provide(copy.createActor(makeActorLogic<CountSnapshot, Inc, unknown>({
+        ...counterMembers,
+        start: () => Effect.gen(function* () {
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+          yield* Deferred.succeed(started, undefined)
+        }),
+      })), targetOwner)
+      const caller = yield* Scope.provide(createActor(createMachine({
+        on: { GO: { actions: () => target.start } },
+      })), callerOwner)
+      yield* caller.start
+      const sending = yield* Effect.forkChild(caller.send({ type: "GO" }), { startImmediately: true })
+      const reachedTarget = yield* waitForStartupLatch(entered)
+      const sendWaitedForTarget = sending.pollUnsafe() === undefined
+      const stopping = yield* Effect.forkChild(caller.stop, { startImmediately: true })
+      yield* eventually(Effect.sync(() => stopping.pollUnsafe() !== undefined && sending.pollUnsafe() !== undefined))
+      const stopBeforeRelease = stopping.pollUnsafe()
+      const sendBeforeRelease = sending.pollUnsafe()
+      const startedBeforeRelease = yield* Deferred.isDone(started)
+
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(stopping)
+      yield* Fiber.join(sending)
+      yield* target.start
+      yield* target.send({ type: "INC" })
+
+      assert.notStrictEqual(copy.createActor, createActor)
+      assert.isTrue(reachedTarget)
+      assert.isTrue(sendWaitedForTarget)
+      assert.deepStrictEqual(stopBeforeRelease, Exit.void, "caller stop completes while target startup is held")
+      assert.deepStrictEqual(sendBeforeRelease, Exit.void, "caller send completes while target startup is held")
+      assert.isFalse(startedBeforeRelease)
+      assert.isTrue(yield* Deferred.isDone(started))
+      const snapshot = yield* target.getSnapshot
+      assert.strictEqual(snapshot.status, "active")
+      assert.strictEqual(snapshot.count, 1)
+    })
+  )
+
   it.effect("[COV-1] [P0] stopping a parent cancels child startup blocking its macrostep", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
