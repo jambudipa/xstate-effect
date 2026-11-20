@@ -61,8 +61,8 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R27 | Applied | Commit `55e212f6` gives system clock callbacks their own scheduler. The creator-scheduler probe passed on both Effect versions, and P4, P11, P11b and P11c preserved time, restore and delivery order. |
 | R28 | Applied | Commits `c6fc4398` and `2d8cf5ea` verify early fire, early and late cancel, source stop, failed setup and callback ownership. The [timer plan](tickets/story-verify-timer-registration-and-cancellation-races-plan.md) records both peer checks. |
 | R29 | Retained | A4 and the COV-1 timer cases verify duplicate delivery, latest cancellation before either callback and shared-key deletion. The [timer plan](tickets/story-verify-timer-registration-and-cancellation-races-plan.md) records the checked compatibility boundary. |
-| R30 | Pending | Preliminary retry and cancellation evidence recorded below; the statechart review remains pending. |
-| R31 | Pending | Preliminary `waitFor` peer checks recorded below; deadline arbitration remains pending. |
+| R30 | Retained | C24 checks scoped retries and the statechart-owned timer, including the visible state, ID and exit cancellation. The [retry plan](tickets/story-verify-retries-and-deadlines-plan.md) records the peer checks. |
+| R31 | Retained | P9 checks match and timeout at the same simulated deadline. COV-2 verifies exact-time refusal and accepted deliveries crossing the agent deadline. See the [retry plan](tickets/story-verify-retries-and-deadlines-plan.md). |
 | R36 | Pending | A direct `tryPromise` signal candidate was rejected below; the full adapter review remains pending. |
 | R37 | Pending | Pending |
 
