@@ -17,7 +17,7 @@
  * `stopped`, so its parent receives the event; the port runs it after, and drops the event.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Predicate, References, Schedule, Scheduler, Schema, type Scope, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Predicate, References, Schedule, Scheduler, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { type ActorLogic, ActorLogicTypeId, ActorScope, type ActorScopeService, type AnyActorLogic } from "../../src/ActorLogic.js"
 import { AgentRunError } from "../../src/Errors.js"
@@ -48,6 +48,7 @@ import {
   fromTransitionWithInput,
   getInitialSnapshot,
   getNextSnapshot,
+  makeOwnerCloseRequest,
   type Observer,
   setup,
   setupWithSchema,
@@ -508,6 +509,61 @@ describe("COV-2 actor logic creators (src/actors)", () => {
       const fromStopped: Array<string> = []
       yield* runStart(logic, initial, recordingScope({ ...initial, status: "stopped" }, fromStopped, Option.some(parent)))
       assert.deepStrictEqual(fromStopped, [])
+    })
+  )
+
+  it.effect("[COV-2] fromCallback: an independent owner close waits for an interrupted listener and ends the changes stream", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.fork(yield* Effect.scope, "sequential")
+      const closeRequest = yield* makeOwnerCloseRequest(owner)
+      const emitter = yield* Deferred.make<(event: { readonly type: "notice" }) => void>()
+      const accepted = yield* Deferred.make<"accepted" | "unavailable">()
+      const cleanupStarted = yield* Deferred.make<void>()
+      const releaseCleanup = yield* Deferred.make<void>()
+      const order: Array<string> = []
+
+      yield* Scope.addFinalizer(owner, Effect.sync(() => { order.push("owner released") }))
+      const logic = fromCallback<EventObject, unknown, { readonly type: "notice" }>(({ emit }) => {
+        Deferred.doneUnsafe(emitter, Exit.succeed(emit))
+        return () => { order.push("disposed") }
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      yield* actor.on("notice", () =>
+        Effect.gen(function* () {
+          order.push("listener")
+          yield* Deferred.succeed(accepted, yield* closeRequest.request)
+          yield* Effect.never
+        }).pipe(
+          Effect.onInterrupt(() => Effect.gen(function* () {
+            yield* Deferred.succeed(cleanupStarted, undefined)
+            yield* Deferred.await(releaseCleanup)
+            order.push("listener interrupted")
+          }))
+        ))
+      yield* actor.start
+      const changes = yield* Effect.forkChild(Stream.runCollect(actor.changes), { startImmediately: true })
+      const completion = yield* Effect.forkChild(closeRequest.completion, { startImmediately: true })
+      const emit = yield* Deferred.await(emitter)
+      emit({ type: "notice" })
+      yield* Deferred.await(cleanupStarted)
+      const beforeRelease = [...order]
+      const closePending = completion.pollUnsafe() === undefined
+      yield* Deferred.succeed(releaseCleanup, undefined)
+
+      const result = yield* Fiber.join(completion)
+      order.push("close completed")
+      assert.strictEqual(yield* Deferred.await(accepted), "accepted")
+      assert.deepStrictEqual(beforeRelease, ["listener", "disposed"])
+      assert.isTrue(closePending)
+      assert.isTrue(result.claimed)
+      assert.isTrue(Exit.isSuccess(result.exit))
+      const snapshots = yield* Fiber.join(changes)
+      assert.deepStrictEqual(snapshots.map((snapshot) => snapshot.status), ["active", "stopped"])
+      assert.strictEqual((yield* actor.getSnapshot).status, "stopped")
+
+      emit({ type: "notice" })
+      yield* settle
+      assert.deepStrictEqual(order, ["listener", "disposed", "listener interrupted", "owner released", "close completed"])
     })
   )
 
