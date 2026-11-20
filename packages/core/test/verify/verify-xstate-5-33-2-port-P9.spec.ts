@@ -15,7 +15,7 @@
  * stopped already (upstream subscribes to a stopped actor and waits for ever; ledger DEV-41).
  */
 import { assert, describe, it, vi } from "@effect/vitest"
-import { Effect, Exit, Fiber, Logger, Option } from "effect"
+import { Clock, Deferred, Effect, Exit, Fiber, Logger, Option } from "effect"
 import { TestClock } from "effect/testing"
 import {
   createActor,
@@ -114,6 +114,51 @@ describe("P9 waitFor supports a signal and rejects on termination", () => {
   )
 
   // upstream: test/waitFor.test.ts > waitFor > should throw an error when reaching a final state that does not match the predicate
+  it.effect("[P9] a finite wait keeps the first visible outcome at the deadline", () =>
+    Effect.forEach(["match", "timeout"], (winner) => Effect.gen(function* () {
+      const clock = yield* Clock.Clock
+      const deadline = yield* Deferred.make<void>()
+      const releaseTimeout = yield* Deferred.make<void>()
+      const controlled: Clock.Clock = {
+        currentTimeMillis: clock.currentTimeMillis,
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+        currentTimeNanos: clock.currentTimeNanos,
+        currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+        sleep: (duration) => Effect.andThen(clock.sleep(duration), Effect.andThen(
+          Deferred.succeed(deadline, undefined),
+          Deferred.await(releaseTimeout)
+        )),
+      }
+      const actor = yield* createActor(steps())
+      yield* actor.start
+      let calls = 0
+      const waiting = yield* started(Effect.provideService(
+        waitFor(actor, (snapshot) => {
+          calls += 1
+          return snapshot.matches("b")
+        }, { timeout: 100 }),
+        Clock.Clock,
+        controlled
+      ))
+
+      yield* TestClock.adjust("100 millis")
+      yield* Deferred.await(deadline)
+      if (winner === "match") {
+        yield* actor.send({ type: "NEXT" })
+        assert.strictEqual((yield* Fiber.join(waiting)).value, "b")
+        yield* Deferred.succeed(releaseTimeout, undefined)
+      } else {
+        yield* Deferred.succeed(releaseTimeout, undefined)
+        const observed = yield* Fiber.await(waiting)
+        const callsAtTimeout = calls
+        yield* actor.send({ type: "NEXT" })
+        assert.strictEqual((yield* actor.getSnapshot).value, "b")
+        assert.strictEqual(calls, callsAtTimeout)
+        assert.deepStrictEqual(observed, Exit.fail(new WaitForTimeoutError({ timeout: 100 })))
+      }
+    }), { discard: true })
+  )
+
   it.effect("[P9] an actor that is done without a match fails the wait with WaitForTerminatedError", () =>
     Effect.gen(function* () {
       const actor = yield* createActor(finishing())
