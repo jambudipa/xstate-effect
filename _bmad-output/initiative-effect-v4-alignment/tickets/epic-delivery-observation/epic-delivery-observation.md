@@ -65,8 +65,8 @@ The package behavior and its checks meet the owned initiative requirements witho
 
 | Requirement | Outcome | Evidence and verification |
 | --- | --- | --- |
-| R7 | Pending | Pending |
-| R8 | Pending | Pending |
+| R7 | Evaluated | The FiberHandle prototype changed runSync stop and stranded child startup and send callers. [Results](tickets/story-evaluate-scoped-fiber-collections-plan.md#auto-run-result) |
+| R8 | Evaluated | FiberSet preserved burst and nested order, changed pre-registration interruption and retained the self-close cycle. [Results](tickets/story-evaluate-scoped-fiber-collections-plan.md#auto-run-result) |
 | R15 | Evaluated | Retain run-to-completion. A statechart entry action held stop. A scoped invoked Effect interrupted on stop. [Results](tickets/story-measure-queue-pressure-and-stop-latency-plan.md#results) |
 | R16 | Retained | Atomic claims and recursive callbacks passed CONC-3 and the COV-1 registration cases. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
 | R17 | Retained | Deferred acknowledgements passed held, interrupted, dropped and worker-failure cases in COV-1 and CONC-2. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
