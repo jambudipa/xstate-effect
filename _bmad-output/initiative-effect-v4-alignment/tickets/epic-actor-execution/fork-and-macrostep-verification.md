@@ -4,12 +4,13 @@
 
 | Contract | Passing checks |
 | --- | --- |
-| Stop releases the caller's startup wait across matching runtime copies. | [COV-1](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts#L6880) holds a separately owned actor's startup until the caller's stop and send finish. The target processes an event after release. |
+| Stop releases the caller's startup wait across matching runtime copies. | [COV-1](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts#L6942) holds a separately owned actor's startup until the caller's stop and send finish. The target processes an event after release. |
 | A statechart action already in progress retains its macrostep. | [CONC-2](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts#L286) holds the action and queues an increment. Stop waits for the action, the macrostep commits, and the queued send returns without incrementing. |
 | Stop interrupts owned Effect work. | [C10](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-C10.spec.ts#L209) checks one interruption, one finalizer run, and no later child completion event. The upstream invoke file also passes. |
+| Stop waits for the active macrostep and its invoked Effect's cleanup. | [COV-1](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts#L3297) holds a parent action while its invoked Effect runs. Stop waits for the action to finish. The macrostep commits, stop interrupts the Effect, and stop waits for the held cleanup. |
 | Re-entry lets cleanup continue. Independent callers wait for cleanup. | The two fork probes below compare direct calls, joined forks, raw forks in another scope, and independent workers. COV-1 also checks supervised stop and owner close. |
 
-The seven focused specs passed 423 tests. The upstream actor, invoke and actions files passed 263 tests.
+The initial run passed 423 tests across seven focused specs. The upstream actor, invoke and actions files passed 263 tests. The review follow-up passed all 257 COV-1 tests, including the combined case.
 
 ## Fork inspection
 
@@ -66,7 +67,7 @@ Both peer versions produced these results. The target's startup stayed held unti
 | Baseline caller and candidate target | `false` | `false` | `false` | `active` |
 | One baseline copy | `true` | `true` | `false` | `active` |
 
-The startup and queued stop probes gave identical output on both peers and revisions. Each records the state while cleanup is held. Both probes await the outstanding work after releasing cleanup. The queued stop probe also checks the worker's successful completion and the cleanup trace.
+The startup and queued stop probes gave identical output on both peers and revisions. Each records the state while cleanup is held. Both probes check that independent work completes successfully after cleanup releases. The queued stop probe also checks the cleanup trace.
 
 ```json
 {"trace":["direct","joined"],"inherited":"Success","independent":"pending","close":"pending"}
@@ -118,10 +119,10 @@ const result = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   assert.equal(stopWhileHeld, fixed)
   assert.equal(sendWhileHeld, fixed)
   assert.equal(otherWhileHeld, false)
-  const otherAfterRelease = yield* other.getSnapshot
-  assert.equal(otherAfterRelease.status, "active")
   yield* other.start
   assert.equal(startedOther, true)
+  const otherAfterRelease = yield* other.getSnapshot
+  assert.equal(otherAfterRelease.status, "active")
   return { stopWhileHeld, sendWhileHeld, otherWhileHeld, otherAfterRelease: otherAfterRelease.status }
 })))
 console.log(JSON.stringify(result))
@@ -183,7 +184,7 @@ const result = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   yield* Deferred.succeed(release, undefined)
   yield* Fiber.await(startup)
   yield* Fiber.join(closing)
-  yield* Fiber.await(independent)
+  assert(Exit.isSuccess(yield* Fiber.await(independent)))
   assert.deepEqual(during, { trace: ["direct", "joined"], inherited: "Success", independent: "pending", close: "pending" })
   assert.equal((yield* actor.getSnapshot).status, "stopped")
   return during
