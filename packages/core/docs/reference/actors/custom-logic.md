@@ -246,6 +246,43 @@ export const counter = makeActorLogic<CounterSnapshot, CounterEvent, { readonly 
 })
 ```
 
+## Calls from finalizers
+
+A direct call to `start` or `stop` can re-enter the actor that runs a finalizer. It can also
+re-enter a parent that waits for that finalizer. The call can return before cleanup completes.
+A joined fork can inherit the re-entry context, which lets the finalizer join the call and
+continue. A raw `Effect.forkIn` can also inherit that context in an independent scope. Its result
+can arrive before cleanup completes.
+
+For independent startup completion, create a coordinator before the finalizer runs. Give it a
+supervisor scope that stays open through cleanup.
+
+```ts
+import type { AnyActor } from "@jambudipa/xstate-effect"
+import { Deferred, Effect, Fiber, Scope } from "effect"
+
+export const makeStartCoordinator = (actor: AnyActor, supervisor: Scope.Scope) =>
+  Effect.gen(function* () {
+    const requested = yield* Deferred.make<void>()
+    const worker = yield* Effect.forkIn(
+      Effect.andThen(Deferred.await(requested), actor.start),
+      supervisor,
+      { startImmediately: true },
+    )
+    return {
+      request: Deferred.succeed(requested, undefined),
+      completion: Fiber.join(worker),
+    }
+  })
+```
+
+Use `request` in the finalizer. Await `completion` from outside the cleanup cycle. To start a
+replacement after cleanup, create a new actor reference.
+
+For an independent stop, wait for request acceptance in the finalizer. Observe completion
+outside the cleanup cycle. Follow the supervisor requirements for [makeStopRequest](#makestoprequest).
+To close the owner, follow the requirements for [makeOwnerCloseRequest](#makeownercloserequest).
+
 ## makeOwnerCloseRequest
 
 `makeOwnerCloseRequest(owner, closeExit?, witnesses?)` creates a worker in the current Effect scope. That
