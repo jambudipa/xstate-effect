@@ -159,19 +159,20 @@ const removeActor = (registry: Registry, actor: ActorRefBase): Registry => ({
  */
 type Deliver = (source: ActorRefBase, target: ActorRefBase, event: EventObject, waiting: boolean) => Effect.Effect<void>
 
-/**
- * Starts one timer on a clock: after `delayMs` it runs `fire` (with whether the delivery may
- * wait for its macrostep) and it gives the effect that clears the timer.
- */
+/** Claims cancellation and returns the Effect that completes it. */
 type ClearTimer = () => Effect.Effect<void>
 
 /** The operations of one timer installation, separate from its shared logical key. */
 interface TimerAttempt {
+  /** Removes the logical record and delivers an eligible callback. */
   readonly fire: (waiting: boolean, eligible?: () => boolean) => Effect.Effect<void>
+  /** Publishes the physical handle returned by a native clock. */
   readonly setClear: (clear: ClearTimer) => void
+  /** Marks the attempt failed and restores the earlier valid record when possible. */
   readonly fail: () => void
 }
 
+/** Reserves the logical record and starts its timer on the selected clock. */
 type StartTimer = (delayMs: number, register: (clear?: ClearTimer) => TimerAttempt) => Effect.Effect<void>
 
 /**
