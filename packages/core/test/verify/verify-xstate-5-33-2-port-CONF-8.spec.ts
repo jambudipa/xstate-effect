@@ -342,6 +342,7 @@ const ALLOWED_LOADER_TEXTS: ReadonlyArray<string> = [
 const CLEAN_CLI = "scripts/clean.ts"
 const CERTIFY_BIN = "scripts/certify.ts"
 const SETTLEMENT_FIXTURE = "scripts/settlement.config.mjs"
+const TERMINATION_PROBE = "scripts/probe-termination-peer-floor.mjs"
 const DOCS_GATE = "scripts/docs-audit.mjs"
 const TEA_HOOKS = [".claude", ".agents"].map((folder) => `../../${folder}/skills/bmad-testarch-framework/resources/hooks/tea-enforce.cjs`)
 const DRAFT_SCRIPT = "../../_bmad-output/goals/xstate-5-33-2-port.goal/orchestrator/draft-rewrite.mts"
@@ -363,6 +364,10 @@ const WALK_PROBLEM_ALLOWANCES: ReadonlyArray<readonly [file: string, problems: R
   [SETTLEMENT_FIXTURE, [
     `${SETTLEMENT_FIXTURE}: "@jambudipa/xstate-effect" names a package that no node_modules folder holds`,
     `${SETTLEMENT_FIXTURE}: "@jambudipa/xstate-effect/graph" names a package that no node_modules folder holds`
+  ]],
+  // The standalone peer probe loads the compiled package through its public self-reference.
+  [TERMINATION_PROBE, [
+    `${TERMINATION_PROBE}: "@jambudipa/xstate-effect" names a package that no node_modules folder holds`
   ]],
   [DOCS_GATE, [`${DOCS_GATE}:77 createRequire(join(root, 'package.json')) is a loader reference that the walk cannot follow`]]
 ]
@@ -401,7 +406,8 @@ const inGeneratedProgram = (found: string): boolean =>
  * module that holds an allowed problem or a generated program.
  */
 const assertAllowedWalkProblems = (list: ModuleList, root: string = PKG_ROOT): void => {
-  const allowedFiles = [...GENERATED_PROGRAMS, ...TEA_HOOKS, DRAFT_SCRIPT, CLEAN_CLI, CERTIFY_BIN, SETTLEMENT_FIXTURE, DOCS_GATE]
+  const allowedFiles = [...GENERATED_PROGRAMS, ...TEA_HOOKS, DRAFT_SCRIPT, CLEAN_CLI, CERTIFY_BIN, SETTLEMENT_FIXTURE, DOCS_GATE,
+    TERMINATION_PROBE]
   assert.deepStrictEqual(list.problems.filter((problem) => !inGeneratedProgram(problem)).sort(), [...allowedWalkProblems(list)].sort())
   const repository = repositoryScriptModules(root).paths
   assert.includeMembers([...list.paths], allowedFiles.filter((path) => repository.includes(path)))
