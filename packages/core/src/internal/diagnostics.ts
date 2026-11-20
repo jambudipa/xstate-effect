@@ -67,8 +67,8 @@ export const timers = (metrics: Context.Context<never>, count: number): Effect.E
 interface CleanupClosure {
   /** The owning system's captured metric context. */
   readonly metrics: Context.Context<never>
-  /** Propagated reason identities from closures of the same system. */
-  readonly reasons: WeakSet<Cause.Reason<unknown>>
+  /** Occurrence counts for propagated reasons from closures of the same system. */
+  readonly reasons: WeakMap<Cause.Reason<unknown>, number>
 }
 
 /** Carries the active closures so each system can filter its own propagated reasons. */
@@ -82,7 +82,10 @@ export const withCleanup = <A, E, R>(
   metrics: Context.Context<never>,
   work: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, R> =>
-  Effect.updateService(work, CleanupClosures, (ancestors) => [...ancestors, { metrics, reasons: new WeakSet() }])
+  Effect.updateService(work, CleanupClosures, (ancestors) => [
+    ...ancestors,
+    { metrics, reasons: new WeakMap<Cause.Reason<unknown>, number>() },
+  ])
 
 /** Records a failed cleanup's own reasons and leaves the original cause with its caller. */
 export const cleanup = (
@@ -93,10 +96,18 @@ export const cleanup = (
 ): Effect.Effect<void> =>
   Effect.flatMap(CleanupClosures, (closures) => {
     const descendants = closures.at(-1)?.reasons
-    const own = cause.reasons.filter((reason) => !descendants?.has(reason))
+    const own = cause.reasons.filter((reason) => {
+      if (descendants === undefined) return true
+      const occurrences = descendants.get(reason)
+      if (occurrences === undefined) return true
+      if (occurrences === 1) descendants.delete(reason)
+      else descendants.set(reason, occurrences - 1)
+      return false
+    })
     for (const ancestor of closures.slice(0, -1)) {
       if (ancestor.metrics === metrics) {
-        for (const reason of own) ancestor.reasons.add(reason)
+        const reasons = ancestor.reasons
+        for (const reason of own) reasons.set(reason, (reasons.get(reason) ?? 0) + 1)
       }
     }
     if (own.every(Cause.isInterruptReason)) return Effect.void
