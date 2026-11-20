@@ -31,7 +31,7 @@ const probeRuntime = (status, diagnostics = false) => Effect.gen(function* () {
       notifications.push(event)
       return snapshot
     }),
-  }), { diagnostics }), owner)
+  }), diagnostics ? { diagnostics: true } : undefined), owner)
   yield* parent.start
   const logger = Logger.layer([Logger.make((entry) => {
     const reported = entry.cause.reasons.flatMap((reason) => Cause.isDieReason(reason) ? [reason.defect] : [])
@@ -85,8 +85,8 @@ const probeRuntime = (status, diagnostics = false) => Effect.gen(function* () {
   assert.deepEqual(yield* Stream.runCollect(child.emissions), [])
   yield* Scope.close(owner, Exit.void)
   yield* Scope.close(callers, Exit.void)
+  const metrics = yield* Metric.snapshot
   if (diagnostics) {
-    const metrics = yield* Metric.snapshot
     const cleanup = metrics.find(({ id }) => id === "xstate.actor.cleanup_failures")
     assert.equal(cleanup?.state.count, 1)
     assert.deepEqual(cleanup?.attributes ?? {}, {})
@@ -95,6 +95,8 @@ const probeRuntime = (status, diagnostics = false) => Effect.gen(function* () {
       [{ phase: "created" }, 2],
       [{ phase: "terminated" }, 2],
     ])
+  } else {
+    assert.deepEqual(metrics, [])
   }
 })
 
@@ -138,7 +140,7 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* probeRuntime("done")
   yield* probeRuntime("error")
   yield* probeInitialDone
-  yield* Effect.provideService(probeRuntime("done", true), Metric.MetricRegistry, new Map())
-}))
+  yield* probeRuntime("done", true)
+}).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 console.log("Termination peer probe passed")
 console.log("Diagnostics peer sample passed")
