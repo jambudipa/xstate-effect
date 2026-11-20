@@ -58,9 +58,9 @@ deferred: []
 
 **Execution:**
 
-- [ ] `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — pin timer registration, callback ownership, restoration of an earlier record after setup failure and the stop/cancel behavior from the story.
-- [ ] `packages/core/src/ActorSystem.ts` — fix the registration protocol and capture an independent scheduler for the system callback bridge.
-- [ ] `packages/core/test/settlement/certificate.ts` — regenerate after the source changes and verify the compiled probe on both Effect versions.
+- [x] `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — pin timer registration, callback ownership, restoration of an earlier record after setup failure and the stop/cancel behavior from the story.
+- [x] `packages/core/src/ActorSystem.ts` — fix the registration protocol and capture an independent scheduler for the system callback bridge.
+- [x] `packages/core/test/settlement/certificate.ts` — regenerate after the source changes and verify the compiled probe on both Effect versions.
 
 **Acceptance Criteria:**
 
@@ -74,6 +74,8 @@ The source and tests exceed the oneshot route. Keep the timer changes local to t
 
 ## Plan Change Log
 
+- 2026-11-20 — A controlled overlap showed that a failed registration could restore a second failed registration. Rollback now follows failed entries to the last valid predecessor. COV-1 pins this order.
+
 ## Review Triage Log
 
 ## Verification
@@ -86,3 +88,16 @@ Run from `packages/core`:
 - `pnpm check` and `pnpm test:coverage --maxWorkers=2` — package and coverage gates pass. The parent runs these commands after focused verification.
 
 Copy the source and build configuration into an isolated package with Effect 4.0.0 and compile with `./node_modules/.bin/tsc -p tsconfig.build.json`. Run the three probes in the Code Map on both compiled packages. Expect empty `pending` records after both immediate fires and after early native cancel; expect one delivery in each case and `{"closed":true,"started":"Success","timerInstalled":true,"events":1,"close":"Success"}` for the creator-scheduler case. Run the existing compiled termination probe on both versions.
+
+### Focused results on 2026-11-20
+
+- `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-{COV-1,A4,P4,P11,P11b,P11c}.spec.ts` passed all 271 tests across six files.
+- `CI=true pnpm exec vitest run --config vitest.upstream.config.ts test/upstream/{after,clock,order,rehydration,system}.test.ts` passed all 51 tests across five files.
+- `pnpm exec eslint src/ActorSystem.ts test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts --max-warnings=0` passed. `pnpm build && node dist/scripts/certify.js scripts/settlement.config.mjs` passed and regenerated all three proofs.
+
+Effect 4.0.0 compiled with `./node_modules/.bin/tsc -p tsconfig.build.json` in `/tmp/effect-timer-peer-floor.GQ6W6Z`. The following commands gave the same outputs from the 4.0.0 and 4.1.4 package roots.
+
+- `node --input-type=module < /tmp/effect-stop-review.DCLhZq/timer-registration.mjs` reported one `TICK` and an empty `pending` array for each clock.
+- `node --input-type=module < /tmp/effect-stop-review.DCLhZq/timer-registration-cancel.mjs` returned `{"pending":[],"delivered":1,"cleared":false}`.
+- `node --input-type=module < /tmp/effect-alignment-review-probes/creator-scheduler-timer.mjs` returned `{"closed":true,"started":"Success","timerInstalled":true,"events":1,"close":"Success"}`.
+- `node --input-type=module < scripts/probe-termination-peer-floor.mjs` reported `Termination peer probe passed`. The 4.0.0 run read the script from the 4.1.4 package.
