@@ -958,6 +958,17 @@ const firstOf = <T>(items: ReadonlyArray<T>): T => {
 /** Fifty seeds, for the order and timing cases (TS-119). */
 const seeds = Array.from({ length: Number(process.env.AGENT_SEEDS ?? 50) }, (_, index) => index + 1)
 
+assert.isNotEmpty(seeds)
+
+/** Reports the schedule in the test name, even when a seed cannot finish. */
+const finalTurnSchedules = seeds.map((seed): [number, number] => [seed, Math.floor(seeded(seed)() * 10)])
+
+/** Generates timer registration order and scheduler turns for each deadline case. */
+const deadlineSchedules = seeds.map((seed): [number, boolean, number] => {
+  const random = seeded(seed)
+  return [seed, random() < 0.5, Math.floor(random() * 10)]
+})
+
 describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
   it.effect("[COV-2] fromAgent: a move on turn 1 exits the state, so the agent is prompted once and outputs nothing (S5, CONC-1)", () =>
     Effect.gen(function* () {
@@ -1200,28 +1211,23 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
     })
   )
 
-  it.effect("[COV-2] fromAgent: a legal move queued as the final turn ends is resolved the same way across 50 seeded runs (CONC-2, TS-119)", () =>
-    Effect.gen(function* () {
-      const results: Array<string> = []
-      for (const seed of seeds) {
-        const random = seeded(seed)
-        const yields = Math.floor(random() * 10)
-        const agent = fromAgent({
-          budget: 1,
-          deadline: 1000,
-          tools: hostTools,
-          turn: (_input: number) =>
-            Effect.gen(function* () {
-              const agent = yield* AgentTurn
-              yield* Effect.forkDetach(agent.transition({ type: "GO" }), { startImmediately: true })
-              for (let turn = 0; turn < yields; turn++) yield* Effect.yieldNow
-            }),
-        })
-        const outputs: Array<Option.Option<Unsettled>> = []
-        const snapshot = yield* Effect.scoped(runHost(agent, (value) => value === "moved" || value === "stalled", outputs))
-        results.push(`${String(snapshot.value)}:${outputs.length}`)
-      }
-      assert.deepStrictEqual(new Set(results), new Set(["moved:0"]), `seeds ${seeds.join(",")}`)
+  it.effect.each(finalTurnSchedules)(
+    "[COV-2] fromAgent: a final-turn move is resolved (CONC-2, TS-119, seed %i, yields %i)",
+    (_seed, yields) => Effect.gen(function* () {
+      const agent = fromAgent({
+        budget: 1,
+        deadline: 1000,
+        tools: hostTools,
+        turn: (_input: number) =>
+          Effect.gen(function* () {
+            const agent = yield* AgentTurn
+            yield* Effect.forkDetach(agent.transition({ type: "GO" }), { startImmediately: true })
+            for (let turn = 0; turn < yields; turn++) yield* Effect.yieldNow
+          }),
+      })
+      const outputs: Array<Option.Option<Unsettled>> = []
+      const snapshot = yield* Effect.scoped(runHost(agent, (value) => value === "moved" || value === "stalled", outputs))
+      assert.deepStrictEqual([snapshot.value, outputs.length], ["moved", 0])
     })
   )
 
@@ -1251,49 +1257,42 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
     })
   )
 
-  it.effect("[COV-2] fromAgent: a tool call that arrives at the deadline instant never moves the machine, whichever timer fires first, across 50 seeded runs (CONC-3, TS-119)", () =>
-    Effect.gen(function* () {
-      const results: Array<string> = []
-      for (const seed of seeds) {
-        // The seed decides whether the provider stream's timer is registered before or after the
-        // agent's deadline timer, and how many turns the fibers take first
-        const random = seeded(seed)
-        const streamFirst = random() < 0.5
-        const yields = Math.floor(random() * 10)
-        const captured: Array<AgentTurnService> = []
-        const replies: Array<TransitionReply> = []
-        // Budget 2: the second attempt is still running, so the refusal can only be the deadline
-        const agent = fromAgent({
-          budget: 2,
-          deadline: 1000,
-          tools: hostTools,
-          turn: (_input: number) =>
-            Effect.gen(function* () {
-              captured.push(yield* AgentTurn)
-              return yield* Effect.never
-            }),
-        })
-        // The provider stream delivers its tool call exactly at the deadline instant
-        const stream = Effect.gen(function* () {
-          yield* Effect.sleep(1000)
-          replies.push(yield* firstOf(captured).transition({ type: "GO" }))
-        })
-        const run = Effect.gen(function* () {
-          const early = streamFirst ? Option.some(yield* Effect.forkChild(stream, { startImmediately: true })) : Option.none()
-          const actor = yield* createActor(agentHost(agent))
-          yield* actor.start
-          for (let turn = 0; turn < yields; turn++) yield* Effect.yieldNow
-          const late = streamFirst ? early : Option.some(yield* Effect.forkChild(stream, { startImmediately: true }))
-          yield* TestClock.adjust(1000)
-          if (Option.isSome(late)) yield* Fiber.join(late.value)
-          if (Option.isSome(early)) yield* Fiber.join(early.value)
-          yield* settle
-          return yield* actor.getSnapshot
-        })
-        const snapshot = yield* Effect.scoped(run)
-        results.push(`${JSON.stringify(snapshot.value)}:${replies.map((reply) => (reply.status === "refused" ? reply.reason : reply.status)).join(",")}`)
-      }
-      assert.deepStrictEqual(new Set(results), new Set(['{"thinking":"idle"}:overdue']), `seeds ${seeds.join(",")}`)
+  it.effect.each(deadlineSchedules)(
+    "[COV-2] fromAgent: a tool call at the deadline cannot move (CONC-3, TS-119, seed %i, stream first %s, yields %i)",
+    (_seed, streamFirst, yields) => Effect.gen(function* () {
+      const captured: Array<AgentTurnService> = []
+      const replies: Array<TransitionReply> = []
+      // Budget 2: the second attempt is still running, so the refusal can only be the deadline
+      const agent = fromAgent({
+        budget: 2,
+        deadline: 1000,
+        tools: hostTools,
+        turn: (_input: number) =>
+          Effect.gen(function* () {
+            captured.push(yield* AgentTurn)
+            return yield* Effect.never
+          }),
+      })
+      // The provider stream delivers its tool call exactly at the deadline instant
+      const stream = Effect.gen(function* () {
+        yield* Effect.sleep(1000)
+        replies.push(yield* firstOf(captured).transition({ type: "GO" }))
+      })
+      const run = Effect.gen(function* () {
+        const early = streamFirst ? Option.some(yield* Effect.forkChild(stream, { startImmediately: true })) : Option.none()
+        const actor = yield* createActor(agentHost(agent))
+        yield* actor.start
+        for (let turn = 0; turn < yields; turn++) yield* Effect.yieldNow
+        const late = streamFirst ? early : Option.some(yield* Effect.forkChild(stream, { startImmediately: true }))
+        yield* TestClock.adjust(1000)
+        if (Option.isSome(late)) yield* Fiber.join(late.value)
+        if (Option.isSome(early)) yield* Fiber.join(early.value)
+        yield* settle
+        return yield* actor.getSnapshot
+      })
+      const snapshot = yield* Effect.scoped(run)
+      assert.deepStrictEqual(snapshot.value, { thinking: "idle" })
+      assert.deepStrictEqual(replies, [{ status: "refused", event: "GO", reason: "overdue" }])
     })
   )
 
