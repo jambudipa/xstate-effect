@@ -67,16 +67,15 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R3 | Retained | C3, C4, C2 and upstream invoke preserved entry, re-entry and resource release. [Verification](tickets/story-verify-child-lifetimes-and-start-order-plan.md#auto-run-result) |
 | R4 | Applied | The child guard skips a revoked write and compensates a late legacy write before snapshot initialization. Checked both peers and two-child restore order. [Verification](tickets/story-verify-child-lifetimes-and-start-order-plan.md#auto-run-result) |
 | R5 | Retained | Both children work concurrently and release on state exit. C17 verifies independent subscriber scope. [Verification](tickets/story-verify-child-lifetimes-and-start-order-plan.md#auto-run-result) |
-| R6 | Pending | Pending |
+| R6 | Applied | Matching copies release a stopping caller without changing ownership of the target startup. Direct and joined re-entry remain valid. [Verification](tickets/story-verify-fork-and-macrostep-ownership-plan.md#auto-run-result) |
 | R9 | Retained | Shared permits constrain both children and release after cancellation. Parallel conformance passed. [Verification](tickets/story-verify-child-lifetimes-and-start-order-plan.md#auto-run-result) |
 | R14 | Retained | C2 verifies the exit, child cleanup and observer order. C7, C8 and P9 cover remaining adapter and listener release. [Verification](tickets/story-verify-child-lifetimes-and-start-order-plan.md#auto-run-result) |
-| R32 | Pending | Pending |
-| R47 | Pending | Pending |
-| R48 | Pending | Pending |
+| R32 | Retained | A held parent action commits. Stop waits for the invoked Effect to finish cleanup. [Verification](tickets/story-verify-fork-and-macrostep-ownership-plan.md#auto-run-result) |
+| R47 | Retained | Mailbox, startup, adapter and observer workers keep their explicit scopes. The application coordinator and supervised request wait independently. [Verification](tickets/story-verify-fork-and-macrostep-ownership-plan.md#auto-run-result) |
+| R48 | Retained | The inspection traced every runtime fork to its actor, system, subscriber or bounded operation. [Verification](tickets/story-verify-fork-and-macrostep-ownership-plan.md#auto-run-result) |
 
 ## Notes
 
 - Decision: 2026-11-17 — Verify child lifetimes and start order is the tracer; fork and macrostep ownership follow because both use actor scopes and execution paths.
-- Follow-up for story 5.2: A start forked into another owner from an actor finalizer inherits the finalizer context and can return before cleanup. The baseline and startup repair both have this behavior. Review the independent-owner contract under R6 and R47 without introducing a finalizer re-entry deadlock. The [startup plan](../epic-lifecycle-handoffs/tickets/story-make-startup-independent-of-its-caller-plan.md) records the probes and the compatibility boundary.
-- Follow-up for story 5.2: An independently owned fork of `parent.stop` can inherit the child marker and return while a queued stop still waits for child cleanup. The startup baseline and termination repair both show this behavior. Compare direct re-entry, a joined fork, and an independent fork. The [termination plan](../epic-lifecycle-handoffs/tickets/story-complete-termination-after-cleanup-defects-plan.md) records the paired probe.
 - Story 5.1 verified the child-side guard against a legacy parent. The old registry still controls visibility during its own write. The guard removes the child before snapshot initialization. [Probe](child-lifetime-verification.md#compiled-probe)
+- Story 5.2 verified direct and joined re-entry, inherited raw forks, and independent coordinator and supervisor completion. Matching updated copies release a held startup wait when the caller stops. [Compiled comparison](fork-and-macrostep-verification.md#compiled-probes)
