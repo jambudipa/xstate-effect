@@ -7,7 +7,7 @@ sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-align
 companions: [_bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, _bmad-output/initiative-effect-v4-alignment/requirements.md]
 after: ["epic-actor-execution"]
 refined: true
-status: in-progress
+status: done
 risk: high
 ---
 
@@ -58,8 +58,8 @@ The package behavior and its checks meet the owned initiative requirements witho
 | Requirement | Outcome | Evidence and verification |
 | --- | --- | --- |
 | R19 | Retained | Both peers verified one shared layer resource, private registries and separate child releases. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
-| R33 | Retained | COV-1, COV-2 and C10b verified scoped service propagation and typed requirements. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
-| R34 | Retained | The handler inspection and strict Effect diagnostics verified the conventions. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
+| R33 | Retained | COV-1, COV-2 and C10b verified scoped service propagation and typed requirements. Both peers verified the processing context in the fork probes. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
+| R34 | Retained | The timer, actor lifetime and delivery handler inspection and strict Effect diagnostics verified the conventions. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
 | R35 | Evaluated | Both peers preserved raw actor errors and full cleanup causes. The comparison retained Logger. [Verification](tickets/story-verify-failure-payload-and-cause-boundaries-plan.md#auto-run-result) |
 | R39 | Retained | Both peers passed independent schema boundaries and restored the child and timer. P3 and P4 passed in package coverage. [Verification](tickets/story-verify-persisted-data-and-integration-boundaries-plan.md#auto-run-result) |
 | R40 | Retained | The manifest, source imports and public entry points confirm the application boundary. [Verification](tickets/story-verify-persisted-data-and-integration-boundaries-plan.md#auto-run-result) |
@@ -67,5 +67,5 @@ The package behavior and its checks meet the owned initiative requirements witho
 ## Notes
 
 - Decision: 2026-11-17 — Verify service ownership and Effect conventions is the tracer; failure and persistence stories follow because they share actor service and data boundaries.
-- Evidence: 2026-11-18 — A controlled probe passed on Effect 4.0.0 and 4.1.4 at source revision `a100fdda`. It rejected invalid event, context, input and output values, and preserved the schema cause on an invalid restore. A JSON round trip restored the valid context and a child actor reference. A persisted self-directed timer retained its id, event, delay, start time and target; after restore it fired once at the remaining deadline on `SimulatedClock`. The probe's expected schema errors were logged. The COV-1 schema regression passed in the 187-test run, and P3 and P4 passed in the earlier 4,001-test coverage run; the default test config includes both files and rejects skipped tests. P4 also checks parent, child and system-id timer targets. The actor, persistence and setup blobs were `26d57ef816e4da6be8382829683631b74cd26bee`, `7c394f3936845ed77312b1bfd34f17265ff7035b`, and `ac759b2aa289f7eafb06df91f7b4f6dce00db2b0`. The P3 and P4 test blobs were `95ace5d39ebf0e2a0f3eac984ff9637541be4319` and `c5ad820f9e53cd9f0d00bbac7fd34827ca5d99e1`. The temporary probe is `/tmp/effect-alignment-review-probes/persistence-peer-smoke.mjs`; its floor copy is in `/tmp/effect-alignment-peer-floor.EIdZQw/`. The final story must review all R39 boundaries against the completed runtime and rerun only checks affected by later changes.
-- Evidence: 2026-11-18 — A preliminary review at `5c051dd8` found no runtime dependency declaration beyond the `effect` peer. The manifest lists the model SDK and RxJS as development dependencies. A Serena source scan found no imports of cluster, workflow, SQL, HTTP, AI-provider or UI packages. `fromAgent` accepts the application's `turn` Effect; it does not import a provider. The graph's `moduleClosure` uses supplied `FileSystem` and `Path` services to read certificate inputs, not actor storage. The public actor-model explanation states that actors live in one process and application transport handles cross-process events. No distributed actor adapter contract appeared in the reviewed source or documentation. The source tree was `bd29bb9709c0a5558f8665a81faf4fcc24cd158a`; the manifest blob was `6c10e535309ec8afd9b7ed4687d8081b033cc335`. Recheck only boundary changes before closing the story.
+- Evidence: 2026-11-20 — [Service, failure and restore verification](./services-data-verification.md) contains the four runnable probes. Both Effect peers passed. The reviewed restore probe isolates schema boundaries and requires the restored child to exist.
+- Review: 2026-11-20 — Closure traced all six requirements. It added processing-context evidence and reviewed the edited timer and actor lifetime generators. The runtime source matches the Actor execution package verification. Its coverage run passed 4,078 cases. This epic only changed verification records.
