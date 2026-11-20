@@ -1471,7 +1471,15 @@ const build = <
 
     // The external sends that wait for their macrostep (SD-23). Each one returns at the
     // latest when the actor finishes, so no sender waits for a stopped actor.
-    const pendingSends = yield* Ref.make<ReadonlyArray<Deferred.Deferred<void>>>([])
+    const pendingSends = yield* Ref.make(new Set<Deferred.Deferred<void>>())
+    // The Set keeps identity and insertion order. Each update reads and mutates
+    // the current Set synchronously, so finishing owns the detached batch.
+    const trackWaiter = (waiter: Deferred.Deferred<void>) => Effect.sync(() => {
+      Ref.getUnsafe(pendingSends).add(waiter)
+    })
+    const forgetWaiter = (waiter: Deferred.Deferred<void>) => Effect.sync(() => {
+      Ref.getUnsafe(pendingSends).delete(waiter)
+    })
 
     // The processing fiber, once `start` forked it
     const processingFiber = yield* Ref.make<Option.Option<Fiber.Fiber<void>>>(Option.none())
@@ -1646,14 +1654,14 @@ const build = <
     ): Effect.Effect<boolean> =>
       Effect.gen(function* () {
         const processed = yield* Deferred.make<void>()
-        yield* Ref.update(pendingSends, (pending) => [...pending, processed])
+        yield* trackWaiter(processed)
         const accepted = yield* Effect.sync(() =>
           Ref.getUnsafe(processingStatus) !== Types.ProcessingStatus.Stopped &&
           Queue.offerUnsafe(mailbox, makeEntry(processed)))
         if (!accepted) {
           // A registered send belongs to the termination that shut down its offer.
           yield* withSynchronousFlush(Deferred.await(ended))
-          yield* Ref.update(pendingSends, (pending) => pending.filter((waiting) => waiting !== processed))
+          yield* forgetWaiter(processed)
           return false
         }
         yield* withSynchronousFlush(Deferred.await(processed))
@@ -1663,7 +1671,7 @@ const build = <
     /** Lets a waiting sender, or a waiting `start`, return. */
     const releaseWaiter = (processed: Deferred.Deferred<void>): Effect.Effect<void> =>
       Effect.andThen(
-        Ref.update(pendingSends, (pending) => pending.filter((waiting) => waiting !== processed)),
+        forgetWaiter(processed),
         Deferred.done(processed, Exit.void)
       )
 
@@ -1887,7 +1895,7 @@ const build = <
             }
             yield* SubscriptionRef.set(streamItems, { snapshot, last: true })
             yield* endEmissions
-            const waiting = yield* Ref.getAndSet(pendingSends, [])
+            const waiting = yield* Ref.getAndSet(pendingSends, new Set())
             yield* Effect.forEach(waiting, (processed) => Deferred.done(processed, Exit.void), { discard: true })
             yield* Deferred.done(ended, Exit.void)
           })
@@ -2623,7 +2631,7 @@ const build = <
                     new Scheduler.MixedScheduler(schedulerMode)
                   )
                   yield* Ref.set(processingFiber, Option.some(fiber))
-                  yield* Ref.update(pendingSends, (pending) => [...pending, startupBarrier])
+                  yield* trackWaiter(startupBarrier)
                   const accepted = yield* Queue.offer(mailbox, { kind: "barrier", processed: startupBarrier })
                   if (!accepted) {
                     yield* releaseWaiter(startupBarrier)
