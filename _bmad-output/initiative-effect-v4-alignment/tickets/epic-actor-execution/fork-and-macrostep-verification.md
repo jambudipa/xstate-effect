@@ -4,10 +4,10 @@
 
 | Contract | Passing checks |
 | --- | --- |
-| Stop releases the caller's startup wait across matching runtime copies. | [COV-1](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts#L6943) holds a separately owned actor's startup until the caller's stop and send finish. The target processes an event after release. |
+| Stop releases the caller's startup wait across matching runtime copies. | [COV-1](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts#L6944) holds a separately owned actor's startup until the caller's stop and send finish. The target processes an event after release. |
 | A statechart action already in progress retains its macrostep. | [CONC-2](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-CONC-2.spec.ts#L286) holds the action and queues an increment. Stop waits for the action, the macrostep commits, and the queued send returns without incrementing. |
 | Stop interrupts owned Effect work. | [C10](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-C10.spec.ts#L209) checks one interruption, one finalizer run, and no later child completion event. The upstream invoke file also passes. |
-| Stop waits for the active macrostep and its invoked Effect's cleanup. | [COV-1](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts#L3298) holds a parent action while its invoked Effect runs. Stop waits for the action to finish. The macrostep commits, stop interrupts the Effect, and stop waits for the held cleanup. |
+| Stop waits for the active macrostep and its invoked Effect's cleanup. | [COV-1](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts#L3299) holds a parent action while its invoked Effect runs. Stop waits for the action to finish. The macrostep commits, stop interrupts the Effect, and stop waits for the held cleanup. |
 | Re-entry lets cleanup continue. Independent callers wait for cleanup. | The two fork probes below compare direct calls, joined forks, raw forks in another scope, and independent workers. COV-1 also checks supervised stop and owner close. |
 
 The initial run passed 423 tests across seven focused specs. The upstream actor, invoke and actions files passed 263 tests. The review follow-up passed all 257 COV-1 tests, including the combined case.
