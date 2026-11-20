@@ -1,0 +1,88 @@
+---
+title: "Verify timer registration and cancellation races"
+type: bugfix
+ticket: 1
+created: '2026-11-20'
+status: in-progress
+baseline_revision: 13331d480f43e87cac71a6d9ae51154c7e4f47fa
+route: full
+route_source: auto
+risk: high
+review: ''
+review_source: ''
+lenses_ran: []
+review_loop_iteration: 0
+followup_review_recommended: false
+context:
+  - _bmad-output/initiative-effect-v4-alignment/tickets/epic-time-native-adapters/tickets/story-verify-timer-registration-and-cancellation-races.md
+  - _bmad-output/initiative-effect-v4-alignment/tickets/epic-time-native-adapters/epic-time-native-adapters.md
+  - _bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md
+warnings: []
+deferred: []
+---
+
+<intent-contract>
+
+## Intent
+
+**Problem:** Immediate dispatch and re-entrant cancellation can happen before timer registration, leaving stale records. The root system callback bridge can also strand delivery and closure on the actor creator's retired scheduler.
+
+**Approach:** Register logical metadata before starting the timer. Protect handle installation and remove failed attempts. Give system clock callbacks a scheduler that stays available for their owned lifetime.
+
+## Boundaries & Constraints
+
+**Always:** Observe the refined story. Keep the native callback's synchronous prefix, captured services, logical timer identity, persisted fields, Effect peer range and source ownership.
+
+**Never:** Add a physical generation condition that changes the pinned duplicate-ID outcome. Leave generic adapter outbox experiments to R38.
+
+## I/O & Edge-Case Matrix
+
+| Scenario | Input / State | Expected Output / Behavior | Error Handling |
+| --- | --- | --- | --- |
+| Immediate fire | A zero-delay Effect timer or native clock invokes the callback during installation | One delivery and no logical record afterward | No stale entry for persistence to replay |
+| Early cancel | Native `setTimeout` calls cancel before returning the handle | The record stays absent. A later actual callback still delivers once, as upstream | Retain ordinary cancellation once the handle exists |
+| Identity and restore | Equal deadlines, duplicate IDs, source stop, persisted timer | Preserve order, latest cancellation before first delivery, shared key deletion on older delivery, and one resume | A stopped source's recorded timer cannot deliver to a live sibling |
+| Failed setup | A native clock throws before returning a new handle | The unsuccessful attempt leaves no new record and preserves an earlier unaffected record | Preserve the original defect |
+| Creator scheduler retirement | Custom clock callback yields while the creator dispatcher stays closed | Target gets the event, captured service remains available, owner closure completes. Idle callbacks retain their synchronous prefix | Scoped callback work remains owned |
+
+</intent-contract>
+
+## Code Map
+
+- `packages/core/src/ActorSystem.ts`, `makeScheduler/startPending` — record one logical entry with an initially unavailable physical handle. Store the handle in the existing entry's cell; avoid inserting it again after dispatch or cancel. Preserve `scheduledEventId`, order allocation, and the shared deletion by logical key. Keep earlier metadata if a failed replacement still owns the slot. A failed registration must never overwrite intervening updates.
+- `packages/core/src/ActorSystem.ts`, `makeSystemOutbox` and its callers — keep the existing outbox and system scope. Supply an independent Effect scheduler only to the system clock bridge. Preserve services and the inline prefix. Read the existing actor and owner-close scheduler patterns before choosing the execution mode. Verify both supported peers.
+- `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — use controlled dispatchers and clocks. Reuse existing fixtures and retain upstream A4 and both restore/clock suites. Add explicit rollback, late ID cancellation and stopped-source checks where the existing suite lacks them.
+- The time epic Notes preserve the red probes. Reuse `/tmp/effect-stop-review.DCLhZq/timer-registration.mjs`, `timer-registration-cancel.mjs` beside it, and `/tmp/effect-alignment-review-probes/creator-scheduler-timer.mjs`. They are observational probes; judge their output against the matrix.
+
+## Tasks & Acceptance
+
+**Execution:**
+
+- [ ] `packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` — pin timer registration, callback ownership, restoration of an earlier record after setup failure and the stop/cancel behavior from the story.
+- [ ] `packages/core/src/ActorSystem.ts` — fix the registration protocol and capture an independent scheduler for the system callback bridge.
+- [ ] `packages/core/test/settlement/certificate.ts` — regenerate after the source changes and verify the compiled probe on both Effect versions.
+
+**Acceptance Criteria:**
+
+- Given each case in the refined story, when the clock or actor performs the stated operation, then the target behavior and scheduler snapshot satisfy the recorded order.
+- Given a clock that throws during registration, when the caller observes the result, then it sees the same defect and no stale logical entry.
+- Given an independent actor owner and a closed creator scheduler, when a clock callback yields, then the target still receives the event and the owner can close the system.
+
+## Implementation Notes
+
+The source and tests exceed the oneshot route. Keep the timer changes local to the system bridge and scheduler. The parent will run the package and coverage gates after the focused implementation returns.
+
+## Plan Change Log
+
+## Review Triage Log
+
+## Verification
+
+Run from `packages/core`:
+
+- `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-{COV-1,A4,P4,P11,P11b,P11c}.spec.ts` — all focused cases pass without filtering tests by title.
+- `CI=true pnpm exec vitest run --config vitest.upstream.config.ts test/upstream/{after,clock,order,rehydration,system}.test.ts` — all selected upstream tests pass.
+- `pnpm build && node dist/scripts/certify.js scripts/settlement.config.mjs` — the build and settlement proofs succeed.
+- `pnpm check` and `pnpm test:coverage --maxWorkers=2` — package and coverage gates pass. The parent runs these commands after focused verification.
+
+Copy the source and build configuration into an isolated package with Effect 4.0.0 and compile with `./node_modules/.bin/tsc -p tsconfig.build.json`. Run the three probes in the Code Map on both compiled packages. Expect empty `pending` records after both immediate fires and after early native cancel; expect one delivery in each case and `{"closed":true,"started":"Success","timerInstalled":true,"events":1,"close":"Success"}` for the creator-scheduler case. Run the existing compiled termination probe on both versions.
