@@ -8,7 +8,7 @@ companions: [_bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-
 after: ["epic-time-native-adapters"]
 refined: true
 risk: high
-status: in-progress
+status: done
 ---
 
 # Delivery and observation
@@ -78,6 +78,10 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R25 | Retained | The bounded source queue and independently draining actor mailbox passed separate flow control probes. [Results](tickets/story-verify-native-stream-boundaries-plan.md#auto-run-result) |
 | R26 | Evaluated | Measured waiting sends, slow snapshot and emission readers, callback delivery and a wide actor tree. [Results](tickets/story-measure-queue-pressure-and-stop-latency-plan.md#results) |
 | R38 | Evaluated | Adopted the measured FIFO. Kept the runner and verified the independent owner request. [Results](tickets/story-evaluate-the-callback-outbox-plan.md#auto-run-result) |
+
+## Closure
+
+The closure review checked six completed stories, 13 requirement outcomes, 43 local links and all three benchmark datasets. The current package passed 4,068 tests, with 98.42% lines and 95.44% branches. The compiled checks passed on Effect 4.0.0 and 4.1.4. The actor execution epic owns the older-parent and independent-fork cases.
 
 ## Notes
 

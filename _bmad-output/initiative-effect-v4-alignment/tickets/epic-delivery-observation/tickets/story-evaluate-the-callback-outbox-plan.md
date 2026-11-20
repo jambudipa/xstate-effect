@@ -60,11 +60,11 @@ deferred: []
 
 **Execution:**
 
-- [ ] Change only queue storage in `packages/core/src/internal/outbox.ts`.
-- [ ] Check the matrix in `packages/core/test/verify/verify-xstate-5-33-2-port-COV-4.spec.ts` and `packages/core/test/verify/verify-xstate-5-33-2-port-COV-2.spec.ts`.
-- [ ] Document the opt-in in `packages/core/docs/reference/actors/from-callback.md`.
-- [ ] Preserve the measurement and replay path in the two benchmark files.
-- [ ] Regenerate `packages/core/test/settlement/certificate.ts` with the normal build tool.
+- [x] Change only queue storage in `packages/core/src/internal/outbox.ts`.
+- [x] Check the matrix in `packages/core/test/verify/verify-xstate-5-33-2-port-COV-4.spec.ts` and `packages/core/test/verify/verify-xstate-5-33-2-port-COV-2.spec.ts`.
+- [x] Document the opt-in in `packages/core/docs/reference/actors/from-callback.md`.
+- [x] Preserve the measurement and replay path in the two benchmark files.
+- [x] Regenerate `packages/core/test/settlement/certificate.ts` with the normal build tool.
 
 **Acceptance Criteria:**
 
