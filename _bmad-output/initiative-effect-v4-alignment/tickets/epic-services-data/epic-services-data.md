@@ -61,8 +61,8 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R33 | Retained | COV-1, COV-2 and C10b verified scoped service propagation and typed requirements. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
 | R34 | Retained | The handler inspection and strict Effect diagnostics verified the conventions. [Verification](tickets/story-verify-service-ownership-and-effect-conventions-plan.md#auto-run-result) |
 | R35 | Evaluated | Both peers preserved raw actor errors and full cleanup causes. The comparison retained Logger. [Verification](tickets/story-verify-failure-payload-and-cause-boundaries-plan.md#auto-run-result) |
-| R39 | Pending | Preliminary schema and persistence evidence recorded below; the story and final review remain pending. |
-| R40 | Pending | Preliminary boundary review recorded below; the story and final review remain pending. |
+| R39 | Retained | Both peers passed independent schema boundaries and restored the child and timer. P3 and P4 passed in package coverage. [Verification](tickets/story-verify-persisted-data-and-integration-boundaries-plan.md#auto-run-result) |
+| R40 | Retained | The manifest, source imports and public entry points confirm the application boundary. [Verification](tickets/story-verify-persisted-data-and-integration-boundaries-plan.md#auto-run-result) |
 
 ## Notes
 

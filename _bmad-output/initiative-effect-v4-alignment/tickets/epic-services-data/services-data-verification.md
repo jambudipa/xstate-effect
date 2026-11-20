@@ -150,3 +150,72 @@ assert.deepEqual(reported.map(({ message }) => message), ["failure", "cleanup"])
 assert(reported[0] !== failure && reported[1] !== cleanup)
 console.log(JSON.stringify({ logKeepsAggregateIdentity: true, reasons: aggregate.reasons.length, reporterErrors: reported.map(({ message }) => message), reporterCopiesErrors: true }))
 ```
+
+## Persistence
+
+Set `probe=persisted-data`. The schema checks cover each event, context, input and output boundary. JSON restoration reconnects the child and schedules the remaining delay.
+
+<!-- probe: persisted-data -->
+
+```js
+import assert from 'node:assert/strict'
+import { Effect, Option, Schema } from 'effect'
+import { Errors, assign, createActor, createMachine, fromTransition, raise, setupWithSchema, SimulatedClock } from './dist/index.js'
+
+const result = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+  const counter = setupWithSchema({
+    context: Schema.Struct({ count: Schema.Number.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))) }),
+    events: Schema.Union([Schema.Struct({type:Schema.Literal('ADD'),by:Schema.Number}),Schema.Struct({type:Schema.Literal('FINISH')})]),
+    input: Schema.Struct({start:Schema.Number}),
+    output: Schema.Struct({total:Schema.Number.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(10)))}),
+  })
+  const machine = counter.createMachine({
+    // Keep context valid when testing independent input and event boundaries.
+    context: ({ input }) => ({ count: typeof input.start === 'number' ? input.start : 0 }),
+    initial: 'counting',
+    states:{counting:{on:{ADD:{actions:assign(({ context, event }) => ({ count: context.count + (typeof event.by === 'number' ? event.by : 0) }))},FINISH:'done'}},done:{type:'final'}},
+    output:({context})=>({total:context.count}),
+  })
+  const good = yield* createActor(machine,{input:{start:1}});yield* good.start;yield* good.send({type:'ADD',by:2})
+  const stored = JSON.parse(JSON.stringify(yield* good.getPersistedSnapshot))
+  const restored = yield* createActor(machine,{input:{start:1},snapshot:stored})
+  const restoredCount = (yield* restored.getSnapshot).context.count
+  const checkError = (snapshot) => snapshot.status==='error' && Option.exists(snapshot.error,Schema.isSchemaError)
+  const badInput = yield* createActor(machine,{input:{start:'bad'}})
+  const inputError = checkError(yield* badInput.getSnapshot)
+  const badEvent = yield* createActor(machine,{input:{start:1}});yield* badEvent.start;yield* badEvent.send({type:'ADD',by:'bad'})
+  const eventError = checkError(yield* badEvent.getSnapshot)
+  const badContext = yield* createActor(machine,{input:{start:1}});yield* badContext.start;yield* badContext.send({type:'ADD',by:-2})
+  const contextError = checkError(yield* badContext.getSnapshot)
+  const badOutput = yield* createActor(machine,{input:{start:1}});yield* badOutput.start;yield* badOutput.send({type:'FINISH'})
+  const outputError = checkError(yield* badOutput.getSnapshot)
+  const invalidRestore = yield* createActor(machine,{input:{start:1},snapshot:{...stored,context:{count:-1}}})
+  const restoreSnapshot = yield* invalidRestore.getSnapshot
+  const restoreError = restoreSnapshot.status==='error' && Option.exists(restoreSnapshot.error,(error)=>error instanceof Errors.RestoreError && Schema.isSchemaError(error.cause))
+
+  const childLogic = fromTransition((value)=>value,0)
+  const parentLogic = createMachine({id:'codec-parent',context:{},entry:assign({ref:({spawn})=>spawn('counter',{id:'kid'})})},{actors:{counter:childLogic}})
+  const parent = yield* createActor(parentLogic);yield* parent.start
+  const parentStored = JSON.parse(JSON.stringify(yield* parent.getPersistedSnapshot));yield* parent.stop
+  const parentRestored = yield* createActor(parentLogic,{snapshot:parentStored})
+  const parentSnapshot = yield* parentRestored.getSnapshot
+  const childMarker = parentStored.context.ref
+  assert(parentSnapshot.children.kid, "the restored parent owns the child")
+  const childRevived = parentSnapshot.context.ref === parentSnapshot.children.kid
+
+  const ticker = createMachine({id:'codec-ticker',context:{ticks:0},on:{ARM:{actions:raise({type:'TICK'},{delay:100,id:'tick'})},TICK:{actions:assign({ticks:({context})=>context.ticks+1})}}})
+  const clock = new SimulatedClock();yield* clock.set(25)
+  const first = yield* createActor(ticker,{clock});yield* first.start;yield* first.send({type:'ARM'});yield* clock.increment(40)
+  const timerStored = JSON.parse(JSON.stringify(yield* first.getPersistedSnapshot));yield* first.stop
+  const timerRestored = yield* createActor(ticker,{clock,snapshot:timerStored});yield* timerRestored.start
+  yield* clock.increment(59);const before = (yield* timerRestored.getSnapshot).context.ticks
+  yield* clock.increment(1);const after = (yield* timerRestored.getSnapshot).context.ticks
+  return {restoredCount,inputError,eventError,contextError,outputError,restoreError,childMarker,childRevived,scheduled:timerStored.scheduledEvents,before,after}
+})))
+assert.equal(result.restoredCount,3)
+for (const key of ['inputError','eventError','contextError','outputError','restoreError','childRevived']) assert.equal(result[key],true,key)
+assert.deepEqual(result.childMarker,{xstate$$type:1,id:'kid'})
+assert.deepEqual(result.scheduled,[{id:'tick',event:{type:'TICK'},delay:100,startedAt:25,target:{kind:'self'}}])
+assert.equal(result.before,0);assert.equal(result.after,1)
+console.log(JSON.stringify(result))
+```
