@@ -1501,13 +1501,7 @@ const build = <
     // commits; `Option.none()` follows the last one once the actor has ended
     const emissionsPubSub = yield* PubSub.unbounded<Option.Option<TEmitted>>()
 
-    // Set when the actor has ended, before the end of the `emissions` streams is published: a
-    // stream that runs after it ends at once
-    const emissionsEnded = yield* Ref.make(false)
-    const endEmissions = Effect.flatMap(
-      Ref.getAndSet(emissionsEnded, true),
-      (ended) => ended ? Effect.void : Effect.asVoid(PubSub.publish(emissionsPubSub, Option.none()))
-    )
+    const endEmissions = Effect.asVoid(PubSub.end(emissionsPubSub, Option.none()))
 
     // Create deferred effects queue
     const deferredEffects = yield* Ref.make(Chunk.empty<Effect.Effect<void>>())
@@ -3120,20 +3114,12 @@ const build = <
 
     // The events the actor emits from the time the stream runs, each after the macrostep that
     // emits it commits; the stream ends when the actor ends (stop, done or error), after the
-    // last event it gives, and a stream run after the end ends at once. The subscription comes
-    // before the check, and `finish` sets the flag before it publishes the end, so a stream
-    // that finds the flag unset receives the end. Each read of the getter builds a new stream.
-    const makeEmissions = (): Stream.Stream<TEmitted> => Stream.unwrap(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(emissionsPubSub)
-        return (yield* Ref.get(emissionsEnded))
-          ? Stream.empty
-          : Stream.fromSubscription(subscription).pipe(
-              Stream.takeWhile(Option.isSome),
-              Stream.map((emitted) => emitted.value)
-            )
-      })
-    )
+    // last buffered event. The bus gives late subscribers the terminal marker immediately.
+    const makeEmissions = (): Stream.Stream<TEmitted> =>
+      Stream.fromPubSub(emissionsPubSub).pipe(
+        Stream.takeWhile(Option.isSome),
+        Stream.map((emitted) => emitted.value)
+      )
 
     /**
      * Processes one event (upstream `_process`): its macrostep, the commit, and the stop
