@@ -1,8 +1,11 @@
 # Actor delivery pressure benchmark
 
-Build the core package before running this benchmark. Run the command from `packages/core`.
+Run `pnpm build` from `packages/core` at the revision under measurement.
 The command writes one hardware record and one JSON record per case and repetition.
 Set `ALIGNMENT_BENCH_REPETITIONS` to change the number of repetitions.
+Set `ALIGNMENT_BENCH_STOP_CONTROL=1` to measure only the two stop cases without queued sends.
+Set `ALIGNMENT_BENCH_EMISSIONS=1` to measure the three slow emission reader cases.
+Set `ALIGNMENT_BENCH_RUNTIME_REVISION` and `ALIGNMENT_BENCH_EFFECT_VERSION` to label the measured build.
 
 ```sh
 awk '/^```js$/{script=1;next} script && /^```$/{exit} script{print}' ../../_bmad-output/initiative-effect-v4-alignment/tickets/epic-delivery-observation/actor-pressure-benchmark.md | node --expose-gc --input-type=module
@@ -18,9 +21,11 @@ to the stop Effect's return. The wide-tree case uses actual invoked actor scopes
 import assert from "node:assert/strict"
 import { cpus } from "node:os"
 import { Deferred, Effect, Fiber, Stream } from "effect"
-import { active, createActor, createMachine, fromCallback, fromEffect, makeActorLogic } from "./dist/index.js"
+import { active, ActorScope, createActor, createMachine, fromCallback, fromEffect, makeActorLogic } from "./dist/index.js"
 
 const repetitions = Number(process.env.ALIGNMENT_BENCH_REPETITIONS ?? "3")
+const stopControl = process.env.ALIGNMENT_BENCH_STOP_CONTROL === "1"
+const emissionsOnly = process.env.ALIGNMENT_BENCH_EMISSIONS === "1"
 assert(Number.isInteger(repetitions) && repetitions > 0)
 assert.equal(typeof globalThis.gc, "function")
 const sizes = [250, 1000, 4000]
@@ -83,7 +88,7 @@ const burst = (size, stop) => Effect.scoped(Effect.gen(function* () {
       latencies.push(performance.now() - started)
     }), { startImmediately: true })
   )
-  yield* Deferred.await(sent)
+  if (size > 0) yield* Deferred.await(sent)
   const issueMs = performance.now() - issueStarted
   assert.equal(processed, 0)
   assert.equal(senders.filter((sender) => sender.pollUnsafe() === undefined).length, size)
@@ -104,20 +109,28 @@ const burst = (size, stop) => Effect.scoped(Effect.gen(function* () {
   assert.equal(processed, stop ? 0 : size)
   assert.equal(macrosteps.length, processed)
   return { scenario: stop ? "stop-held-burst" : "burst", size, peakWaiting: issued, issueMs, drainMs,
-    retainedBytes, sendP50Ms: percentile(latencies, 0.50), sendP95Ms: percentile(latencies, 0.95),
+    retainedBytes, sendP50Ms: percentile(latencies, 0.50) ?? null, sendP95Ms: percentile(latencies, 0.95) ?? null,
     macrostepP50Ms: percentile(macrosteps, 0.50) ?? null, macrostepP95Ms: percentile(macrosteps, 0.95) ?? null,
     stopMsAfterRelease }
 }))
 
-const slowReader = (size) => Effect.scoped(Effect.gen(function* () {
+const slowReader = (size, emitted = false) => Effect.scoped(Effect.gen(function* () {
   const entered = yield* Deferred.make()
   const release = yield* Deferred.make()
   const fullyRead = yield* Deferred.make()
   let received = 0
-  const actor = yield* createActor(machineLogic((snapshot, event) =>
-    Effect.succeed(event.type === "ITEM" ? { ...snapshot, count: snapshot.count + 1 } : snapshot)))
+  const countItem = (snapshot, event) =>
+    Effect.succeed(event.type === "ITEM" ? { ...snapshot, count: snapshot.count + 1 } : snapshot)
+  const emitItem = (snapshot, event) => Effect.gen(function* () {
+    if (event.type !== "ITEM") return snapshot
+    const scope = yield* ActorScope
+    yield* scope.emit(event)
+    return { ...snapshot, count: snapshot.count + 1 }
+  })
+  const actor = yield* createActor(machineLogic(emitted ? emitItem : countItem))
   yield* actor.start
-  const reader = yield* Effect.forkChild(Stream.runForEach(actor.changes, () => Effect.gen(function* () {
+  const stream = emitted ? actor.emissions : actor.changes
+  const reader = yield* Effect.forkChild(Stream.runForEach(stream, () => Effect.gen(function* () {
     received += 1
     if (received === 1) {
       yield* Deferred.succeed(entered, undefined)
@@ -125,6 +138,7 @@ const slowReader = (size) => Effect.scoped(Effect.gen(function* () {
     }
     if (received === size + 1) yield* Deferred.succeed(fullyRead, undefined)
   })), { startImmediately: true })
+  if (emitted) yield* actor.send({ type: "ITEM" })
   yield* Deferred.await(entered)
   const idleHeap = readHeap()
   const started = performance.now()
@@ -140,7 +154,7 @@ const slowReader = (size) => Effect.scoped(Effect.gen(function* () {
   yield* actor.stop
   yield* Fiber.join(reader)
   assert.equal(received, size + 1)
-  return { scenario: "slow-snapshot-reader", size, buffered, produceMs, drainMs, retainedBytes }
+  return { scenario: emitted ? "slow-emission-reader" : "slow-snapshot-reader", size, buffered, produceMs, drainMs, retainedBytes }
 }))
 
 const slowCallback = (size) => Effect.scoped(Effect.gen(function* () {
@@ -203,6 +217,38 @@ const wideTree = (size) => Effect.scoped(Effect.gen(function* () {
   return { scenario: "wide-actor-tree", size, startMs, stopMs, retainedBytes, ended }
 }))
 
+const stopMachine = (busy) => createMachine({
+  initial: "idle",
+  states: {
+    idle: { on: { HOLD: "busy" } },
+    busy,
+  },
+})
+
+const statechartActionStop = Effect.scoped(Effect.gen(function* () {
+  const entered = yield* Deferred.make()
+  const release = yield* Deferred.make()
+  const actor = yield* createActor(stopMachine({
+    entry: () => Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)),
+  }))
+  yield* actor.start
+  const send = yield* Effect.forkChild(actor.send({ type: "HOLD" }), { startImmediately: true })
+  yield* Deferred.await(entered)
+  const requested = performance.now()
+  let stopped = 0
+  const stop = yield* Effect.forkChild(Effect.andThen(actor.stop, Effect.sync(() => {
+    stopped = performance.now()
+  })), { startImmediately: true })
+  for (let turn = 0; turn < 128; turn++) yield* Effect.yieldNow
+  assert.equal(stop.pollUnsafe(), undefined)
+  const released = performance.now()
+  yield* Deferred.succeed(release, undefined)
+  yield* Fiber.join(stop)
+  yield* Fiber.join(send)
+  return { scenario: "held-statechart-action-stop", size: 0,
+    heldMs: released - requested, stopMsAfterRelease: stopped - released, totalStopMs: stopped - requested }
+}))
+
 const invokedCancellation = Effect.scoped(Effect.gen(function* () {
   const entered = yield* Deferred.make()
   let interrupted = 0
@@ -210,8 +256,11 @@ const invokedCancellation = Effect.scoped(Effect.gen(function* () {
     Effect.andThen(Deferred.succeed(entered, undefined), Effect.never),
     () => Effect.sync(() => { interrupted += 1 })
   ))
-  const actor = yield* createActor(createMachine({ invoke: { id: "job", src: work } }))
+  const actor = yield* createActor(stopControl
+    ? stopMachine({ invoke: { id: "job", src: work } })
+    : createMachine({ invoke: { id: "job", src: work } }))
   yield* actor.start
+  if (stopControl) yield* actor.send({ type: "HOLD" })
   yield* Deferred.await(entered)
   const stopping = performance.now()
   yield* actor.stop
@@ -221,8 +270,19 @@ const invokedCancellation = Effect.scoped(Effect.gen(function* () {
 }))
 
 console.log(JSON.stringify({ node: process.versions.node, platform: process.platform, arch: process.arch,
-  cpu: cpus()[0]?.model, repetitions, sizes, treeSizes }))
+  cpu: cpus()[0]?.model, repetitions, sizes, treeSizes, stopControl, emissionsOnly,
+  runtimeRevision: process.env.ALIGNMENT_BENCH_RUNTIME_REVISION,
+  effect: process.env.ALIGNMENT_BENCH_EFFECT_VERSION }))
 for (let run = 0; run < repetitions; run++) {
+  if (stopControl) {
+    console.log(JSON.stringify({ run, ...await Effect.runPromise(statechartActionStop) }))
+    console.log(JSON.stringify({ run, ...await Effect.runPromise(invokedCancellation) }))
+    continue
+  }
+  if (emissionsOnly) {
+    for (const size of sizes) console.log(JSON.stringify({ run, ...await Effect.runPromise(slowReader(size, true)) }))
+    continue
+  }
   for (const size of sizes) {
     for (const bench of [burst(size, false), slowReader(size), slowCallback(size)]) {
       console.log(JSON.stringify({ run, ...await Effect.runPromise(bench) }))

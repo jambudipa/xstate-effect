@@ -8,6 +8,7 @@ companions: [_bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-
 after: ["epic-time-native-adapters"]
 refined: true
 risk: high
+status: in-progress
 ---
 
 # Delivery and observation
@@ -66,7 +67,7 @@ The package behavior and its checks meet the owned initiative requirements witho
 | --- | --- | --- |
 | R7 | Pending | Pending |
 | R8 | Pending | Pending |
-| R15 | Pending | Pending |
+| R15 | Evaluated | Retain run-to-completion. A statechart entry action held stop. A scoped invoked Effect interrupted on stop. [Results](tickets/story-measure-queue-pressure-and-stop-latency-plan.md#results) |
 | R16 | Pending | Pending |
 | R17 | Pending | Pending |
 | R18 | Pending | Pending |
@@ -75,7 +76,7 @@ The package behavior and its checks meet the owned initiative requirements witho
 | R22 | Pending | Pending |
 | R24 | Pending | Pending |
 | R25 | Pending | Pending |
-| R26 | Pending | Pending |
+| R26 | Evaluated | Measured waiting sends, slow snapshot and emission readers, callback delivery and a wide actor tree. [Results](tickets/story-measure-queue-pressure-and-stop-latency-plan.md#results) |
 | R38 | Pending | Pending |
 
 ## Notes
