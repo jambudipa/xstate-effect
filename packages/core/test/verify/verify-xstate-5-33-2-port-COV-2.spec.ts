@@ -17,7 +17,7 @@
  * `stopped`, so its parent receives the event; the port runs it after, and drops the event.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber, Layer, Logger, Option, Predicate, References, Schedule, Scheduler, Schema, type Scope, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Predicate, References, Schedule, Scheduler, Schema, type Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { type ActorLogic, ActorLogicTypeId, ActorScope, type ActorScopeService, type AnyActorLogic } from "../../src/ActorLogic.js"
 import { AgentRunError } from "../../src/Errors.js"
@@ -625,6 +625,68 @@ describe("COV-2 actor logic creators (src/actors)", () => {
       assert.deepStrictEqual(created, ["values", "events", "stream"])
       assert.deepStrictEqual(relayed, [])
     })
+  )
+
+  it.effect("[COV-2] a reducer starts scope work immediately and joins it before sending or stopping completes", () =>
+    Effect.forEach(["re-entry", "stop"], (outcome) => Effect.gen(function* () {
+      const trace: Array<string> = []
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let reenter = Effect.void
+      const logic = fromTransition((count: number, event: { readonly type: string }, { actionExecutor, self, system }) => {
+        if (event.type === "WORK") {
+          trace.push("reducer-enter")
+          actionExecutor({
+            type: "held",
+            params: undefined,
+            info: { context: count, event, self, system },
+            exec: Effect.gen(function* () {
+              trace.push("work-enter")
+              yield* Deferred.succeed(entered, undefined)
+              yield* Deferred.await(release)
+              trace.push("work-exit")
+              if (outcome === "re-entry") yield* reenter
+            }),
+          })
+          trace.push("reducer-return")
+          return count + 1
+        }
+        if (event.type === "REENTER") {
+          trace.push("reentered")
+          return count + 1
+        }
+        return count
+      }, 0)
+      const actor = yield* createActor(logic)
+      reenter = actor.send({ type: "REENTER" })
+      yield* actor.start
+      const sending = yield* Effect.forkChild(actor.send({ type: "WORK" }), { startImmediately: true })
+      yield* Deferred.await(entered)
+      const stopping = outcome === "stop"
+        ? yield* Effect.forkChild(actor.stop, { startImmediately: true })
+        : undefined
+      yield* settle
+      const traceWhileHeld = [...trace]
+      const countWhileHeld = (yield* actor.getSnapshot).context
+      const sendWaited = sending.pollUnsafe() === undefined
+      const stopWaited = stopping?.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(sending)
+
+      assert.deepStrictEqual(traceWhileHeld, ["reducer-enter", "work-enter", "reducer-return"])
+      assert.strictEqual(countWhileHeld, 0)
+      assert.isTrue(sendWaited)
+      assert.isTrue(stopWaited)
+      if (stopping === undefined) {
+        yield* actor.send({ type: "BARRIER" })
+        assert.deepStrictEqual(trace, [...traceWhileHeld, "work-exit", "reentered"])
+        assert.strictEqual((yield* actor.getSnapshot).context, 2)
+      } else {
+        yield* Fiber.join(stopping)
+        assert.deepStrictEqual(trace, [...traceWhileHeld, "work-exit"])
+        assert.strictEqual((yield* actor.getSnapshot).context, 1)
+      }
+    }), { discard: true })
   )
 
   it.effect("[COV-2] fromTransition: interrupting a transition interrupts the work its reducer started", () =>
