@@ -1211,9 +1211,8 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
     })
   )
 
-  it.effect.each(finalTurnSchedules)(
-    "[COV-2] fromAgent: a final-turn move is resolved (CONC-2, TS-119, seed %i, yields %i)",
-    (_seed, yields) => Effect.gen(function* () {
+  for (const [seed, yields] of finalTurnSchedules) {
+    it.effect(`[COV-2] fromAgent: a final-turn move is resolved (CONC-2, TS-119, seed ${seed}, yields ${yields})`, () => Effect.gen(function* () {
       const agent = fromAgent({
         budget: 1,
         deadline: 1000,
@@ -1228,8 +1227,8 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
       const outputs: Array<Option.Option<Unsettled>> = []
       const snapshot = yield* Effect.scoped(runHost(agent, (value) => value === "moved" || value === "stalled", outputs))
       assert.deepStrictEqual([snapshot.value, outputs.length], ["moved", 0])
-    })
-  )
+    }))
+  }
 
   it.effect("[COV-2] fromAgent: the deadline cancels the request in flight and no later call reaches the machine (CONC-3)", () =>
     Effect.gen(function* () {
@@ -1257,9 +1256,8 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
     })
   )
 
-  it.effect.each(deadlineSchedules)(
-    "[COV-2] fromAgent: a tool call at the deadline cannot move (CONC-3, TS-119, seed %i, stream first %s, yields %i)",
-    (_seed, streamFirst, yields) => Effect.gen(function* () {
+  for (const [seed, streamFirst, yields] of deadlineSchedules) {
+    it.effect(`[COV-2] fromAgent: a tool call at the deadline cannot move (CONC-3, TS-119, seed ${seed}, stream first ${streamFirst}, yields ${yields})`, () => Effect.gen(function* () {
       const captured: Array<AgentTurnService> = []
       const replies: Array<TransitionReply> = []
       // Budget 2: the second attempt is still running, so the refusal can only be the deadline
@@ -1293,8 +1291,8 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
       const snapshot = yield* Effect.scoped(run)
       assert.deepStrictEqual(snapshot.value, { thinking: "idle" })
       assert.deepStrictEqual(replies, [{ status: "refused", event: "GO", reason: "overdue" }])
-    })
-  )
+    }))
+  }
 
   it.effect("[COV-2] fromAgent: a delivery that outlasts the deadline and then moves stops the agent with one prompt (CONC-3)", () =>
     Effect.gen(function* () {
