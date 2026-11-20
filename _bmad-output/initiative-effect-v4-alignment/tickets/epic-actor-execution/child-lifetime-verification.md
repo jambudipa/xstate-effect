@@ -6,11 +6,16 @@
 | --- | --- |
 | Direct creation uses the live parent owner and registry. A closed parent uses the caller scope. | COV-1 checks scope closure, shared registry identity and key reuse. The probe below checks the older parent's registry with both startup policies. |
 | Spawn defers startup until the parent update. Actions in the same macrostep can address the child. | A9, A10 and COV-1 check spawn identity, deferred start order, event delivery and one stop. Upstream actor, spawn and spawnChild passed. |
-| Invocation follows state entry and exit. Independent work overlaps and shared permits bound it. | C3 and C4 check registry cleanup and completion. COV-1 checks peaks of two and one and both resource releases. Upstream invoke and parallel passed. |
-| Restoration rehydrates active children and their registrations. | P3 and P4 check JSON restoration and the restored registration. TD-1 P0-006 replays a restored machine with an invoked and a spawned child. Upstream rehydration passed. |
-| Subscriber scopes and actor scopes have separate lifetimes. Statechart cleanup retains its order. | C17 closes one subscription while the other subscriptions and the actor continue. COV-1 checks both startup cleanup orders. S13 checks exit, transition and entry action order. TD-1 P0-001 checks finalizers run once. |
+| Invocation follows state entry and exit. Independent work overlaps and shared permits bound it. | C3 and C4 check registry cleanup and completion. COV-1 checks peaks of two and one, permit handoff, and cancellation while waiting. Upstream invoke and parallel passed. |
+| Restoration rehydrates active children and preserves their start order. | P3 and P4 check JSON restoration and the restored registration. TD-1 P0-006 replays a restored machine with an invoked and a spawned child. The [COV-1 restore case](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts#L7085) holds the first restored child's start and records both starts after release. Upstream rehydration passed. |
+| Subscriber scopes and actor scopes have separate lifetimes. Statechart cleanup retains its order. | C17 closes one subscription while the other subscriptions and the actor continue. [C2](../../../../packages/core/test/verify/verify-xstate-5-33-2-port-C2.spec.ts#L314) records state exit, child cleanup and delivery of the done snapshot in that order. |
 
 The focused run passed 417 tests across 18 conformance and coverage specs. The six upstream files passed 180 tests.
+
+## Review follow-up
+
+COV-1 passed 255 tests. C2 passed 22 tests. Strict Effect diagnostics passed for the changed COV-1 file.
+The three compiled permit cases passed on Effect 4.1.4. In the held-permit case only the holder acquired and released the resource. The permit was available after state exit.
 
 ## Compiled probe
 
@@ -29,8 +34,8 @@ For an isolated peer build, extract the JavaScript to a file in the checkout. Pa
 Add `--expect-legacy-leak` after the legacy path to reproduce the failure with a current package build from before the fix.
 
 The fixed child skips the write after held inspection. It reports one write attempt when the write starts before closure. Both cases leave the registry empty when custom snapshot initialization begins. Visibility inside a legacy registry's own write depends on that registry.
-The permit cases report peaks of two and one. Both resources release by the end of state exit.
-On Effect 4.1.4 the baseline reproduced both races with the two startup policies. The fixed build passed all four race checks and both permit checks.
+The overlap and handoff cases report peaks of two and one. Both resources release by the end of state exit. In the held-permit case the waiter waits for the holder to acquire the permit. State exit stops the waiter first and interrupts the wait before the child's work starts. The holder then releases the permit.
+On Effect 4.1.4 the baseline reproduced both races with the two startup policies. The fixed build passed all four race checks.
 
 ```js
 import assert from "node:assert/strict"
@@ -113,31 +118,43 @@ for (const policy of ["startup-first", "resource-first"]) {
   }
 }
 
-for (const constrained of [false, true]) {
+for (const { constrained, exitWhileWaiting } of [
+  { constrained: false, exitWhileWaiting: false },
+  { constrained: true, exitWhileWaiting: false },
+  { constrained: true, exitWhileWaiting: true },
+]) {
   const result = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     const enteredFirst = yield* Deferred.make()
+    const readySecond = yield* Deferred.make()
     const enteredSecond = yield* Deferred.make()
     const releaseFirst = yield* Deferred.make()
     const permit = yield* Semaphore.make(1)
     const released = []
     let active = 0
     let peak = 0
+    let secondInterrupted = false
     const work = (label, entered, hold) => {
       const resource = Effect.acquireUseRelease(
         Effect.sync(() => { active += 1; peak = Math.max(active, peak) }),
         () => Effect.andThen(Deferred.succeed(entered, undefined), hold),
         () => Effect.sync(() => { active -= 1; released.push(label) }),
       )
-      return childRuntime.fromEffect(() => constrained ? permit.withPermit(resource) : resource)
+      const run = constrained ? permit.withPermit(resource) : resource
+      return childRuntime.fromEffect(() => label === "second"
+        ? Effect.onInterrupt(Effect.gen(function* () {
+          yield* Deferred.await(enteredFirst)
+          yield* Deferred.succeed(readySecond, undefined)
+          yield* run
+        }), () => Effect.sync(() => { secondInterrupted = true }))
+        : run)
     }
+    const holder = { id: "first", src: work("first", enteredFirst, Deferred.await(releaseFirst)) }
+    const waiter = { id: "second", src: work("second", enteredSecond, Effect.never) }
     const actor = yield* childRuntime.createActor(childRuntime.createMachine({
       initial: "work",
       states: {
         work: {
-          invoke: [
-            { id: "first", src: work("first", enteredFirst, Deferred.await(releaseFirst)) },
-            { id: "second", src: work("second", enteredSecond, Effect.never) },
-          ],
+          invoke: exitWhileWaiting ? [waiter, holder] : [holder, waiter],
           on: { LEAVE: "idle" },
         },
         idle: {},
@@ -145,17 +162,22 @@ for (const constrained of [false, true]) {
     }))
     yield* actor.start
     yield* Deferred.await(enteredFirst)
+    yield* Deferred.await(readySecond)
     if (constrained) {
-      for (let turn = 0; turn < 32; turn++) yield* Effect.yieldNow
       assert.equal(yield* Deferred.isDone(enteredSecond), false)
-      yield* Deferred.succeed(releaseFirst, undefined)
+      if (!exitWhileWaiting) yield* Deferred.succeed(releaseFirst, undefined)
     }
-    yield* Deferred.await(enteredSecond)
+    if (!exitWhileWaiting) yield* Deferred.await(enteredSecond)
     assert.equal(peak, constrained ? 1 : 2)
     yield* actor.send({ type: "LEAVE" })
     assert.equal(active, 0)
-    assert.deepEqual([...released].sort(), ["first", "second"])
-    return { constrained, peak, released }
+    assert.equal(secondInterrupted, true)
+    const secondEntered = yield* Deferred.isDone(enteredSecond)
+    assert.equal(secondEntered, !exitWhileWaiting)
+    assert.deepEqual([...released].sort(), exitWhileWaiting ? ["first"] : ["first", "second"])
+    const permitAvailable = Option.isSome(yield* permit.withPermitsIfAvailable(1)(Effect.void))
+    assert.equal(permitAvailable, true)
+    return { constrained, exitWhileWaiting, peak, released, secondEntered, permitAvailable }
   })))
   console.log(JSON.stringify(result))
 }
