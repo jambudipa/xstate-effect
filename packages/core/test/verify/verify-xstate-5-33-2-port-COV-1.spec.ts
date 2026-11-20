@@ -11873,3 +11873,118 @@ describe("COV-1 optional actor diagnostics", () => {
     }, { discard: true })
   )
 })
+
+describe("COV-1 diagnostics ownership and sample points", () => {
+  it.effect("[COV-1] a root stopped before startup records both lifecycle counters in its construction registry", () =>
+    Effect.gen(function* () {
+      const construction = new Map()
+      const stopping = new Map()
+      const actor = yield* Effect.provideService(
+        createActor(createMachine({}), { diagnostics: true }),
+        Metric.MetricRegistry,
+        construction
+      )
+      yield* Effect.provideService(actor.stop, Metric.MetricRegistry, stopping)
+
+      const metrics = yield* Effect.provideService(Metric.snapshot, Metric.MetricRegistry, construction)
+      assert.deepStrictEqual(metrics.flatMap(({ id, attributes, state }) =>
+        id === "xstate.actor.lifecycle" && "incremental" in state ? [[attributes, state.count]] : []), [
+        [{ phase: "created" }, 1],
+        [{ phase: "terminated" }, 1],
+      ])
+      assert.deepStrictEqual(yield* Effect.provideService(Metric.snapshot, Metric.MetricRegistry, stopping), [])
+    })
+  )
+
+  it.effect("[COV-1] owner closure counts each original cleanup failure without changing its cause", () =>
+    Effect.forEach([false, true], (independent) => {
+      const parentDefect = new Error("independent parent cleanup")
+      const childDefect = new Error("child cleanup")
+      const siblingDefect = new Error("sibling cleanup")
+      const reports: Array<unknown> = []
+
+      return Effect.gen(function* () {
+        const owner = yield* Scope.fork(yield* Effect.scope)
+        const parent = yield* Scope.provide(createActor(makeActorLogic({
+          ...counterMembers,
+          start: () => independent ? Effect.addFinalizer(() => Effect.die(parentDefect)) : Effect.void,
+        }), { id: "parent", diagnostics: true }), owner)
+        yield* parent.start
+        const children = [{ id: "child", defect: childDefect }]
+        if (independent) children.push({ id: "sibling", defect: siblingDefect })
+        for (const { id, defect } of children) {
+          const child = yield* createActor(makeActorLogic({
+            ...counterMembers,
+            start: () => Effect.addFinalizer(() => Effect.die(defect)),
+          }), { id, parent })
+          yield* child.start
+        }
+        const closed = yield* Effect.exit(Scope.close(owner, Exit.void))
+        if (!Exit.isFailure(closed)) return assert.fail("expected the original cleanup cause")
+        assert.sameMembers(closed.cause.reasons.flatMap((reason) =>
+          Cause.isDieReason(reason) ? [reason.defect] : []),
+        independent ? [parentDefect, childDefect, siblingDefect] : [childDefect])
+        assert.strictEqual((yield* parent.getSnapshot).status, "stopped")
+
+        const metrics = yield* Metric.snapshot
+        const cleanup = metrics.find(({ id }) => id === "xstate.actor.cleanup_failures")?.state
+        assert.strictEqual(cleanup && "incremental" in cleanup ? cleanup.count : undefined, independent ? 3 : 1)
+        const actors = independent ? ["child", "sibling", "parent"] : ["child"]
+        assert.sameDeepMembers(reports, actors.map((actorId) => ({ actorId, reasons: 1 })))
+      }).pipe(
+        Effect.provide(Context.make(Metric.MetricRegistry, new Map()).pipe(
+          Context.add(References.MinimumLogLevel, "Debug")
+        )),
+        Effect.provide(Logger.layer([Logger.make(({ logLevel, message }) => {
+          if (logLevel !== "Debug" || !Array.isArray(message)) return
+          for (const entry of message) {
+            if (Predicate.hasProperty(entry, "actorId") && Predicate.hasProperty(entry, "reasons")) {
+              reports.push({ actorId: entry.actorId, reasons: entry.reasons })
+            }
+          }
+        })])),
+      )
+    }, { discard: true })
+  )
+
+  it.effect("[COV-1] a fired timer records removal before delivery schedules its replacement", () =>
+    Effect.gen(function* () {
+      const clock = new SimulatedClock()
+      const actor = yield* createActor(createMachine({
+        entry: raise({ type: "TICK" }, { delay: 25, id: "first" }),
+        on: { TICK: { actions: raise({ type: "NEXT" }, { delay: 50, id: "second" }) } },
+      }), { clock, diagnostics: true })
+      yield* actor.start
+      yield* clock.increment(25)
+
+      const pending = (yield* Metric.snapshot).find(({ id }) => id === "xstate.system.pending_timers")
+      if (!pending || !("buckets" in pending.state)) return assert.fail("expected the pending timer histogram")
+      assert.include(pending.state, { count: 3, min: 0, sum: 2 })
+      assert.deepStrictEqual(Object.values((yield* actor.system.getSnapshot)._scheduledEvents).map(({ id }) => id), ["second"])
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
+  )
+
+  it.effect("[COV-1] an overdue restored timer records its direct delivery with no pending entry", () =>
+    Effect.gen(function* () {
+      const clock = new SimulatedClock()
+      let deliveries = 0
+      const machine = createMachine({
+        entry: raise({ type: "TICK" }, { delay: 25, id: "first" }),
+        on: { TICK: { actions: () => Effect.sync(() => { deliveries++ }) } },
+      })
+      const initial = yield* createActor(machine, { clock })
+      yield* initial.start
+      const snapshot = yield* initial.getPersistedSnapshot
+      yield* initial.stop
+      yield* clock.increment(26)
+      const restored = yield* createActor(machine, { clock, snapshot, diagnostics: true })
+      yield* restored.start
+
+      assert.strictEqual(deliveries, 1)
+      const pending = (yield* Metric.snapshot).find(({ id }) => id === "xstate.system.pending_timers")
+      if (!pending || !("buckets" in pending.state)) return assert.fail("expected the pending timer histogram")
+      assert.include(pending.state, { count: 1, min: 0, max: 0 })
+      assert.deepStrictEqual((yield* restored.system.getSnapshot)._scheduledEvents, {})
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
+  )
+})

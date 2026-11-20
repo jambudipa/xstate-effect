@@ -562,16 +562,32 @@ describe("COV-4 optional diagnostics helpers", () => {
       const { diagnostics } = yield* secondCopy
       const marker = Symbol.for("@jambudipa/xstate-effect/diagnostics")
 
-      assert.isTrue(diagnostics.enabled(enabled))
-      assert.isFalse(diagnostics.enabled(disabled))
+      const captured = Option.getOrThrow(diagnostics.forSystem(enabled))
+      assert.strictEqual(Context.get(captured, Metric.MetricRegistry), yield* Metric.MetricRegistry)
+      assert.isTrue(Option.isNone(diagnostics.forSystem(disabled)))
       assert.deepStrictEqual(Object.getOwnPropertyDescriptor(enabled, marker), {
-        value: true,
+        value: captured,
         enumerable: false,
         writable: false,
         configurable: false,
       })
-      assert.isFalse(diagnostics.enabled({ ...enabled }))
+      assert.isTrue(Option.isNone(diagnostics.forSystem({ ...enabled })))
     })
+  )
+
+  it.effect("[COV-4] nested cleanup of a different system does not claim the caller's reasons", () =>
+    Effect.gen(function* () {
+      const first = yield* Diagnostics.capture
+      const second = yield* Diagnostics.capture
+      const reason = Cause.die("propagated across roots")
+      yield* Diagnostics.withCleanup(first, Effect.andThen(
+        Diagnostics.withCleanup(second, Diagnostics.cleanup(second, "second", "x:0", reason)),
+        Diagnostics.cleanup(first, "first", "x:0", reason)
+      ))
+
+      const cleanup = (yield* Metric.snapshot).find(({ id }) => id === "xstate.actor.cleanup_failures")?.state
+      assert.strictEqual(cleanup && "incremental" in cleanup ? cleanup.count : undefined, 2)
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
   )
 
   it.effect("[COV-4] a defective timing sample preserves one execution and the macrostep's own failure", () =>
@@ -595,7 +611,8 @@ describe("COV-4 optional diagnostics helpers", () => {
       const work = Effect.sync(() => ++runs)
 
       return Effect.gen(function* () {
-        assert.strictEqual(yield* Diagnostics.macrostep(4, work), 1)
+        const context = yield* Diagnostics.capture
+        assert.strictEqual(yield* Diagnostics.macrostep(context, 4, work), 1)
         assert.strictEqual(reads, 2)
         assert.strictEqual(runs, 1)
         const metrics = yield* Metric.snapshot
@@ -603,7 +620,7 @@ describe("COV-4 optional diagnostics helpers", () => {
 
         reads = 0
         const failure = Effect.andThen(work, Effect.fail("original macrostep failure"))
-        const exit = yield* Effect.exit(Diagnostics.macrostep(0, failure))
+        const exit = yield* Effect.exit(Diagnostics.macrostep(context, 0, failure))
         assert.deepStrictEqual(exit, Exit.fail("original macrostep failure"))
         assert.strictEqual(reads, 1, "a failed operation takes no end timestamp")
         assert.strictEqual(runs, 2)

@@ -1480,7 +1480,7 @@ const build = <
         ).pipe(Scope.provide(lifetime)),
       onSome: (parentRef) => Effect.succeed(parentRef._system),
     })
-    const diagnostics = Diagnostics.enabled(system)
+    const diagnostics = Diagnostics.forSystem(system)
 
     // Session id from the system; the id defaults to it (SD-9)
     const sessionId = yield* system.generateId
@@ -1831,18 +1831,23 @@ const build = <
         })
         const cleanup = Effect.onExit(interrupt, () =>
           resourceFirst ? Effect.onExit(releaseTransition, () => finalizers) : finalizers)
-        yield* Effect.onExit(cleanup, (cleanupExit) => Effect.gen(function* () {
+        const close = Effect.onExit(cleanup, (cleanupExit) => Effect.gen(function* () {
           // Only the fiber that ran the finalizers receives the full scope cause.
-          if (Exit.isFailure(cleanupExit) && !Cause.hasInterruptsOnly(cleanupExit.cause)) {
-            yield* Effect.catchCause(reportUnhandledError(cleanupExit.cause), () => Effect.void)
-            if (diagnostics) yield* Diagnostics.cleanup(id, sessionId, cleanupExit.cause)
+          if (Exit.isFailure(cleanupExit)) {
+            if (!Cause.hasInterruptsOnly(cleanupExit.cause)) {
+              yield* Effect.catchCause(reportUnhandledError(cleanupExit.cause), () => Effect.void)
+            }
+            if (Option.isSome(diagnostics)) {
+              yield* Diagnostics.cleanup(diagnostics.value, id, sessionId, cleanupExit.cause)
+            }
           }
           yield* Deferred.done(closed, Exit.void)
           yield* publishAfterClose
           if (waitForPublication && stopInstalled && !reentrant) {
             yield* withSynchronousFlush(Deferred.await(ended))
           }
-        })).pipe(
+        }))
+        yield* (Option.isSome(diagnostics) ? Diagnostics.withCleanup(diagnostics.value, close) : close).pipe(
           Effect.updateService(ClosingActors, (closing) => [...closing, actor]),
           Effect.ensuring(Ref.update(closingScopes, (scopes) =>
             Option.match(previousClosures, {
@@ -1922,7 +1927,7 @@ const build = <
             }
             yield* SubscriptionRef.set(streamItems, { snapshot, last: true })
             yield* endEmissions
-            if (diagnostics) yield* Diagnostics.terminated
+            if (Option.isSome(diagnostics)) yield* Diagnostics.terminated(diagnostics.value)
             const waiting = yield* Ref.getAndSet(pendingSends, MutableHashMap.empty())
             yield* Effect.forEach(waiting, ([, done]) => Deferred.done(done, Exit.void), { discard: true })
             yield* Deferred.done(ended, Exit.void)
@@ -3234,10 +3239,10 @@ const build = <
       })
 
     /** Selects the event probes once so the disabled loop goes straight to processing. */
-    const handleEnvelope = diagnostics
+    const handleEnvelope = Option.isSome(diagnostics)
       ? (envelope: Envelope<TEvent>) =>
         envelope.kind === "event" && Ref.getUnsafe(processingStatus) !== Types.ProcessingStatus.Stopped
-          ? Diagnostics.macrostep(Math.max(0, Queue.sizeUnsafe(mailbox)), processEnvelope(envelope))
+          ? Diagnostics.macrostep(diagnostics.value, Math.max(0, Queue.sizeUnsafe(mailbox)), processEnvelope(envelope))
           : processEnvelope(envelope)
       : processEnvelope
 
@@ -3288,7 +3293,7 @@ const build = <
     // A running, active actor ends with status `stopped`. After an explicit stop it does nothing.
     yield* Scope.addFinalizer(lifetime, Effect.andThen(Ref.set(released, true), stopActor(true)))
     yield* Ref.set(stopFinalizerInstalled, true)
-    if (diagnostics) yield* Diagnostics.created
+    if (Option.isSome(diagnostics)) yield* Diagnostics.created(diagnostics.value)
 
     return actor
     }), (exit) => Exit.isFailure(exit) ? constructionCleanup : Effect.void)

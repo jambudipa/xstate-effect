@@ -207,24 +207,25 @@ void Effect.runPromise(Effect.scoped(program))
 
 ## Optional diagnostics
 
-Pass `{ diagnostics: true }` to `createActor` for a root actor. The root and its children
-emit measurements through the current Effect metric registry and logger. Diagnostics default
-to off for each root. A child always uses its parent's system setting.
+Pass `{ diagnostics: true }` to `createActor` for a root actor. The root captures the current
+Effect metric registry at construction. Its actors and scheduler use that registry for all
+measurements. Cleanup messages use the current Effect logger. Diagnostics default to off for
+each root. A child always uses its parent's system setting.
 
 | Effect metric | Type | Sample point |
 |---|---|---|
 | `xstate.actor.lifecycle` | Counter | Counts each completed actor construction with `phase=created` and each terminal publication with `phase=terminated`. |
-| `xstate.actor.cleanup_failures` | Counter | Counts one failed cleanup when the actor lifetime closes with a cause other than interruption alone. |
+| `xstate.actor.cleanup_failures` | Counter | Counts one failed cleanup when the actor lifetime closes with its own failure or defect. A parent's count excludes reasons propagated from its descendants in the same system. |
 | `xstate.actor.macrostep_duration` | Histogram | Records elapsed time in milliseconds when an event macrostep completes. The fixed attribute is `time_unit=milliseconds`. |
 | `xstate.actor.mailbox_depth` | Histogram | Samples the remaining queue depth just after an event leaves the mailbox. The sample is recorded when its macrostep completes. |
-| `xstate.system.pending_timers` | Histogram | Samples the logical pending timer count after a schedule, cancel or fire. |
+| `xstate.system.pending_timers` | Histogram | Captures the logical depth at registration, rollback, or removal by cancel or fire. An overdue restored timer captures the current depth before direct delivery. The scheduler publishes the captured value after the operation. |
 
-Read the measurements with Effect's `Metric.snapshot` or export them through the current
+Read the measurements with Effect's `Metric.snapshot` in the root registry or export them through that
 registry. Metric attributes are fixed. The optional signals exclude event and context
 payloads, agent data and cleanup details.
 
 A failed cleanup also produces an `xstate.diagnostics.cleanup` message at Debug level. The
-message contains the actor ID, session ID and number of reasons in the cause. The existing
+message contains the actor ID, session ID and number of reasons attributed to that cleanup. The existing
 cleanup error report still carries the cause. Telemetry defects leave event delivery and
 cleanup intact.
 
