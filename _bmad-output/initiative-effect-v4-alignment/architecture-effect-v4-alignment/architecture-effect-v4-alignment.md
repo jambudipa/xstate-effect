@@ -156,8 +156,12 @@ The deliverable is an ESM library package. The manifest declares Node 20 or newe
 
 The detailed requirements in the initiative remain binding, including deadline races, native boundaries, persistence and settlement behavior.
 
-## Deferred
+## Delivery decisions
 
-- The mailbox handle and callback fiber collection remain implementation decisions until their required experiments prove equivalent semantics.
+The [scoped fiber evaluation](../tickets/epic-delivery-observation/scoped-fiber-evaluation.md) keeps the explicit mailbox handoff and foreign callback runner. The handle prototype stranded child startup callers. The set prototype changed interruption before registration.
+
+The [mailbox measurements](../tickets/epic-delivery-observation/tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#implementation-notes) support an actor-local map for send acknowledgements. The [outbox measurements](../tickets/epic-delivery-observation/tickets/story-evaluate-the-callback-outbox-plan.md#implementation-notes) support a mutable FIFO for waiting callbacks. The supported owner-close path uses the existing supervised request.
+
+## Deferred
 - Admission control, timer ownership changes and graph concurrency remain deferred until the relevant measurements or race tests justify them.
 - Application deployment and external integration design remain with the application that owns those resources.
