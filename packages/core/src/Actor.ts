@@ -317,8 +317,8 @@ export interface Actor<
    * that waits goes on in its own fiber, and the actor does not wait for it. The calls of one
    * subscriber run one at a time, in order.
    * It never receives a snapshot with status `error` or `stopped` (upstream calls no `next`
-   * for them); at a stop it receives the active snapshot that a transition logic gives for the
-   * stop event (upstream). An observer that throws, fails or dies is reported through the
+   * for them). After stop cleanup it receives the active snapshot that a transition logic
+   * gives for the stop event. An observer that throws, fails or dies is reported through the
    * logger and keeps its subscription (SD-21). It is an observer without an error listener,
    * so an actor that errors while it is subscribed reports the error through the Effect
    * logger (upstream `_reportError`). The subscription ends when the caller's scope closes.
@@ -2100,7 +2100,12 @@ const build = <
             yield* publishChange(snapshot)
           }
           if (snapshot.status === "active") {
-            yield* notifyObservers(snapshot)
+            const notify = notifyObservers(snapshot)
+            if (event === stopEvent) {
+              yield* Ref.set(terminalDelivery, notify)
+            } else {
+              yield* notify
+            }
           }
         }
         yield* system._sendInspectionEvent({ type: "@xstate.snapshot", actorRef: actor, event, snapshot })
