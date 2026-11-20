@@ -22,8 +22,10 @@ Promise and callback boundary tests and comparisons preserve synchronous behavio
    **Given** an active Promise actor with an input
    **When** it starts
    **Then** the factory runs before start returns.
+   **And** a non-suspending listener observes a synchronous factory emission inside that factory call.
    **And** a synchronous factory defect leaves the input and original error in the actor snapshot.
    **And** an ordinary Promise rejection clears the input and keeps the original error.
+   **And** an invoked rejection reaches its parent with the same error object.
 
 2. **Preserve Promise cancellation** (R36)
    **Given** a Promise actor has started
@@ -31,18 +33,26 @@ Promise and callback boundary tests and comparisons preserve synchronous behavio
    **Then** a pending factory receives one abort and a settled factory receives none.
 
 3. **Preserve foreign adapter order** (R37)
-   **Given** a callback or Observable delivers events during registration or re-enters a parent callback
-   **When** the actor starts and the source delivers a burst
-   **Then** the target sees events in source order and a terminal error keeps its original value.
-   **And** termination releases the subscription or callback disposer once.
+   **Given** a native actor starts a callback or Observable
+   **When** the source delivers during registration or while a parent callback re-enters
+   **Then** the target sees events in source order.
+   **And** a thrown callback reaches the parent with the original error.
+   **And** an Observable supplies its values before its completion or original error.
+   **And** termination invokes the callback disposer or Observable unsubscribe once.
 
 4. **Preserve reducer and guard boundaries** (R37)
-   **Given** a reducer performs Effect work or the machine evaluates guards that return synchronously
-   **When** the event is sent
-   **Then** the reducer result commits before the external send returns, and stopping interrupts unfinished scoped work.
-   **And** the machine takes the transition that the guard result selects.
+   **Given** a synchronous reducer calls a scope member that starts Effect work
+   **When** an event starts a macrostep
+   **Then** the work starts inside the call and joins before the macrostep acknowledges the send.
+   **And** a callback that re-enters the reducer's actor keeps the event order.
+   **And** ordinary stop waits for the active macrostep. Direct interruption of a transition interrupts its unfinished work.
 
-Verify: Run COV-2, CONC-3 and the actor, invoke, emit, errors, guards and transition rewrites. Run the Promise timing and abort comparison on Effect 4.0.0 and 4.1.4. Record the exact commands and expected results in the plan.
+5. **Keep guard checks synchronous** (R37)
+   **Given** an enqueued action uses `check` on a guard
+   **When** the action calls `check`
+   **Then** the action receives the boolean in that call and follows the matching branch.
+
+Verify: Run COV-2, CONC-3, C9, A7 and the actions, actor, invoke, emit, errors, guards and transition rewrites. Include CONF-6 for reducer scope members. Run the Promise timing, emission, parent notification and abort probes from each compiled package root on Effect 4.0.0 and 4.1.4. Record the exact commands and expected results in the plan.
 
 ## Boundaries
 
