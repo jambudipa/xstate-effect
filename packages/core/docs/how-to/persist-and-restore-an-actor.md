@@ -1,7 +1,7 @@
 ---
 title: How to persist and restore an actor
 doc-type: how-to
-sources: [packages/core/src/persistence.ts, packages/core/src/Actor.ts]
+sources: [packages/core/src/persistence.ts, packages/core/src/Actor.ts, packages/core/src/ActorSystem.ts]
 ---
 
 # How to persist and restore an actor
@@ -101,11 +101,14 @@ leaves out the children's snapshots and the pending delayed events.
 
 ## Variations
 
-### Save after every change
+### Save the latest state when it changes
 
 Subscribe before `start`, and read the persisted snapshot in the callback. A callback that
 subscribes before `start` also receives the snapshot the actor starts from. The callback's
 Effect must not fail, so handle the `SerializationError` there.
+
+If storage takes time, the actor can process more events before the next callback starts. Each
+callback reads the persisted state that the actor holds when the callback runs.
 
 ```ts
 import { Effect } from "effect"
@@ -224,6 +227,10 @@ Nothing extra is needed. When the actor has a delayed event pending (an `after` 
 key, with the time it was scheduled at. The restored actor resumes each one at `start`, after the
 time that is left; an event whose time has passed fires at once. An event to an actor that no
 longer exists after the restore is dropped. The key is absent when no event is pending.
+
+Restore with a clock that uses the same time origin. The scheduler compares its current time with
+the stored `startedAt` plus the original delay. In tests, set the new simulated clock to the time
+you want to resume from before you start the restored actor.
 
 ### Child actors
 
