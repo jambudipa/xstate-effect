@@ -1,29 +1,34 @@
 ---
 title: How to prove that an agent machine settles
 doc-type: how-to
-sources: [packages/core/src/graph/settlement.ts, packages/core/src/graph/explore.ts, packages/core/scripts/certify.ts]
+sources: [packages/core/src/graph/settlement.ts, packages/core/src/graph/explore.ts, packages/core/scripts/certify.ts, packages/core/scripts/gate.ts]
 ---
 
 # How to prove that an agent machine settles
 
 > **TL;DR:** Declare the agent in `setup`, fix each compile error, then run `proveSettlement` and
-> `explore` in a test. Generate a certificate with `xstate-effect-certify`, and run it with
-> `--check` in CI. Also add the lint rule, as the compiler does not refuse every form.
+> `explore` in a test. Generate a certificate with `xstate-effect-certify`. Check it in CI with
+> `xstate-effect-certify-gate`. Add the lint rule to catch spreads in `states`.
 
 ## Before you start
 
 You have a machine that invokes logic from [`fromAgent`](../reference/actors/from-agent.md). Use
 TypeScript 6.0.3 or later.
 
-## Fix the compile errors
+## Define the machine and its environment
 
 Build the machine with `setup` or `setupWithSchema`, and write the config inline in the
 `createMachine` call. Give each agent invocation an `onDone` that leaves the state, and accept
-each tool in the state's `on`.
+each tool in the state's `on`. Name every kind of input the machine can receive. Map each context
+field the machine reads to a finite class.
+
+Save this example as `review.ts`. It exports the machine and the environment for the certificate
+config, and the proof Effect for your tests.
 
 ```ts
 import { fromAgent, setupWithSchema } from "@jambudipa/xstate-effect"
-import { Schema } from "effect"
+import { explore, proveSettlement, type ExploreEnvironment } from "@jambudipa/xstate-effect/graph"
+import { Effect, Option, Schema } from "effect"
 
 const Approved = Schema.Struct({ type: Schema.Literal("APPROVED") })
 
@@ -50,26 +55,11 @@ export const review = setupWithSchema({
     unsettled: { type: "final" },
   },
 })
-```
 
-The [error table](../reference/settlement.md#the-type-proof) names each compile error.
-
-## Run the structural proof and the explorer
-
-Name every input that the machine can get. Map each context field that the machine reads to a
-finite class.
-
-```ts
-import type { AnyStateMachine } from "@jambudipa/xstate-effect"
-import { explore, proveSettlement, type ExploreEnvironment } from "@jambudipa/xstate-effect/graph"
-import { Effect } from "effect"
-
-declare const review: AnyStateMachine
-
-const environment: ExploreEnvironment = {
+export const environment: ExploreEnvironment = {
   catalogue: ["settle", "approve"],
   inputs: {
-    settle: () => [{ type: "xstate.done.actor.reviewer", output: { reason: "silent", attempts: 3 } }],
+    settle: () => [{ type: "xstate.done.actor.reviewer", output: Option.some({ reason: "silent", attempts: 3 }) }],
     approve: () => [{ type: "APPROVED" }],
   },
   abstraction: {},
@@ -82,12 +72,16 @@ export const proof = Effect.gen(function* () {
 })
 ```
 
-`proveSettlement` fails with every finding. `explore` fails with a trace to the fault. To fix an
-`UnabstractedField` failure, add the field to `abstraction`. No other change ends this failure.
+## Run the structural proof and the explorer
+
+Fix compile errors using the [error table](../reference/settlement.md#the-type-proof). Import
+`proof` in your test and evaluate it with `Effect.runPromise(proof)`. `proveSettlement` reports
+the structural findings. `explore` reports failures from running the machine with the supplied
+inputs. For an `UnabstractedField` failure, add the field to `abstraction`.
 
 ## Generate and check a certificate
 
-1. Write a config module. It must import the machine and its environment.
+1. Compile `review.ts` to `review.js`. Save this as `review.config.js` next to the compiled file.
 
    ```js
    import { environment, review } from "./review.js"
@@ -101,34 +95,24 @@ export const proof = Effect.gen(function* () {
 2. Generate the certificate module. Commit it.
 
    ```text
-   xstate-effect-certify src/review.config.js
+   pnpm exec xstate-effect-certify ./review.config.js
    ```
 
 3. Add the gate to CI. It runs the check under a time limit and reads the JSON report for you,
    as an exit code alone proves nothing. The step fails unless the gate exits 0.
 
    ```text
-   xstate-effect-certify-gate src/review.config.js
+   pnpm exec xstate-effect-certify-gate ./review.config.js
    ```
 
    Run the gate under the runtime that wrote the certificate, for example
-   `bun --bun xstate-effect-certify-gate src/review.config.js`.
+   `bun --bun xstate-effect-certify-gate ./review.config.js`.
 
-Generate the certificate again after a change to the machine, its module closure, or the version
-of this package. The check fails with `hash` until you do.
+Regenerate and commit the certificate after a change to the machine, its module closure, or the
+package version. This includes an upgrade to 0.5.0. The check reports `hash` until you regenerate.
 
-If a guard or an action needs a service, add a `layer` to the machine's entry. Without it the run
-fails with `crash`.
-
-```js
-import { Layer } from "effect"
-import { environment, Policy, review } from "./review.js"
-
-export default {
-  output: "review.certificate.ts",
-  machines: { review: { machine: review, environment, layer: Layer.succeed(Policy, { strict: true }) } },
-}
-```
+If your explorer needs an Effect service, add a `layer` to that machine's config entry. For
+example, import your `Policy` service tag and set `layer: Layer.succeed(Policy, { strict: true })`.
 
 The check fails with `unresolved-import` when a real import names no file. Add the file, or add
 the alias to `paths` in the nearest `tsconfig.json`. A comment, a string or an `import type` does
