@@ -8,8 +8,8 @@ sources: [packages/core/src/testing/waitFor.ts, packages/core/src/testing/toProm
 
 > **TL;DR:** `yield* waitFor(actor, predicate, { timeout })` gives the first snapshot that
 > satisfies the predicate, the current snapshot included. `yield* toEffect(actor)` waits until the
-> actor is done or stopped and gives its `output` as an `Option`. Both fail with the actor's own
-> error when the actor errors; `waitFor` also fails when the actor ends first or the timeout
+> actor finishes cleanup and gives its `output` as an `Option`. The actor's original error
+> fails a pending wait. `waitFor` also fails when the actor ends before a match or the timeout
 > elapses.
 
 ## When you need this
@@ -78,15 +78,17 @@ const program = Effect.gen(function* () {
 void Effect.runPromise(Effect.scoped(program))
 ```
 
-`waitFor` checks the current snapshot first. When it satisfies the predicate already, `waitFor`
-gives it at once.
+`waitFor` checks the current snapshot first. When it already satisfies the predicate, `waitFor`
+returns it at once. This includes a `done` snapshot visible at creation.
 
 ## Variations
 
 ### Wait for the output
 
 `toEffect(actor)` waits until the actor's snapshot stream ends, and gives the `output` of the
-actor's snapshot as an `Option`:
+actor's snapshot as an `Option`. Start the actor before you wait for its output, even if its
+initial snapshot is already `done`. Use `actor.getSnapshot` when you need that initial value
+immediately. The output after cleanup is:
 
 - `Some(output)` when the actor is done and its logic gives an output (for a machine, its `output`
   config).

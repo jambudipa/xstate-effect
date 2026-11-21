@@ -118,7 +118,14 @@ export const main = Effect.runPromise(Effect.scoped(program))
 
 ### Read the events as a Stream
 
-`actor.emissions` is a `Stream` of every emitted event. It gives only the events emitted after the stream starts to run, and it ends when the actor ends: after a stop, a done snapshot or an error. A stream forked with `Effect.forkScoped` starts later, after the sends that follow the fork, so fork it with `{ startImmediately: true }` before you send. To end it before the actor ends, bound it with `Stream.take` or `Stream.takeUntil`, or close the scope that the fork belongs to.
+`actor.emissions` gives events from the time the stream starts. Fork it with
+`Effect.forkScoped({ startImmediately: true })` before the sends you need to observe. To collect
+emissions from entry actions, fork it before `actor.start`.
+
+The stream drains its buffered events before it ends on stop, completion or error. A stream
+started after termination ends immediately. Use `actor.changes` to observe the actor's error or
+wait for cleanup. To stop collecting early, use `Stream.take` or close the scope that owns the
+fork.
 
 ```ts
 import { createActor, createMachine, emit } from "@jambudipa/xstate-effect"

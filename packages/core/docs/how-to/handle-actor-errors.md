@@ -257,6 +257,12 @@ Failures in your own observers go the same way. A `subscribe` callback, an `acto
 or an inspection function that throws, fails or dies is logged once, and the actor goes on as
 before.
 
+If an actor finalizer fails, the runtime logs its full Effect `Cause`. The actor keeps its
+original terminal outcome. For example, if an action fails and a finalizer throws during cleanup,
+`changes` and `toEffect` fail with the action error after cleanup. Read the separate cleanup
+report in the Effect logger. To count these reports, see
+[Collect Effect diagnostics](inspect-an-actor-system.md#collect-effect-diagnostics).
+
 ### 6. Catch the typed errors of the Effect APIs
 
 The APIs that XState lets throw return an Effect here, and fail it with a tagged error. The
