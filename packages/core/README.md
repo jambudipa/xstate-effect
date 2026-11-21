@@ -5,8 +5,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 The runtime behaviour of [XState](https://github.com/statelyai/xstate) 5.33.2, in Effect-native
-form, tested with [`effect`](https://effect.website) 4.1.4. State machines, statecharts and actors run as
-Effects: each actor lives in a `Scope`, failures are typed, and snapshots arrive as `Stream`s.
+form. The suite uses [Effect](https://effect.website) 4.1.4 and checks the 4.0.0 peer floor.
+State machines, statecharts and actors run as Effects. Each actor lives in a `Scope`.
+Failures are typed, and snapshots arrive as `Stream`s.
 The 74 test files of `xstate@5.33.2` are rewritten in Effect form and run in this package's test
 suite, and every deliberate difference from upstream is recorded with the decision behind it.
 
@@ -94,16 +95,16 @@ void Effect.runPromise(Effect.scoped(program))
 ```
 
 To follow every change, read the actor's `changes` stream (the current snapshot, then each new
-one), or pass `subscribe` a function that returns an Effect: it receives each snapshot published
-after the call, as in XState, until the caller's scope closes. `waitFor(actor, predicate)` waits
-for a snapshot that matches. The [`examples/`](./examples) folder holds more machines ported from
-XState's examples.
+one). The actor ends the stream after cleanup. You can also pass `subscribe` a function
+that returns an Effect. It receives snapshots published after the call until the caller's
+scope closes. `waitFor(actor, predicate)` waits for a snapshot that matches.
+The [`examples/`](./examples) folder holds more machines ported from XState's examples.
 
 ## Entry points
 
 | Import | What it holds |
 |---|---|
-| `@jambudipa/xstate-effect` | `createMachine`, `setup`, `setupWithSchema`, `createActor`, actions, guards, actor logic creators, snapshot helpers, `waitFor`, `toEffect`, `toPromise`, `SimulatedClock`, `certified`, `finiteDelay`, events and types |
+| `@jambudipa/xstate-effect` | `createMachine`, `setup`, `setupWithSchema`, `createActor`, actions, guards, actor logic creators, snapshot helpers, `waitFor`, `toEffect`, `toPromise`, `SimulatedClock`, `makeOwnerCloseRequest`, `makeStopRequest`, `certified`, `finiteDelay`, events and types |
 | `@jambudipa/xstate-effect/actions` | `assign`, `sendTo`, `sendParent`, `raise`, `forwardTo`, `emit`, `cancel`, `log`, `spawnChild`, `stopChild`, `enqueueActions` and the port's extras |
 | `@jambudipa/xstate-effect/actors` | `fromPromise`, `fromCallback`, `fromObservable`, `fromEventObservable`, `fromTransition`, `fromTransitionWithInput`, `createEmptyActor`, `fromEffect`, `fromEffectBackground`, `fromEffectRetry`, `fromStream`, `fromAgent` and `AgentTurn` |
 | `@jambudipa/xstate-effect/guards` | `stateIn`, `stateNotIn`, `and`, `or`, `not`, `evaluateGuard` |
@@ -116,7 +117,7 @@ The [entry points reference](./docs/reference/entry-points.md) lists every name 
 
 Parity means the same behaviour, not the same signatures. The
 [conformance ledger](./test/upstream/CONFORMANCE.md) lists each upstream test file with its
-status, each upstream test that is not ported and why, and 74 deviation rows, each with the
+status, each upstream test that is not ported and why, and 75 deviation rows, each with the
 decision that requires it. The decisions are in [`docs/decisions.md`](./docs/decisions.md). The
 main differences:
 
