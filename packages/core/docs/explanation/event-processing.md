@@ -1,18 +1,15 @@
 ---
 title: How an actor processes events
 doc-type: explanation
-sources: [packages/core/src/Actor.ts, packages/core/src/stateUtils.ts]
+sources: [packages/core/src/Actor.ts, packages/core/src/ActorSystem.ts, packages/core/src/stateUtils.ts]
 ---
 
 # How an actor processes events
 
-> **TL;DR:** Each actor has its own mailbox and its own fiber, and it processes one event at a
-> time, to completion: one macrostep per event, which publishes one snapshot. An external
-> `yield* actor.send(event)` returns once that macrostep commits, so a read right after it sees
-> the result, but work that the macrostep handed to other actors can still be in flight. Sends
-> made from inside an actor only queue their event, so no actor ever waits for itself. An event
-> sent while an actor ends is dropped silently, and one sent after it has ended is dropped with a
-> warning.
+> **TL;DR:** Each actor processes events from its mailbox one macrostep at a time. An external
+> send to a running actor waits for the macrostep or for the actor to drop the event. If the
+> send is still waiting at termination, cleanup releases it. Sends from actor code queue the
+> event and return. Work sent to other actors can still be in progress.
 
 ## The question
 
@@ -29,9 +26,11 @@ Every actor owns an unbounded mailbox. A send never waits for room, and events l
 mailbox in the order they arrived. After `start`, the actor takes events from the mailbox in
 its own fiber, inside its own scope (see [Actor lifetimes and scopes](actor-lifetimes-and-scopes.md)).
 
-Events sent before `start` wait in the mailbox. `start` runs the initial actions, then processes
-those events, and an external `start` returns only after them. So a program can send to an actor
-it has not started yet and read the result after `start`.
+Events sent before `start` wait in the mailbox. Startup runs the initial actions before the
+mailbox starts. An outside caller normally waits for the queued events to finish, so it can
+then read their result. Interruption can end that wait while startup continues in the actor's
+scope. If termination drops the queued events, a caller still waiting for startup waits through
+cleanup. See [Actor lifetimes and scopes](actor-lifetimes-and-scopes.md).
 
 There is no global order across actors. Each actor sees its own events in arrival order, and two
 actors run their macrosteps concurrently.
@@ -114,12 +113,15 @@ in the actor's own fiber. It restores the same guarantee from the other side: an
 is dropped. A `getSnapshot` right after the send shows the result, as in XState. A send never
 fails: what goes wrong inside the actor is the actor's failure, not the sender's.
 
-The `subscribe` callbacks get the same guarantee. Each call starts while the actor publishes the
-snapshot, so a callback that does not wait has finished when the send returns, as XState's
-synchronous observers have. A callback that waits goes on in a fiber of its own, and the actor
-does not wait for it: a callback that waits for the actor's next event would otherwise wait for
-ever, because the actor could not take that event. The calls of one callback still run one at a
-time, in order.
+The actor starts each available `subscribe` callback while it publishes the snapshot. A
+callback that completes without suspending can finish before the send returns. A suspended
+callback runs in its own fiber, and later calls to that callback wait in order behind it.
+The actor can process the next event while the callback runs. That lets a callback wait for
+a later snapshot without blocking the mailbox.
+
+A terminal macrostep can make its snapshot visible through `getSnapshot` before cleanup
+finishes. After cleanup, the waiting send returns and `changes` completes or fails with
+the actor's original error.
 
 The guarantee covers that one actor and that one macrostep. When the macrostep sends an event
 to another actor, the send returns once the event is in the other actor's mailbox, not once the
@@ -195,6 +197,10 @@ clock. When the delay ends, the scheduler delivers the event to the mailbox like
 send from inside the system: it queues and does not wait. When an actor ends, the events it
 scheduled that are still pending are cancelled.
 
+The scheduler records a pending event before it starts the timer. Even a timer with a short
+delay can remove that record when it fires. If the timer fails to start, the scheduler rolls
+back its registration. See [SchedulerService](../reference/actor-system.md#schedulerservice).
+
 `SimulatedClock` makes these delays deterministic in tests, and there the wait comes back,
 because the test drives time from outside every actor. `increment` waits for the macrostep of
 each event it delivers, then until every actor of the system has processed the events that it
@@ -219,15 +225,16 @@ nowhere to go, and the package distinguishes two moments:
   reached its final state, and will not transition.` A send this late is almost always a
   mistake in the sender, so it is worth a line in the log.
 
-A `stop` also drops the events still queued in the mailbox: the macrostep in progress commits,
-and nothing after it runs.
+A root actor's explicit `stop` lets the current macrostep commit and drops the remaining
+events. A parent can queue a child's stop behind accepted events. The child handles those
+events in order and drops the entries after the stop.
 
 ## Trade-offs
 
 - **More waiting points than XState.** XState's synchronous `send` gives a total order inside one
   call stack. Here only the sender of an external event waits, and only for one actor. Code that
   reasons about several actors at once must wait for states, not for sends.
-- **No deadlocks, at the cost of a rule to remember.** A send from inside an action returns at
+- **Send cycles.** A send from inside an action returns at
   once, even when the same expression outside an actor would wait. This is deliberate, but an
   Effect that a custom action returns cannot use a send to "wait for" another actor.
 - **Uninterruptible macrosteps.** A stop or a scope close never tears a macrostep in half, so a
