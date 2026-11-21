@@ -20,12 +20,11 @@ XState v4 must first move to v5 with XState's own migration guide.
 
 ## Before you start
 
-- Your project is an ES module project on Node.js 20 or later. The package ships no CommonJS
-  build.
-- Install the package and its peer dependency:
+- Use an ES module project. Use Node.js 22.19 or later with the tested Effect 4.1.4 peer.
+- Install the package and its peer dependency. Use the following command to match that version:
 
   ```bash
-  pnpm add @jambudipa/xstate-effect effect
+  pnpm add @jambudipa/xstate-effect effect@4.1.4
   ```
 
 - You know `Effect.gen`, `Scope`, `Stream` and `Option` from `effect` 4.
@@ -185,7 +184,11 @@ These lifetime and delivery rules differ from XState:
   in place of an event object is a defect.
 - **`stop` stops only a root actor.** On a child it dies; stop a child from its parent with
   `stopChild`.
+- **The actor owns startup.** Interrupting an external caller waiting for `start` leaves startup
+  running. Stop the actor or close its owner scope when you need to cancel startup.
 - **Each root actor creates its own system**, also when an `ActorSystemLive` layer is provided.
+
+See [How to stop an actor and wait for cleanup](stop-an-actor.md) for the stop procedure.
 
 ### 4. Replace subscriptions and observer objects
 
@@ -195,7 +198,7 @@ A subscription is a scoped Effect: it ends when the scope that it runs in closes
 | XState | This package |
 |---|---|
 | `actor.subscribe(fn)` | `yield* actor.subscribe((snapshot) => Effect…)` |
-| `actor.subscribe({ next, error, complete })` | `actor.changes`: the current snapshot, then each new one; the stream fails with the actor's error and ends when the actor is done or stopped |
+| `actor.subscribe({ next, error, complete })` | `actor.changes`: the current snapshot and its updates. After cleanup, the stream fails with the actor's error or ends after the terminal snapshot. |
 | `subscription.unsubscribe()` | close the scope of the subscription |
 | `actor.on(type, handler)` | `yield* actor.on(type, (event) => Effect…)`, or the `actor.emissions` stream |
 | `actor.select(selector).get()` | `yield* actor.select(selector).get` |
@@ -240,6 +243,10 @@ A `subscribe` callback runs as in XState: each call starts while the actor publi
 snapshot, so a callback that does not wait has run when `send` returns. A callback that waits goes
 on in a fiber of its own, and the actor does not wait for it. A stream reads the actor when its
 fiber runs: on an actor that runs already, fork it with `{ startImmediately: true }`.
+
+For an initially done actor, use `getSnapshot` to read the initial result. Start the actor before
+you wait for `changes` to end. The stream gives the initial snapshot before cleanup and ends
+without repeating it.
 
 A `subscribe` callback, an `on` listener or an inspection function that throws is logged once
 and never changes the actor. See [How to react to snapshot changes](react-to-snapshot-changes.md)
@@ -362,8 +369,8 @@ No call of the package throws synchronously:
 - Actions, guards and children that fail set the actor's status to `error`, as in XState.
 - An error that nothing handles is logged once with `Effect.logError`, not thrown again
   asynchronously. Provide an Effect `Logger` to capture it.
-- An actor that errors closes its scope: its children stop, and the cleanup of a callback actor
-  runs. A cleanup that throws is logged, and the callback actor still ends `stopped`.
+- An actor that errors closes its scope. Its children stop and their finalizers run. The runtime
+  logs a cleanup defect as a separate Effect `Cause` and preserves the actor's error.
 - A guard that refers back to itself through `and`, `or` or `not` fails with a `GuardError` after
   10,000 nested evaluations.
 - Each error class has a `_tag`. Several set `name` to `"Error"` to print as XState's errors do,
