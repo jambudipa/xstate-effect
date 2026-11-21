@@ -1,7 +1,7 @@
 ---
 title: Dev tools entry point
 doc-type: reference
-sources: [packages/core/src/dev/]
+sources: [packages/core/src/dev/, packages/core/src/Actor.ts]
 ---
 
 # Dev tools entry point
@@ -139,11 +139,11 @@ export declare function devToolsAdapter(service: AnyActor): Effect.Effect<void, 
 ### Behaviour
 
 - It does what `registerService` does, with the same conditions and errors.
-- `createActor(logic, { devTools: true })` calls it with the actor in `start`, once, after the
-  actor publishes the snapshot it starts from and before it processes the events sent before
-  `start`.
-- Through the `devTools` option, a failure or a defect of the adapter makes `start` die, and the
-  actor then processes no event.
+- `createActor(logic, { devTools: true })` can call the adapter once during
+  [`start`](./create-actor.md#start). For active startup, it runs after the initial publication
+  and before mailbox processing. After an initial action failure, it runs after actor cleanup
+  while the enclosing scope stays open.
+- Through the `devTools` option, a failure or defect of the adapter makes `start` die.
 - The `devTools` option also takes a `DevToolsAdapter`, a function
   `(service: AnyActor) => Effect<void, unknown>`, which is called instead of `devToolsAdapter`.
   An invoked or spawned child does not inherit the option. See

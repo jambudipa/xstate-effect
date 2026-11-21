@@ -1,7 +1,7 @@
 ---
 title: Errors
 doc-type: reference
-sources: [packages/core/src/Errors.ts, packages/core/src/graph/errors.ts, packages/core/src/testing/]
+sources: [packages/core/src/Errors.ts, packages/core/src/OwnerClose.ts, packages/core/src/Actor.ts, packages/core/src/graph/errors.ts, packages/core/src/testing/]
 ---
 
 # Errors
@@ -276,8 +276,9 @@ fails gives the actor status `error` with the value.
 | `message` | `string` | The text of the failure. |
 | `unknownActors` | `ReadonlyArray<ActorRefBase>` (optional) | Closing actors that need scope witnesses. |
 
-**Raised by:** `makeOwnerCloseRequest` when its supervisor is inside the owner and their scope
-path includes a parallel scope, or when its scope witnesses are missing, duplicated or conflicting.
+**Raised by:** `makeOwnerCloseRequest` when the supervisor is the owner or its descendant and the
+path to the owner includes a parallel scope. The helper checks both endpoints. It also rejects
+missing, duplicate or conflicting scope witnesses.
 Use `Errors.OwnerCloseSupervisorError` for the class, or import
 `OwnerCloseSupervisorError` as a root type. This helper error is separate from `XStateError`, so
 existing exhaustive handlers for that union remain valid. See
@@ -289,8 +290,9 @@ existing exhaustive handlers for that union remain valid. See
 | --- | --- | --- |
 | `message` | `string` | The text of the failure. |
 
-**Raised by:** `makeStopRequest` when its supervisor is inside the actor's enclosing scope,
-or when this package copy cannot inspect the actor's scope. Use `Errors.StopRequestSupervisorError`
+**Raised by:** `makeStopRequest` when the actor's enclosing scope or one of its descendants
+supervises the stop worker. The helper also rejects actors whose scopes it cannot inspect.
+Use `Errors.StopRequestSupervisorError`
 for the class, or import `StopRequestSupervisorError` as a root type. It is separate from
 `XStateError`. See [Stop requests](./actors/custom-logic.md#makestoprequest).
 

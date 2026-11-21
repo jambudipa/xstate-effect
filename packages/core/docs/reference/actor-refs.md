@@ -1,7 +1,7 @@
 ---
 title: Actor references
 doc-type: reference
-sources: [packages/core/src/ActorRef.ts]
+sources: [packages/core/src/ActorRef.ts, packages/core/src/Actor.ts]
 ---
 
 # Actor references
@@ -48,7 +48,7 @@ namespace. `ActorRef<TSnapshot, TEvent, TEmitted>` is the type; `ActorRef.isActo
 | `send` | `(event: TEvent) => Effect.Effect<void>` | From outside every actor: after the event's macrostep commits, or after the event is dropped. From inside an actor's processing or callbacks: once the event is queued. | never |
 | `getSnapshot` | `Effect.Effect<TSnapshot>` | At once. | never |
 | `on` | `(type, handler) => Effect.Effect<void, never, Scope.Scope>` | At once. `handler` runs for each emitted event of `type` (`"*"`: every event) until the caller's scope closes. | never |
-| `changes` | `Stream.Stream<TSnapshot, unknown>` | The current snapshot, then each change. Ends when the actor is done or stopped. | the actor's error |
+| `changes` | `Stream.Stream<TSnapshot, unknown>` | The latest published snapshot, then each published change. Ends after cleanup on completion or stop. | the actor's error after cleanup |
 | `subscribe` | `(observer) => Effect.Effect<void, never, Scope.Scope>` | At once. `observer` receives each snapshot published after the call, until the caller's scope closes. | never |
 | `_parent` | `Option.Option<AnyActorRef>` | — | — |
 
@@ -122,7 +122,7 @@ A reference that every actor reference fits.
 | `send(event)` | `(event: AnyEventObject) => Effect.Effect<void>` | Sends any event object, as `ActorRef`'s `send`. It is a method, so a reference that takes fewer events still fits. |
 | `getSnapshot` | `Effect.Effect<…>` | The current snapshot, untyped: reading `value`, `context` or `children` type-checks. |
 | `on(type, handler)` | `(type: string, handler: (event: AnyEventObject) => Effect.Effect<void>) => Effect.Effect<void, never, Scope.Scope>` | Listens to emitted events, as `ActorRef`'s `on`. |
-| `changes` | `Stream.Stream<…, unknown>` | The untyped snapshots, current first. It fails with the actor's error and ends when the actor is done or stopped. |
+| `changes` | `Stream.Stream<…, unknown>` | The untyped snapshots, latest published first. It ends after cleanup on completion or stop. It fails with the actor's error after cleanup. |
 | `subscribe(observer)` | `(observer: (snapshot) => Effect.Effect<void>) => Effect.Effect<void, never, Scope.Scope>` | As `ActorRef`'s `subscribe`. |
 
 `AnyActorRef` also has every member of [`ActorRefBase`](#actorrefbase). It is the type of the

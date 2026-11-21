@@ -1,7 +1,7 @@
 ---
 title: Custom actor logic and createEmptyActor
 doc-type: reference
-sources: [packages/core/src/ActorLogic.ts, packages/core/src/OwnerClose.ts, packages/core/src/actors/index.ts]
+sources: [packages/core/src/ActorLogic.ts, packages/core/src/Actor.ts, packages/core/src/OwnerClose.ts, packages/core/src/actors/index.ts]
 ---
 
 # Custom actor logic and createEmptyActor
@@ -31,6 +31,7 @@ namespace `ActorLogic`, so `ActorLogic.make` is `makeActorLogic`.
 | [`ActorLogicTypeId`](#actorlogictypeid) | symbol | The marker that every logic carries. |
 | [`ActorScope`](#actorscope) | service tag | The actor that runs the logic, its system, and its engine hooks. |
 | [`makeOwnerCloseRequest`](#makeownercloserequest) | function | Creates an owned request to close an actor's owner scope. |
+| [`makeStopRequest`](#makestoprequest) | function | Creates a supervised request to stop an actor. |
 | [`createEmptyActor`](#createemptyactor) | function | Creates an actor that does nothing. |
 | [Other module members](#other-module-members) | functions and types | The machine engine's helpers, reachable through the `ActorLogic` namespace. |
 
@@ -287,10 +288,18 @@ To close the owner, follow the requirements for [makeOwnerCloseRequest](#makeown
 
 ## makeOwnerCloseRequest
 
-`makeOwnerCloseRequest(owner, closeExit?, witnesses?)` creates a worker in the current Effect scope. That
-scope owns the worker and interrupts it when the scope closes. The optional exit defaults to
-`Exit.void` and is passed to the owner's finalizers. The worker uses an independent scheduler with
-the current execution mode. Application services remain available to their captured finalizers.
+The root exports `makeOwnerCloseRequest(owner, closeExit?, witnesses?)`. It returns
+`Effect.Effect<OwnerCloseRequest, Errors.OwnerCloseSupervisorError, Scope.Scope>`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `owner` | `Scope.Closeable` | The scope the worker will close on request. |
+| `closeExit` | `Exit.Exit<unknown, unknown>` | The exit that the owner's finalizers receive. Defaults to `Exit.void`. |
+| `witnesses` | `ReadonlyArray<OwnerCloseScopeWitness>` | Actor and lifetime pairs. Defaults to an empty array. |
+
+The current Effect scope supervises the worker and interrupts it when the scope closes.
+The worker uses an independent scheduler with the current execution mode.
+Application services remain available to their captured finalizers.
 
 If the supervisor is the owner or its descendant, every scope between them must close sequentially.
 The constructor fails with `Errors.OwnerCloseSupervisorError` when that path contains a parallel
@@ -304,7 +313,8 @@ lifetime. In that case, the constructor fails with `OwnerCloseSupervisorError`; 
 field contains the missing actor identities.
 
 Pass an `OwnerCloseScopeWitness` for each missing actor in the optional third argument. Each entry
-contains `{ actor, scope }`, where `scope` is that actor's actual lifetime. During actor startup,
+has an `actor: ActorRef.ActorRefBase` field and a `scope: Scope.Scope` field for its lifetime.
+During actor startup,
 capture `ActorScope.self` and `Effect.scope` before entering a child scope or providing a different
 scope. Keep those pairs when nested actors can close. A finalizer can inherit a child scope, so its
 current `Effect.scope` is not necessarily the actor's lifetime.
@@ -345,12 +355,18 @@ export const makeWitnessedLogic = (owner: Scope.Closeable, supervisor: Scope.Sco
   })
 ```
 
+| `OwnerCloseRequest` field | Type |
+|---|---|
+| `request` | `Effect.Effect<"accepted" \| "unavailable">` |
+| `completion` | `Effect.Effect<OwnerCloseCompletion>` |
+
 `request` returns `"accepted"` when the worker accepts the request. It returns `"unavailable"`
 if the worker ends before it accepts the request. An accepted request does not wait for cleanup.
 The owner close can interrupt startup before startup observes the acknowledgement. Repeated
 requests return the same acknowledgement.
 
-`completion` reports this worker's close attempt as `{ claimed, exit }`. When `claimed` is true,
+`completion` reports this worker's close attempt as `OwnerCloseCompletion`. The result has a
+`claimed: boolean` field and an `exit: Exit.Exit<void>` field. When `claimed` is true,
 the worker claimed the owner close and `exit` records its finalizers' result. When `claimed` is
 false, another close may still be running. Its result and cleanup defects belong to that close, not
 to this worker. Observe that close separately when its result matters. Wait for `completion` outside
@@ -378,12 +394,19 @@ export const requestOwnerClose = Effect.scoped(Effect.gen(function* () {
 
 ## makeStopRequest
 
-`makeStopRequest(actor)` starts one stop worker in the current Effect scope. Use a supervisor
-that outlives the actor finalizer that requests the stop. The constructor rejects a supervisor
-inside the actor's enclosing scope. It also rejects an actor from another installed package copy,
+The root export `makeStopRequest(actor: AnyActor)` is also available as `Actor.makeStopRequest`.
+It returns `Effect.Effect<StopRequest, Errors.StopRequestSupervisorError, Scope.Scope>`.
+The current Effect scope supervises the stop worker. It must outlive the actor finalizer that
+requests the stop. The constructor rejects the actor's enclosing scope and its descendants as
+supervisors. It also rejects an actor from another installed package copy,
 because it cannot inspect that actor's scope. Both cases fail with
 `Errors.StopRequestSupervisorError`. The application must avoid other scope dependencies that
 the constructor cannot inspect.
+
+| `StopRequest` field | Type |
+|---|---|
+| `request` | `Effect.Effect<"accepted" \| "unavailable">` |
+| `completion` | `Effect.Effect<Exit.Exit<void>>` |
 
 `request` returns `"accepted"` when the worker accepts the request, or `"unavailable"` when the
 worker ends first. Repeated requests return the same result. Acceptance does not mean that stop
