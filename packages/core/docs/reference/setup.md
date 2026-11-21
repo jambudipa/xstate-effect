@@ -410,21 +410,20 @@ export const created: Effect.Effect<unknown, never, Scope.Scope | Audit> = creat
 
 ### Limits of the compile-time proof
 
-In a setup with agent actors, `createMachine` proves the config it can read and refuses a config
-it cannot read. Since 0.4.0 this has known limits. Each limit below is marked "observed" (a
-compiler or a test showed it) or "inferred" (a conclusion from those results). The compiler alone
-does not guarantee settlement, so run `proveSettlement` too. The investigation record is
-`docs/wide-config-gate-investigation.md` at the repository root.
+In a setup with agent actors, `createMachine` checks the config it can infer. It can reject a config
+that lacks sufficient types or accept a config whose inferred types hide a settlement error.
+[Wide-config investigation](../../../../docs/wide-config-gate-investigation.md) and
+[type proof cost](../explanation/agent-settlement.md#why-the-type-proof-adds-work).
 
 - **Observed: the proof cannot read the value of a named delay.** An `after` key names a delay,
   and the setup's `delays` type holds `number`, so `after: { slow: "done" }` counts as progress at
-  compile time whatever `slow` is. `proveSettlement` resolves the name, and refuses a name with no
-  implementation, an infinite delay and a function. An inline `Infinity` key is refused at
-  compile time.
+  compile time. [`proveSettlement`](./settlement.md#provesettlement) resolves the name. A finite delay
+  or a [`finiteDelay`](./finite-delay.md) wrapper can establish progress. A missing implementation,
+  an infinite delay or a plain function supplies no progress. Another exit can still establish
+  progress. The type proof rejects an inline `Infinity` key.
 - **Observed: a spread into `states` with an explicit key compiles.** TypeScript 6.0.3 and tsgo
   7.0.0-dev give 0 diagnostics on the form below, with `hidden` an agent state that has no
-  `onDone`. A config of only `{ ...wideStates }` is refused. To reproduce it, run
-  `node scripts/repro-wide-spread.mjs --tsgo <path>`.
+  `onDone`. The type proof rejects a `states` object that consists only of `{ ...wideStates }`.
 
   ```text
   const wideStates: Readonly<Record<string, object>> = { hidden: { invoke: { src: "agent", input: 1 } } }
@@ -459,9 +458,6 @@ does not guarantee settlement, so run `proveSettlement` too. The investigation r
 - **Observed: a misspelt key can get a less exact error.** In a setup with agent actors,
   `onDon: "done"` on an agent invocation is refused for the missing `onDone`, not as an excess
   property, on TypeScript 6.0.3 and tsgo 7.0.0-dev.20260707.2.
-- **Observed: the type cost rose.** A 35-state machine in an agent setup takes 340,673 instantiations
-  on TypeScript 6.0.3, against 319,264 before this change: +21,409 (+6.71%). **Inferred cause:** the
-  second inference path and the structural scan. No wall-clock figure was measured.
 
 ### Errors
 

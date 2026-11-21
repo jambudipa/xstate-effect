@@ -60,11 +60,11 @@ These states have a progress guarantee:
 A non-agent invocation alone gives no guarantee, as no type proves that an effect ends. A
 targetless `after`, a self-target or `reenter` `after`, and a targetless `always` give no
 guarantee. An `after` key of `Infinity`, `-Infinity` or `NaN` gives none. The compile-time proof
-cannot read the value of a named delay, as its type is `number`; `proveSettlement` resolves the
-name through the machine's delays, and refuses one with no implementation, an infinite one and a
-plain function. It takes a [`finiteDelay`](./finite-delay.md), whose result is clamped to a literal
-bound. A machine past `SettlementProofBound` states is proved part by part: each part gets
-the same checks, and the parent assumes the proved exits of each child.
+cannot read the value of a named delay. `proveSettlement` resolves the name through the machine's
+delays. A missing implementation, an infinite delay or a plain function adds no progress guarantee.
+Another exit can still establish progress. A [`finiteDelay`](./finite-delay.md) wrapper has a
+literal bound and can establish progress. The proof checks each part of a machine past
+`SettlementProofBound` states. The proof of the parent uses the proved exits of each child.
 
 `TargetOf`, `TargetCheck`, `ChildSettlementCheck`, `HoldsAgentsFlag`, `SettlementReport` and
 `ProofMode` are the parts of the proof. Use `SettlementReport` to read the proof as data.
@@ -123,10 +123,10 @@ export declare const explore: <TMachine extends AnyStateMachine>(
 ) => Effect.Effect<ExploreResult, ExploreFailure>
 ```
 
-The result's requirements are those of the machine. `explore` drives the real machine with each
-input of the environment, from each state that it reaches. It has no state limit: the
-environment's `timeout` bounds it, and a run past the timeout fails. A custom action does not
-run, and no actor starts.
+`AnyStateMachine` accepts machines whose service requirements are `never`. `explore` drives the
+machine with each environment input from each state it reaches. It runs guards and built-in
+actions that compute snapshots. It skips custom actions and starts no actors.
+The environment's `timeout` bounds exploration.
 
 | `ExploreEnvironment` field | Required | Meaning |
 | --- | --- | --- |
@@ -140,9 +140,11 @@ run, and no actor starts.
 A driver gives events, or `ExploreStep` values that replace the snapshot. `timerFirings` gives
 the delayed transitions of a state. `processRestart(machine)` gives the restart of the process.
 
-The explorer records the context fields that the machine reads, so nothing declares them. A state's
-key is its configuration and the abstraction of those fields. Each failure of `ExploreFailure` is
-an exported class:
+The explorer records the context fields the machine reads. A state's key combines its configuration
+with the abstraction of those fields. The explorer can expand distinct raw values within the same
+abstraction. [Known limits](../../src/graph/README.md#known-limits-found-by-a-consumer-041).
+
+Each failure of `ExploreFailure` is an exported class:
 
 | Failure | Meaning |
 | --- | --- |
@@ -172,8 +174,9 @@ A certificate holds `states`, `edges`, `explored`, `hash` and `verdict`. The ver
 only when `proveSettlement` and the explorer both prove the machine. The output is
 byte-identical across runs of one runtime. A module closure with a real unresolved import gives
 `"failed"`, as the hash cannot cover that file. The hash covers the machine, its provided
-implementations, the module closure and the library version, so a new library version needs a new
-certificate. A `finiteDelay` counts by the source of the function it wraps and by its `max`.
+implementations, the module closure and the library version. A certificate written with 0.4.2
+fails the 0.5.0 hash comparison even when the other inputs match. A `finiteDelay` counts by
+the source of the function it wraps and by its `max`.
 
 ## checkCertificate
 

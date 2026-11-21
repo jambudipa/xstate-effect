@@ -31,8 +31,8 @@ sources: [packages/core/package.json, packages/core/src/index.ts, packages/core/
 | export conditions | `types`, `import`, `default` | `types` names `dist/<path>/index.d.ts`. `import` and `default` name the same ES module, `dist/<path>/index.js`. |
 | `main`, `module`, `types` | `./dist/index.js`, `./dist/index.js`, `./dist/index.d.ts` | The root entry point, for tools that do not read `exports`. |
 | `sideEffects` | `false` | Bundlers may leave out a module that the application does not use. |
-| `engines.node` | `>=20.0.0` | The supported Node.js versions. |
-| `peerDependencies.effect` | `^4.0.0` | The application installs `effect` itself. |
+| `engines.node` | `>=20.0.0` | The Node.js version range in this package's manifest. |
+| `peerDependencies.effect` | `^4.0.0` | The application installs `effect` itself. Effect 4.1.4 lists Node.js 22.19 or later as its general minimum. [Effect 4.1.4 requirements](https://github.com/Effect-TS/effect/blob/effect%404.1.4/README.md#requirements). |
 | `files` | `dist`, `src`, `README.md`, `LICENSE`, `llms.txt` | The published contents. |
 | `bin` | `xstate-effect-certify`, `xstate-effect-certify-gate` | [Writes or checks a settlement certificate](./settlement.md#the-xstate-effect-certify-bin), and [gates that check in CI](./settlement.md#the-xstate-effect-certify-gate-bin). |
 
