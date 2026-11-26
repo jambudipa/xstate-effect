@@ -2193,7 +2193,7 @@ const build = <
      * `fromFinalizer` marks the call from the lifetime's own stop finalizer, which never
      * waits for termination; `claimed` is the status a caller already swapped for `Stopped`.
      */
-    const stopActor = (fromFinalizer: boolean, claimed?: ProcessingStatus): Effect.Effect<void> => Effect.gen(function* () {
+    const stopActor = Effect.fnUntraced(function* (fromFinalizer: boolean, claimed?: ProcessingStatus): Effect.fn.Return<void> {
       const adapterFiber = Ref.getUnsafe(terminalAdapterFiberId)
       const caller = yield* Effect.fiberId
       const closures = scopesClosingOn(caller)
@@ -2264,7 +2264,7 @@ const build = <
       if (!fromFinalizer) {
         yield* withSynchronousFlush(Deferred.await(ended))
       }
-    }).pipe(Effect.uninterruptible)
+    }, Effect.uninterruptible)
 
     /** An inherited processing marker alone does not identify an actor's worker. */
     const ownsWorker = (id: number): boolean =>
