@@ -5,7 +5,7 @@
  * Pure functional utilities to compute state transitions without side effects (upstream
  * `getNextSnapshot.ts` and `transition.ts`).
  */
-import { Chunk, Effect, Function, Option, Ref, Scope, Layer } from "effect"
+import { Chunk, Effect, Function, Option, Ref, Scope } from "effect"
 import type { Snapshot } from "../Snapshot.js"
 import * as Snap from "../Snapshot.js"
 import type { EventObject } from "../Event.js"
@@ -179,14 +179,14 @@ export const getInitialSnapshot = <
     const placeholderSnapshot: Snapshot = Snap.active()
 
     const inertScope = createInertActorScope(placeholderSnapshot)
-    const inertScopeLayer = Layer.succeed(ActorScope, inertScope)
+    const provideInertScope = Effect.provideService(ActorScope, inertScope)
 
     const snapshot = yield* logic
       // An omitted input is `undefined`, which the optional form admits only when the input
       // type does
       .getInitialSnapshot(input as TInput)
       .pipe(
-        Effect.provide(inertScopeLayer),
+        provideInertScope,
         // Provide a scope for actors that use addFinalizer (like fromPromise)
         Effect.scoped
       )
@@ -239,7 +239,7 @@ const runTransition = <TLogic extends AnyLogicSlot>(
   // has the types `TransitionTypes` reads from it
   (logic as unknown as OwnTransition<TLogic>)
     .transition(snapshot, event)
-    .pipe(Effect.provide(Layer.succeed(ActorScope, actorScope)), failOnGuardError)
+    .pipe(Effect.provideService(ActorScope, actorScope), failOnGuardError)
 
 /**
  * Computes the next snapshot for actor logic without side effects (upstream
@@ -518,7 +518,7 @@ export const initialTransition = <
       // type does
       .getInitialSnapshot(input as TInput)
       .pipe(
-        Effect.provide(Layer.succeed(ActorScope, collectingActorScope(Snap.active(), actions))),
+        Effect.provideService(ActorScope, collectingActorScope(Snap.active(), actions)),
         // Provide a scope for actors that use addFinalizer (like fromPromise)
         Effect.scoped
       )
@@ -618,7 +618,7 @@ export const getInitialMicrosteps = <
         // An omitted input is `undefined`, which the optional form admits only when the input
         // type does
         .getInitialSnapshot(input as TInput)
-        .pipe(Effect.provide(Layer.succeed(ActorScope, actorScope)), Effect.scoped)
+        .pipe(Effect.provideService(ActorScope, actorScope), Effect.scoped)
     ).pipe(
       Effect.flatMap(([snapshot, steps]) =>
         // A machine gives an error snapshot for what its initialization throws; upstream's

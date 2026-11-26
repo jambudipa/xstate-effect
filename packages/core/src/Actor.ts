@@ -22,7 +22,6 @@ import {
   HashMap,
   Chunk,
   Stream,
-  Layer,
   Pipeable,
   Inspectable,
   Predicate,
@@ -1770,7 +1769,7 @@ const build = <
         const transitioned = yield* Effect.exit(
           logic.transition(current, stopEvent as TEvent, ...capabilityFor(logic)).pipe(
             Effect.provideService(ProcessingActors, [actor]),
-            Effect.provide(actorScopeLayer),
+            provideActorScope,
             Scope.provide(lifetime),
             Effect.provideContext(services)
           )
@@ -2511,7 +2510,7 @@ const build = <
                         Effect.exit(restoreStart(
                           Effect.suspend(() => logicStart(startSnapshot, ...capabilityFor(logic))).pipe(
                             Effect.provideService(ProcessingActors, [actor]),
-                            Effect.provide(actorScopeLayer),
+                            provideActorScope,
                             Scope.provide(lifetime),
                             Effect.provideContext(services),
                             Effect.onExit((exit) => {
@@ -3073,7 +3072,7 @@ const build = <
     }
 
     // Create layer for ActorScope
-    const actorScopeLayer = Layer.succeed(AL.ActorScope, actorScope)
+    const provideActorScope = Effect.provideService(AL.ActorScope, actorScope)
 
     // The inspection functions see the actor once it exists, before it registers its systemId
     // and computes its snapshot (upstream constructor): an actor that a macrostep creates is
@@ -3119,7 +3118,7 @@ const build = <
       }
     )
     const initialSnapshot: TSnapshot = yield* computeSnapshot.pipe(
-      Effect.provide(actorScopeLayer),
+      provideActorScope,
       Scope.provide(lifetime),
       preserveClosingAncestry,
       Effect.catchCause((cause) =>
@@ -3295,7 +3294,7 @@ const build = <
         })
       ),
       // Provide the ActorScope once for the whole loop, not per event
-      Effect.provide(actorScopeLayer)
+      provideActorScope
     )
 
     // Closing the scope that owns the actor (the caller's, or its parent's) releases it: it
