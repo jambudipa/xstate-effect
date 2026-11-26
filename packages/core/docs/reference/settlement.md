@@ -44,6 +44,11 @@ certified child, each rule below gives a compile error at the line of the fault.
 | `AgentSettlementHandler`, `SettlementMustExit`, `AgentDoneOutsideOnDone` | An agent has no `onDone`, its `onDone` stays in the state, or an `on` key takes its done event. The last rule covers the exact key in any state, and a wildcard (`*`, `xstate.*`, `xstate.done.*`, `xstate.done.actor.*`, or a partial key such as `xstate.done.actor.mind.*`) below the invoking state. In a parallel region beside the agent, a wildcard with a target is refused when it or the `onDone` leaves its region, as document order can then drop the `onDone`. A wildcard on the invoking state or on an ancestor is free, as `onDone` selects first. |
 | `AgentToolNotAccepted`, `AgentStateAcceptsNoEvents` | A tool is not on the state's menu, or the menu has no event. See [Tools and the menu](./actors/from-agent.md#tools-and-the-menu). |
 | `NoProgressGuarantee` | A non-final atomic state has nothing that must move it. |
+
+A history state is checked against `HistoryDefault`: it must name a `target`, the state it enters
+when it has no record. A history state with no `target`, or an empty one, gets
+`HistoryNeedsDefaultTarget`. A setup with no agent actor keeps XState's fallback to the parent's
+initial state.
 | `CannotReachFinal`, `RegionCannotComplete`, `MachineHasNoStates` | No path goes from the state or the region to a final state. |
 | `Livelock` | An `always` fallback can loop. |
 | `ChildSettlementUnhandled`, `CertificateNotProved`, `StaleCertificate`, `StaleEdges` | A child's settlement has no handler, or its certificate does not cover it or does not prove it. |

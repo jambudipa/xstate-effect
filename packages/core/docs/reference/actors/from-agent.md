@@ -94,7 +94,8 @@ export declare const fromAgent: <
   recorded (`illegal`, `malformed`); otherwise `silent`. A turn that succeeds is silent whatever
   it returns: text that names a transition is never a move.
 - When the budget is spent the agent is `done` with `Unsettled { reason, attempts }`, where
-  `reason` is the last outcome and `attempts` the turns used. A restored count above a budget
+  `reason` (type `UnsettledReason`: `silent`, `illegal`, `malformed`, `crashed` or `overdue`) is
+  the last outcome and `attempts` the turns used. A restored count above a budget
   that a redeploy lowered is reported as it stands. The invocation's required `onDone` receives it. No
   `xstate.error.actor.*` event is ever sent.
 - A stop of the agent, its invoking state, its machine or its system interrupts the turn and
