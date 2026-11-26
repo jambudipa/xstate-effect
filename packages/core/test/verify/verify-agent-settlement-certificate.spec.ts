@@ -40,13 +40,13 @@ const closure = (files: Readonly<Record<string, string>>, links?: Readonly<Recor
   )
 
 describe("the certificate's library version", () => {
-  it("equals package.json, and the hash covers it", async () => {
+  it.effect("equals package.json, and the hash covers it", () => Effect.gen(function* () {
     const manifest: { version: string } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))
     assert.strictEqual(libraryVersion, manifest.version)
     const machine = createMachine({ id: "m", initial: "a", states: { a: {} } })
-    const hash = (version: string) => Effect.runPromise(certificateHash(machine, ["a"], [], [], version))
-    assert.notStrictEqual(await hash("1.0.0"), await hash("1.0.1"))
-  })
+    const hash = (version: string) => certificateHash(machine, ["a"], [], [], version)
+    assert.notStrictEqual(yield* hash("1.0.0"), yield* hash("1.0.1"))
+  }))
 })
 
 describe("the certificate's hash reads every value of a config (F30)", () => {
@@ -55,45 +55,45 @@ describe("the certificate's hash reads every value of a config (F30)", () => {
     certificateHash(createMachine({ id: "m", initial: "a", states: { a: { meta: { value } } } } as never), [], [], [], "1")
 
   /** The hash of `value`, for a value the hash reads. */
-  const hash = (value: unknown) => Effect.runPromise(hashOf(value))
+  const hash = (value: unknown) => hashOf(value)
 
-  it("tells two maps and two sets apart, and ignores their insertion order", async () => {
-    assert.notStrictEqual(await hash(new Map([["a", 1]])), await hash(new Map([["a", 2]])))
-    assert.notStrictEqual(await hash(new Set([1])), await hash(new Set([2])))
-    assert.notStrictEqual(await hash(new Map([["a", 1]])), await hash({}))
-    assert.strictEqual(await hash(new Map([["a", 1], ["b", 2]])), await hash(new Map([["b", 2], ["a", 1]])))
-    assert.strictEqual(await hash(new Set(["x", "y"])), await hash(new Set(["y", "x"])))
-    assert.notStrictEqual(await hash(new Set(["x"])), await hash(new Map([["x", "x"]])))
-  })
+  it.effect("tells two maps and two sets apart, and ignores their insertion order", () => Effect.gen(function* () {
+    assert.notStrictEqual(yield* hash(new Map([["a", 1]])), yield* hash(new Map([["a", 2]])))
+    assert.notStrictEqual(yield* hash(new Set([1])), yield* hash(new Set([2])))
+    assert.notStrictEqual(yield* hash(new Map([["a", 1]])), yield* hash({}))
+    assert.strictEqual(yield* hash(new Map([["a", 1], ["b", 2]])), yield* hash(new Map([["b", 2], ["a", 1]])))
+    assert.strictEqual(yield* hash(new Set(["x", "y"])), yield* hash(new Set(["y", "x"])))
+    assert.notStrictEqual(yield* hash(new Set(["x"])), yield* hash(new Map([["x", "x"]])))
+  }))
 
-  it("reads a Date and a RegExp by what they hold", async () => {
-    assert.notStrictEqual(await hash(new Date(1)), await hash(new Date(2)))
-    assert.strictEqual(await hash(new Date(1)), await hash(new Date(1)))
-    assert.notStrictEqual(await hash(/a/), await hash(/b/))
-    assert.notStrictEqual(await hash(/a/), await hash(/a/i))
-  })
+  it.effect("reads a Date and a RegExp by what they hold", () => Effect.gen(function* () {
+    assert.notStrictEqual(yield* hash(new Date(1)), yield* hash(new Date(2)))
+    assert.strictEqual(yield* hash(new Date(1)), yield* hash(new Date(1)))
+    assert.notStrictEqual(yield* hash(/a/), yield* hash(/b/))
+    assert.notStrictEqual(yield* hash(/a/), yield* hash(/a/i))
+  }))
 
-  it("reads symbol keys, whatever their order", async () => {
+  it.effect("reads symbol keys, whatever their order", () => Effect.gen(function* () {
     const first = Symbol("s")
     const second = Symbol("t")
-    assert.notStrictEqual(await hash({ [first]: 1 }), await hash({ [first]: 2 }))
-    assert.notStrictEqual(await hash({ [first]: 1 }), await hash({}))
-    assert.strictEqual(await hash({ [first]: 1, [second]: 2 }), await hash({ [second]: 2, [first]: 1 }))
-  })
+    assert.notStrictEqual(yield* hash({ [first]: 1 }), yield* hash({ [first]: 2 }))
+    assert.notStrictEqual(yield* hash({ [first]: 1 }), yield* hash({}))
+    assert.strictEqual(yield* hash({ [first]: 1, [second]: 2 }), yield* hash({ [second]: 2, [first]: 1 }))
+  }))
 
-  it("stops a cycle through a map", async () => {
+  it.effect("stops a cycle through a map", () => Effect.gen(function* () {
     const cyclic = new Map<string, unknown>()
     cyclic.set("self", cyclic)
-    assert.isString(await hash(cyclic))
-  })
+    assert.isString(yield* hash(cyclic))
+  }))
 
-  it("refuses an object it cannot read, and names its place", async () => {
+  it.effect("refuses an object it cannot read, and names its place", () => Effect.gen(function* () {
     for (const value of [new WeakMap(), [new WeakSet()], { deep: new (class Opaque {})() }, new Map([["k", new WeakMap()]])]) {
-      const failure = await Effect.runPromise(Effect.flip(hashOf(value)))
+      const failure = yield* Effect.flip(hashOf(value))
       assert.instanceOf(failure, CertificateUnreadableValue)
       assert.include(failure.at, "meta.value")
     }
-  })
+  }))
 })
 
 describe("certify and checkCertificate refuse what does not hold (F18)", () => {
@@ -110,25 +110,25 @@ describe("certify and checkCertificate refuse what does not hold (F18)", () => {
   const inputs = { modules: [{ path: "m.ts", source: "" }] } as const
 
   /** A certificate of `proved`. */
-  const certificate = () => Effect.runPromise(certify(proved, explored, inputs))
+  const certificate = () => certify(proved, explored, inputs)
 
-  it("gives a verdict of proved, and its own check passes", async () => {
-    const recorded = await certificate()
+  it.effect("gives a verdict of proved, and its own check passes", () => Effect.gen(function* () {
+    const recorded = yield* certificate()
     assert.strictEqual(recorded.verdict, "proved")
-    await Effect.runPromise(checkCertificate(proved, recorded, explored, inputs))
-  })
+    yield* checkCertificate(proved, recorded, explored, inputs)
+  }))
 
-  it("gives a verdict of failed to a machine that fails the proof", async () => {
-    assert.strictEqual((await Effect.runPromise(certify(unsettled, explored, inputs))).verdict, "failed")
-  })
+  it.effect("gives a verdict of failed to a machine that fails the proof", () => Effect.gen(function* () {
+    assert.strictEqual((yield* certify(unsettled, explored, inputs)).verdict, "failed")
+  }))
 
-  it("gives a verdict of failed to an exploration that failed", async () => {
+  it.effect("gives a verdict of failed to an exploration that failed", () => Effect.gen(function* () {
     const failed = () => Effect.succeed({ explored: 2, verdict: "failed" as const })
-    assert.strictEqual((await Effect.runPromise(certify(proved, failed, inputs))).verdict, "failed")
-  })
+    assert.strictEqual((yield* certify(proved, failed, inputs)).verdict, "failed")
+  }))
 
-  it("names each tampered field, so that no field can leave the comparison", async () => {
-    const recorded = await certificate()
+  it.effect("names each tampered field, so that no field can leave the comparison", () => Effect.gen(function* () {
+    const recorded = yield* certificate()
     const tampered = {
       states: { ...recorded, states: ["forged"] },
       edges: { ...recorded, edges: ["forged"] },
@@ -137,20 +137,20 @@ describe("certify and checkCertificate refuse what does not hold (F18)", () => {
       verdict: { ...recorded, verdict: "failed" },
     }
     for (const [field, forged] of Object.entries(tampered)) {
-      const failure = await Effect.runPromise(Effect.flip(checkCertificate(proved, forged as SettlementCertificate, explored, inputs)))
+      const failure = yield* Effect.flip(checkCertificate(proved, forged as SettlementCertificate, explored, inputs))
       assert.instanceOf(failure, CertificateCheckError)
       assert.strictEqual((failure as CertificateCheckError).machineId, "m")
       assert.deepStrictEqual((failure as CertificateCheckError).mismatches.map((each) => each.field), [field])
       assert.include(failure.message, field)
     }
-  })
+  }))
 
-  it("does not take a hand-edited verdict for a machine that fails the proof", async () => {
-    const recorded = await Effect.runPromise(certify(unsettled, explored, inputs))
-    const failure = await Effect.runPromise(Effect.flip(checkCertificate(unsettled, { ...recorded, verdict: "proved" }, explored, inputs)))
+  it.effect("does not take a hand-edited verdict for a machine that fails the proof", () => Effect.gen(function* () {
+    const recorded = yield* certify(unsettled, explored, inputs)
+    const failure = yield* Effect.flip(checkCertificate(unsettled, { ...recorded, verdict: "proved" }, explored, inputs))
     assert.instanceOf(failure, CertificateCheckError)
     assert.deepStrictEqual((failure as CertificateCheckError).mismatches, [{ field: "verdict", recorded: '"proved"', derived: '"failed"' }])
-  })
+  }))
 })
 
 describe("the module closure", () => {

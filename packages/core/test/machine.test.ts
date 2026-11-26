@@ -1,7 +1,7 @@
 /**
  * State Machine tests
  */
-import { describe, it, expect } from "vitest"
+import { describe, it, expect } from "@effect/vitest"
 import { Effect } from "effect"
 import { setup, createMachine } from "../src/index.js"
 import { getInitialSnapshot, getNextSnapshot } from "../src/testing/index.js"
@@ -25,7 +25,7 @@ describe("StateMachine", () => {
       expect(toggleMachine.id).toBe("toggle")
     })
 
-    it("should get initial snapshot", async () => {
+    it.effect("should get initial snapshot", () => Effect.gen(function* () {
       const toggleMachine = createMachine({
         id: "toggle",
         initial: "inactive",
@@ -40,15 +40,13 @@ describe("StateMachine", () => {
         },
       })
 
-      const snapshot = await Effect.runPromise(
-        getInitialSnapshot(toggleMachine, undefined)
-      )
+      const snapshot = yield* getInitialSnapshot(toggleMachine, undefined)
 
       expect(snapshot.value).toBe("inactive")
       expect(snapshot.context).toEqual({ count: 0 })
-    })
+    }))
 
-    it("should transition between states", async () => {
+    it.effect("should transition between states", () => Effect.gen(function* () {
       const toggleMachine = createMachine({
         id: "toggle",
         initial: "inactive",
@@ -62,25 +60,19 @@ describe("StateMachine", () => {
         },
       })
 
-      const initial = await Effect.runPromise(
-        getInitialSnapshot(toggleMachine, undefined)
-      )
+      const initial = yield* getInitialSnapshot(toggleMachine, undefined)
       expect(initial.value).toBe("inactive")
 
-      const afterToggle = await Effect.runPromise(
-        getNextSnapshot(toggleMachine, initial, { type: "TOGGLE" })
-      )
+      const afterToggle = yield* getNextSnapshot(toggleMachine, initial, { type: "TOGGLE" })
       expect(afterToggle.value).toBe("active")
 
-      const afterToggle2 = await Effect.runPromise(
-        getNextSnapshot(toggleMachine, afterToggle, { type: "TOGGLE" })
-      )
+      const afterToggle2 = yield* getNextSnapshot(toggleMachine, afterToggle, { type: "TOGGLE" })
       expect(afterToggle2.value).toBe("inactive")
-    })
+    }))
   })
 
   describe("setup API", () => {
-    it("should create machine with setup", async () => {
+    it.effect("should create machine with setup", () => Effect.gen(function* () {
       interface Context {
         count: number
       }
@@ -105,15 +97,13 @@ describe("StateMachine", () => {
 
       expect(counterMachine.id).toBe("counter")
 
-      const snapshot = await Effect.runPromise(
-        getInitialSnapshot(counterMachine, undefined)
-      )
+      const snapshot = yield* getInitialSnapshot(counterMachine, undefined)
       expect(snapshot.context.count).toBe(0)
-    })
+    }))
   })
 
   describe("nested states", () => {
-    it("should handle compound states", async () => {
+    it.effect("should handle compound states", () => Effect.gen(function* () {
       const machine = createMachine({
         id: "traffic-light",
         initial: "green",
@@ -140,33 +130,25 @@ describe("StateMachine", () => {
         },
       })
 
-      const initial = await Effect.runPromise(
-        getInitialSnapshot(machine, undefined)
-      )
+      const initial = yield* getInitialSnapshot(machine, undefined)
       expect(initial.value).toBe("green")
 
-      const yellow = await Effect.runPromise(
-        getNextSnapshot(machine, initial, { type: "TIMER" })
-      )
+      const yellow = yield* getNextSnapshot(machine, initial, { type: "TIMER" })
       expect(yellow.value).toBe("yellow")
 
-      const red = await Effect.runPromise(
-        getNextSnapshot(machine, yellow, { type: "TIMER" })
-      )
+      const red = yield* getNextSnapshot(machine, yellow, { type: "TIMER" })
       // Compound state should show the nested value
       expect(red.value).toEqual({ red: "walk" })
 
       // The parent's own transition leaves the compound state. (Sibling targets inside
       // `red`, such as PED_TIMER, need source-relative targets: gap row S9, a later phase.)
-      const green = await Effect.runPromise(
-        getNextSnapshot(machine, red, { type: "TIMER" })
-      )
+      const green = yield* getNextSnapshot(machine, red, { type: "TIMER" })
       expect(green.value).toBe("green")
-    })
+    }))
   })
 
   describe("context", () => {
-    it("should initialize context from function", async () => {
+    it.effect("should initialize context from function", () => Effect.gen(function* () {
       interface Context {
         userId: string
         timestamp: number
@@ -186,17 +168,15 @@ describe("StateMachine", () => {
         },
       })
 
-      const snapshot = await Effect.runPromise(
-        getInitialSnapshot(machine, { userId: "user-123" })
-      )
+      const snapshot = yield* getInitialSnapshot(machine, { userId: "user-123" })
 
       expect(snapshot.context.userId).toBe("user-123")
       expect(typeof snapshot.context.timestamp).toBe("number")
-    })
+    }))
   })
 
   describe("tags", () => {
-    it("should handle state tags", async () => {
+    it.effect("should handle state tags", () => Effect.gen(function* () {
       const machine = createMachine({
         id: "fetch",
         initial: "idle",
@@ -218,22 +198,18 @@ describe("StateMachine", () => {
         },
       })
 
-      const idle = await Effect.runPromise(
-        getInitialSnapshot(machine, undefined)
-      )
+      const idle = yield* getInitialSnapshot(machine, undefined)
       expect(idle.tags).toContain("ready")
 
-      const loading = await Effect.runPromise(
-        getNextSnapshot(machine, idle, { type: "FETCH" })
-      )
+      const loading = yield* getNextSnapshot(machine, idle, { type: "FETCH" })
       expect(loading.tags).toContain("busy")
       expect(loading.tags).toContain("fetching")
       expect(loading.tags).not.toContain("ready")
-    })
+    }))
   })
 
   describe("final states", () => {
-    it("should handle final states", async () => {
+    it.effect("should handle final states", () => Effect.gen(function* () {
       const machine = createMachine({
         id: "workflow",
         initial: "pending",
@@ -247,17 +223,13 @@ describe("StateMachine", () => {
         },
       })
 
-      const pending = await Effect.runPromise(
-        getInitialSnapshot(machine, undefined)
-      )
+      const pending = yield* getInitialSnapshot(machine, undefined)
       expect(pending.status).toBe("active")
 
-      const completed = await Effect.runPromise(
-        getNextSnapshot(machine, pending, { type: "COMPLETE" })
-      )
+      const completed = yield* getNextSnapshot(machine, pending, { type: "COMPLETE" })
       expect(completed.value).toBe("completed")
       // Final state should mark the machine as done
       expect(completed.status).toBe("done")
-    })
+    }))
   })
 })

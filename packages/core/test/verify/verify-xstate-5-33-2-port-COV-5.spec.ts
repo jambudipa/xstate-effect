@@ -622,21 +622,19 @@ const eventsOnly = (types: ReadonlyArray<string>, abstraction: ExploreEnvironmen
 })
 
 describe("explore", () => {
-  it("counts `in` as a read, and takes the machine's input", async () => {
+  it.effect("counts `in` as a read, and takes the machine's input", () => Effect.gen(function* () {
     const machine = createMachine({
       id: "m",
       context: ({ input }: { input: number }) => ({ given: input }),
       initial: "a",
       states: { a: { on: { GO: [{ guard: ({ context }) => "given" in context, target: "b" }] } }, b: { type: "final" } },
     })
-    const result = await Effect.runPromise(
-      explore(machine, { ...eventsOnly(["GO"], { given: (value) => Number(value) }), input: 7 })
-    )
+    const result = yield* explore(machine, { ...eventsOnly(["GO"], { given: (value) => Number(value) }), input: 7 })
     assert.deepStrictEqual(result.abstraction, ["given"])
     assert.include(result.keys[0], '["given",7]')
-  })
+  }))
 
-  it("leaves the reads of a child machine out of the parent's read set", async () => {
+  it.effect("leaves the reads of a child machine out of the parent's read set", () => Effect.gen(function* () {
     const child = createMachine({
       id: "child",
       context: { own: 1, copy: 0 },
@@ -648,10 +646,10 @@ describe("explore", () => {
       { id: "m", initial: "a", states: { a: { invoke: { src: "child" }, on: { GO: "b" } }, b: { type: "final" } } },
       { actors: { child } }
     )
-    assert.deepStrictEqual((await Effect.runPromise(explore(machine, eventsOnly(["GO"])))).abstraction, [])
-  })
+    assert.deepStrictEqual((yield* explore(machine, eventsOnly(["GO"]))).abstraction, [])
+  }))
 
-  it("keeps a state's history in its key: two histories re-enter differently", async () => {
+  it.effect("keeps a state's history in its key: two histories re-enter differently", () => Effect.gen(function* () {
     const machine = createMachine({
       id: "m",
       initial: "work",
@@ -665,12 +663,12 @@ describe("explore", () => {
         done: { type: "final" },
       },
     })
-    const result = await Effect.runPromise(explore(machine, eventsOnly(["NEXT", "PAUSE", "RESUME", "STOP"])))
+    const result = yield* explore(machine, eventsOnly(["NEXT", "PAUSE", "RESUME", "STOP"]))
     const paused = result.keys.filter((key) => key.includes('"paused"'))
     assert.strictEqual(paused.length, 2)
-  })
+  }))
 
-  it("restarts a process through persist and restore, which keeps the state and starts no invocation", async () => {
+  it.effect("restarts a process through persist and restore, which keeps the state and starts no invocation", () => Effect.gen(function* () {
     const machine = createMachine(
       {
         id: "m",
@@ -679,18 +677,16 @@ describe("explore", () => {
       },
       { actors: { agent } }
     )
-    const result = await Effect.runPromise(
-      explore(machine, {
+    const result = yield* explore(machine, {
         catalogue: ["timer", "restart"],
         inputs: { timer: timerFirings, restart: processRestart(machine) },
         abstraction: {},
         timeout: "30 seconds",
       })
-    )
     const restart = result.edges.find((edge) => edge.kind === "restart")
     assert.strictEqual(restart?.from, restart?.to)
     assert.isFalse(restart?.reentersAgent)
-  })
+  }))
 
   it.live("fails closed on an eventless loop inside one macrostep, which never reaches the next state", () =>
     Effect.gen(function* () {
@@ -869,7 +865,7 @@ describe("proveSettlement: a delay buys progress only when it fires (F4)", () =>
 
 /** The failure of a run that must fail. */
 const failure = (machine: AnyStateMachine, environment: ExploreEnvironment) =>
-  Effect.runPromise(Effect.flip(explore(machine, environment) as Effect.Effect<unknown, never>)) as Promise<never>
+  Effect.flip(explore(machine, environment))
 
 /** Merged states with `n` from 0 to 3, where only 3 can leave: the abstraction hides `n`. */
 const hidden = createMachine({
@@ -891,7 +887,7 @@ const hidden = createMachine({
 })
 
 describe("explore: only a guarded transition declares a ranking (F12)", () => {
-  it("[COV-5] an unguarded meta.ranking is no ranking: it neither changes the key nor can be invalid (F12)", async () => {
+  it.effect("[COV-5] an unguarded meta.ranking is no ranking: it neither changes the key nor can be invalid (F12)", () => Effect.gen(function* () {
     const machine = createMachine({
       types: {} as { context: { note: string } },
       id: "m",
@@ -899,10 +895,10 @@ describe("explore: only a guarded transition declares a ranking (F12)", () => {
       initial: "a",
       states: { a: { on: { GO: { target: "b", meta: { ranking: "note" } } } }, b: { type: "final" } },
     } as never) as AnyStateMachine
-    const result = await Effect.runPromise(explore(machine, eventsOnly(["GO"])) as Effect.Effect<ExploreResult>)
+    const result = yield* explore(machine, eventsOnly(["GO"])) as Effect.Effect<ExploreResult>
     assert.deepStrictEqual(result.abstraction, [])
     assert.notInclude(result.keys.join(), "note")
-  })
+  }))
 
   it.effect("[COV-5] a microstep's transitions hold the guard as an Option, which is what the explorer reads (F12)", () =>
     Effect.gen(function* () {
@@ -929,13 +925,13 @@ describe("explore: only a guarded transition declares a ranking (F12)", () => {
 })
 
 describe("explore: every value of a merged state is compared (F2)", () => {
-  it("[COV-5] CongruenceViolation: the third value of a merged state is compared, not only the second (F2)", async () => {
-    const error = await failure(hidden, eventsOnly(["INC", "CHECK", "STOP"], { n: () => 0 }))
+  it.effect("[COV-5] CongruenceViolation: the third value of a merged state is compared, not only the second (F2)", () => Effect.gen(function* () {
+    const error = yield* failure(hidden, eventsOnly(["INC", "CHECK", "STOP"], { n: () => 0 }))
     assert.strictEqual(Reflect.get(error, "_tag"), "CongruenceViolation")
     assert.include(Reflect.get(error, "message"), "CHECK")
-  })
+  }))
 
-  it("[COV-5] a merged state with an equal value is checked once: a falling cycle of two values still ends", async () => {
+  it.effect("[COV-5] a merged state with an equal value is checked once: a falling cycle of two values still ends", () => Effect.gen(function* () {
     const flip = createMachine({
       types: {} as { context: { n: number } },
       id: "m",
@@ -946,11 +942,11 @@ describe("explore: every value of a merged state is compared (F2)", () => {
         done: { type: "final" },
       },
     })
-    const result = await Effect.runPromise(explore(flip, eventsOnly(["FLIP", "STOP"], { n: () => 0 })))
+    const result = yield* explore(flip, eventsOnly(["FLIP", "STOP"], { n: () => 0 }))
     assert.deepStrictEqual(result.abstraction, ["n"])
-  })
+  }))
 
-  it("[COV-5] a field that grows for ever gives a new merge each time, so the timeout ends the run, which fails closed", async () => {
+  it.live("[COV-5] a field that grows for ever gives a new merge each time, so the timeout ends the run, which fails closed", () => Effect.gen(function* () {
     const fresh = createMachine({
       types: {} as { context: { n: unknown } },
       id: "m",
@@ -961,11 +957,11 @@ describe("explore: every value of a merged state is compared (F2)", () => {
         done: { type: "final" },
       },
     })
-    const error = await failure(fresh, { ...eventsOnly(["FLIP", "STOP"], { n: () => 0 }), timeout: "50 millis" })
+    const error = yield* failure(fresh, { ...eventsOnly(["FLIP", "STOP"], { n: () => 0 }), timeout: "50 millis" })
     assert.strictEqual(Reflect.get(error, "_tag"), "ExploreTimeout")
-  })
+  }))
 
-  it("[COV-5] a value with no canonical form never counts as seen: it is compared each time, and the timeout ends the run", async () => {
+  it.live("[COV-5] a value with no canonical form never counts as seen: it is compared each time, and the timeout ends the run", () => Effect.gen(function* () {
     const opaque = createMachine({
       types: {} as { context: { n: unknown } },
       id: "m",
@@ -976,30 +972,30 @@ describe("explore: every value of a merged state is compared (F2)", () => {
         done: { type: "final" },
       },
     })
-    const error = await failure(opaque, { ...eventsOnly(["FLIP", "STOP"], { n: () => 0 }), timeout: "50 millis" })
+    const error = yield* failure(opaque, { ...eventsOnly(["FLIP", "STOP"], { n: () => 0 }), timeout: "50 millis" })
     assert.strictEqual(Reflect.get(error, "_tag"), "ExploreTimeout")
-  })
+  }))
 })
 
 describe("explore: each detector has a failing machine (F19)", () => {
-  it("[COV-5] UndrivenInput: a kind with no driver, and a driver that never gives an input", async () => {
+  it.effect("[COV-5] UndrivenInput: a kind with no driver, and a driver that never gives an input", () => Effect.gen(function* () {
     const machine = createMachine({ id: "m", initial: "a", states: { a: { on: { GO: "b" } }, b: { type: "final" } } })
-    const none = await failure(machine, { ...eventsOnly(["GO"]), catalogue: ["event", "person"] })
+    const none = yield* failure(machine, { ...eventsOnly(["GO"]), catalogue: ["event", "person"] })
     assert.strictEqual(Reflect.get(none, "_tag"), "UndrivenInput")
     assert.strictEqual(Reflect.get(none, "kind"), "person")
-    const silent = await failure(machine, { ...eventsOnly(["GO"]), catalogue: ["event", "person"], inputs: { event: () => [{ type: "GO" }], person: () => [] } })
+    const silent = yield* failure(machine, { ...eventsOnly(["GO"]), catalogue: ["event", "person"], inputs: { event: () => [{ type: "GO" }], person: () => [] } })
     assert.strictEqual(Reflect.get(silent, "_tag"), "UndrivenInput")
     assert.strictEqual(Reflect.get(silent, "kind"), "person")
-  })
+  }))
 
-  it("[COV-5] UnabstractedField: a read with no mapping stops the run with its field and trace", async () => {
-    const error = await failure(hidden, eventsOnly(["INC", "CHECK", "STOP"]))
+  it.effect("[COV-5] UnabstractedField: a read with no mapping stops the run with its field and trace", () => Effect.gen(function* () {
+    const error = yield* failure(hidden, eventsOnly(["INC", "CHECK", "STOP"]))
     assert.strictEqual(Reflect.get(error, "_tag"), "UnabstractedField")
     assert.strictEqual(Reflect.get(error, "field"), "n")
     assert.strictEqual((Reflect.get(error, "trace") as ReadonlyArray<{ kind: string }>)[0]?.kind, "initial")
-  })
+  }))
 
-  it("[COV-5] InvalidRanking: a guarded ranking that is no natural number after its transition", async () => {
+  it.effect("[COV-5] InvalidRanking: a guarded ranking that is no natural number after its transition", () => Effect.gen(function* () {
     const machine = createMachine({
       types: {} as { context: { n: number } },
       id: "m",
@@ -1010,12 +1006,12 @@ describe("explore: each detector has a failing machine (F19)", () => {
         b: { type: "final" },
       },
     } as never) as AnyStateMachine
-    const error = await failure(machine, eventsOnly(["GO"], { n: (value) => Number(value) }))
+    const error = yield* failure(machine, eventsOnly(["GO"], { n: (value) => Number(value) }))
     assert.strictEqual(Reflect.get(error, "_tag"), "InvalidRanking")
     assert.strictEqual(Reflect.get(error, "field"), "n")
-  })
+  }))
 
-  it("[COV-5] UnrankedCycle: a re-entry of an agent state on a cycle that no person bounds", async () => {
+  it.effect("[COV-5] UnrankedCycle: a re-entry of an agent state on a cycle that no person bounds", () => Effect.gen(function* () {
     const machine = createMachine(
       {
         id: "m",
@@ -1028,31 +1024,29 @@ describe("explore: each detector has a failing machine (F19)", () => {
       },
       { actors: { agent } }
     )
-    const error = await failure(machine, eventsOnly(["DONE", "AGAIN", "STOP"]))
+    const error = yield* failure(machine, eventsOnly(["DONE", "AGAIN", "STOP"]))
     assert.strictEqual(Reflect.get(error, "_tag"), "UnrankedCycle")
     assert.isTrue((Reflect.get(error, "edge") as { reentersAgent: boolean }).reentersAgent)
-    const person = await Effect.runPromise(
-      explore(machine, {
+    const person = yield* explore(machine, {
         catalogue: ["event", "person"],
         inputs: { event: () => [{ type: "DONE" }, { type: "STOP" }], person: () => [{ type: "AGAIN" }] },
         abstraction: {},
         timeout: "30 seconds",
       })
-    )
     assert.isAbove(person.explored, 2)
-  })
+  }))
 
-  it("[COV-5] CannotReachFinal: a sink names its state and its trace", async () => {
+  it.effect("[COV-5] CannotReachFinal: a sink names its state and its trace", () => Effect.gen(function* () {
     const machine = createMachine({ id: "m", initial: "a", states: { a: { on: { GO: "sink", END: "b" } }, sink: {}, b: { type: "final" } } })
-    const error = await failure(machine, eventsOnly(["GO", "END"]))
+    const error = yield* failure(machine, eventsOnly(["GO", "END"]))
     assert.strictEqual(Reflect.get(error, "_tag"), "CannotReachFinal")
     assert.include((Reflect.get(error, "states") as ReadonlyArray<string>)[0], "sink")
     assert.strictEqual((Reflect.get(error, "trace") as ReadonlyArray<{ input: string }>).at(-1)?.input, '{"type":"GO"}')
-  })
+  }))
 })
 
 describe("explore: an assign keeps recording (F23)", () => {
-  it("[COV-5] an assign keeps the recording context, so an always guard after it records its read (F23)", async () => {
+  it.effect("[COV-5] an assign keeps the recording context, so an always guard after it records its read (F23)", () => Effect.gen(function* () {
     const machine = createMachine({
       types: {} as { context: { x: number; y: number } },
       id: "m",
@@ -1064,9 +1058,9 @@ describe("explore: an assign keeps recording (F23)", () => {
         c: { type: "final" },
       },
     })
-    const result = await Effect.runPromise(explore(machine, eventsOnly(["GO"], { y: (value) => Number(value) })))
+    const result = yield* explore(machine, eventsOnly(["GO"], { y: (value) => Number(value) }))
     assert.deepStrictEqual(result.abstraction, ["y"])
-  })
+  }))
 })
 
 describe("proveSettlement: cycles through parallel regions (F21)", () => {
@@ -1476,14 +1470,14 @@ describe("COV-5 the closure tells a real import from a mention (F3)", () => {
     )
   })
 
-  it("certify fails a machine whose closure has a real unresolved import", async () => {
+  it.effect("certify fails a machine whose closure has a real unresolved import", () => Effect.gen(function* () {
     const machine = createMachine({ id: "m", initial: "a", states: { a: {} } })
     const explored = () => Effect.succeed({ explored: 1 })
     const verdictOf = (path: string) =>
-      Effect.runPromise(certify(machine, explored, { modules: [{ path, source: "" }] })).then((each) => each.verdict)
-    assert.strictEqual(await verdictOf("mentioned:./gone"), "proved")
-    assert.strictEqual(await verdictOf("unresolved:./gone"), "failed")
-  })
+      certify(machine, explored, { modules: [{ path, source: "" }] }).pipe(Effect.map((each) => each.verdict))
+    assert.strictEqual(yield* verdictOf("mentioned:./gone"), "proved")
+    assert.strictEqual(yield* verdictOf("unresolved:./gone"), "failed")
+  }))
 })
 
 describe("COV-5 the closure resolves each import form (F3)", () => {
@@ -1615,7 +1609,7 @@ const timeboxed = (timebox: unknown) =>
 
 /** The certificate of `machine` with a fixed exploration and no module closure. */
 const certificateOf = (machine: AnyStateMachine) =>
-  Effect.runPromise(certify(machine, () => Effect.succeed({ explored: 1 }), { modules: [{ path: "entry.ts", source: "" }] }))
+  certify(machine, () => Effect.succeed({ explored: 1 }), { modules: [{ path: "entry.ts", source: "" }] })
 
 describe("COV-5 a finiteDelay is a progress guarantee to the proof and the certificate (0.4.1)", () => {
   it("[COV-5] proveSettlement takes a finiteDelay and refuses a plain function or a forged wrapper", () => {
@@ -1639,25 +1633,23 @@ describe("COV-5 a finiteDelay is a progress guarantee to the proof and the certi
     assert.deepStrictEqual(findings(throughSetup), ["NoProgressGuarantee: a"])
   })
 
-  it("[COV-5] certify proves a finiteDelay machine, and its hash changes with the bound and with the function", async () => {
-    const base = await certificateOf(timeboxed(finiteDelay(() => 10, { max: 1000 })))
+  it.effect("[COV-5] certify proves a finiteDelay machine, and its hash changes with the bound and with the function", () => Effect.gen(function* () {
+    const base = yield* certificateOf(timeboxed(finiteDelay(() => 10, { max: 1000 })))
     assert.strictEqual(base.verdict, "proved")
     assert.include(base.edges, "a: after timebox -> done")
-    const same = await certificateOf(timeboxed(finiteDelay(() => 10, { max: 1000 })))
-    const otherMax = await certificateOf(timeboxed(finiteDelay(() => 10, { max: 2000 })))
-    const otherFn = await certificateOf(timeboxed(finiteDelay(() => 20, { max: 1000 })))
+    const same = yield* certificateOf(timeboxed(finiteDelay(() => 10, { max: 1000 })))
+    const otherMax = yield* certificateOf(timeboxed(finiteDelay(() => 10, { max: 2000 })))
+    const otherFn = yield* certificateOf(timeboxed(finiteDelay(() => 20, { max: 1000 })))
     assert.strictEqual(same.hash, base.hash)
     assert.notStrictEqual(otherMax.hash, base.hash)
     assert.notStrictEqual(otherFn.hash, base.hash)
-    const plain = await certificateOf(timeboxed(() => 10))
+    const plain = yield* certificateOf(timeboxed(() => 10))
     assert.strictEqual(plain.verdict, "failed")
-  })
+  }))
 
-  it("[COV-5] timerFirings offers a finiteDelay's after event, and the explorer takes it", async () => {
+  it.effect("[COV-5] timerFirings offers a finiteDelay's after event, and the explorer takes it", () => Effect.gen(function* () {
     const machine = timeboxed(finiteDelay(() => 10, { max: 1000 }))
-    const result = await Effect.runPromise(
-      explore(machine, { catalogue: ["timer"], inputs: { timer: timerFirings }, abstraction: {}, timeout: "30 seconds" })
-    )
+    const result = yield* explore(machine, { catalogue: ["timer"], inputs: { timer: timerFirings }, abstraction: {}, timeout: "30 seconds" })
     assert.isTrue(result.edges.some((edge) => edge.kind === "timer" && edge.input === `{"type":"xstate.after.timebox.m.a"}` && edge.to !== edge.from), JSON.stringify(result.edges))
-  })
+  }))
 })

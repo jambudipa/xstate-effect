@@ -1,7 +1,7 @@
 /**
  * Actor logic tests
  */
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi } from "@effect/vitest"
 import { Data, Effect, Deferred, Fiber, Option } from "effect"
 import {
   fromPromise,
@@ -39,61 +39,55 @@ describe("Actor Logic", () => {
     })
 
     // The promise runs once the actor starts, not in getInitialSnapshot (D12, C6, SD-20)
-    it("should resolve with output", async () => {
+    it.effect("should resolve with output", () => Effect.gen(function* () {
       const fetchData = fromPromise(() =>
         Promise.resolve({ data: "test" })
       )
 
-      const snapshot = await Effect.runPromise(
-        Effect.scoped(Effect.gen(function* () {
+      const snapshot = yield* Effect.scoped(Effect.gen(function* () {
           const actor = yield* createActor(fetchData)
           yield* actor.start
           return yield* settled(actor)
         }))
-      )
 
       expect(snapshot.status).toBe("done")
       expect(Option.isSome(snapshot.output)).toBe(true)
       expect(Option.getOrThrow(snapshot.output)).toEqual({ data: "test" })
-    })
+    }))
 
-    it("should handle promise rejection", async () => {
+    it.effect("should handle promise rejection", () => Effect.gen(function* () {
       const failingFetch = fromPromise(() =>
         Promise.reject(new Error("Network error"))
       )
 
-      const snapshot = await Effect.runPromise(
-        Effect.scoped(Effect.gen(function* () {
+      const snapshot = yield* Effect.scoped(Effect.gen(function* () {
           const actor = yield* createActor(failingFetch)
           // A consumer of `changes` is an error listener, so the error is not reported (SD-21)
           yield* Effect.forkScoped(Effect.ignore(Stream.runDrain(actor.changes)), { startImmediately: true })
           yield* actor.start
           return yield* settled(actor)
         }))
-      )
 
       expect(snapshot.status).toBe("error")
       expect(Option.isSome(snapshot.error)).toBe(true)
       expect(Option.getOrThrow(snapshot.error)).toBeInstanceOf(Error)
-    })
+    }))
 
-    it("should pass input to promise creator", async () => {
+    it.effect("should pass input to promise creator", () => Effect.gen(function* () {
       const fetchById = fromPromise(({ input }: { input: number }) =>
         Promise.resolve({ id: input, found: true })
       )
 
-      const snapshot = await Effect.runPromise(
-        Effect.scoped(Effect.gen(function* () {
+      const snapshot = yield* Effect.scoped(Effect.gen(function* () {
           const actor = yield* createActor(fetchById, { input: 42 })
           yield* actor.start
           return yield* settled(actor)
         }))
-      )
 
       expect(snapshot.status).toBe("done")
       expect(Option.isSome(snapshot.output)).toBe(true)
       expect(Option.getOrThrow(snapshot.output)).toEqual({ id: 42, found: true })
-    })
+    }))
   })
 
   describe("fromCallback", () => {
@@ -160,7 +154,7 @@ describe("Actor Logic", () => {
       expect(counterActor).toBeDefined()
     })
 
-    it("should get initial snapshot with default state", async () => {
+    it.effect("should get initial snapshot with default state", () => Effect.gen(function* () {
       interface State {
         value: string
       }
@@ -175,54 +169,48 @@ describe("Actor Logic", () => {
         { value: "initial" }
       )
 
-      const snapshot = await Effect.runPromise(
-        getInitialSnapshot(actor, undefined)
-      )
+      const snapshot = yield* getInitialSnapshot(actor, undefined)
 
       expect(snapshot.context).toEqual({ value: "initial" })
-    })
+    }))
   })
 
   describe("fromEffect", () => {
     // The effect runs once the actor starts, not in getInitialSnapshot (D12, C10, SD-20)
-    it("should create actor logic from Effect", async () => {
+    it.effect("should create actor logic from Effect", () => Effect.gen(function* () {
       const effectActor = fromEffect(({ input }: { input: number }) =>
         Effect.succeed(input * 2)
       )
 
-      const snapshot = await Effect.runPromise(
-        Effect.scoped(Effect.gen(function* () {
+      const snapshot = yield* Effect.scoped(Effect.gen(function* () {
           const actor = yield* createActor(effectActor, { input: 21 })
           yield* actor.start
           return yield* settled(actor)
         }))
-      )
 
       expect(snapshot.status).toBe("done")
       expect(Option.isSome(snapshot.output)).toBe(true)
       expect(Option.getOrThrow(snapshot.output)).toBe(42)
-    })
+    }))
 
-    it("should handle Effect failures", async () => {
+    it.effect("should handle Effect failures", () => Effect.gen(function* () {
       class ActorFailure extends Data.TaggedError("ActorFailure")<{ readonly message: string }> {}
       const failure = new ActorFailure({ message: "Effect failed" })
       const failingActor = fromEffect(() => Effect.fail(failure))
 
-      const snapshot = await Effect.runPromise(
-        Effect.scoped(Effect.gen(function* () {
+      const snapshot = yield* Effect.scoped(Effect.gen(function* () {
           const actor = yield* createActor(failingActor)
           // A consumer of `changes` is an error listener, so the error is not reported (SD-21)
           yield* Effect.forkScoped(Effect.ignore(Stream.runDrain(actor.changes)), { startImmediately: true })
           yield* actor.start
           return yield* settled(actor)
         }))
-      )
 
       expect(snapshot.status).toBe("error")
       expect(Option.getOrThrow(snapshot.error)).toBe(failure)
-    })
+    }))
 
-    it("should support Effect composition", async () => {
+    it.effect("should support Effect composition", () => Effect.gen(function* () {
       const composedActor = fromEffect(({ input }: { input: string }) =>
         Effect.gen(function* () {
           const uppercased = input.toUpperCase()
@@ -231,20 +219,18 @@ describe("Actor Logic", () => {
         })
       )
 
-      const snapshot = await Effect.runPromise(
-        Effect.scoped(Effect.gen(function* () {
+      const snapshot = yield* Effect.scoped(Effect.gen(function* () {
           const actor = yield* createActor(composedActor, { input: "hello" })
           yield* actor.start
           return yield* settled(actor)
         }))
-      )
 
       expect(snapshot.status).toBe("done")
       expect(Option.isSome(snapshot.output)).toBe(true)
       expect(Option.getOrThrow(snapshot.output)).toEqual({ result: "HELLO", length: 5 })
-    })
+    }))
 
-    it("should provide self and system to effect creator", async () => {
+    it.effect("should provide self and system to effect creator", () => Effect.gen(function* () {
       const actorWithAccess = fromEffect(({ self, system }) =>
         Effect.succeed({
           hasSelf: self !== undefined,
@@ -252,22 +238,20 @@ describe("Actor Logic", () => {
         })
       )
 
-      const snapshot = await Effect.runPromise(
-        Effect.scoped(Effect.gen(function* () {
+      const snapshot = yield* Effect.scoped(Effect.gen(function* () {
           const actor = yield* createActor(actorWithAccess)
           yield* actor.start
           return yield* settled(actor)
         }))
-      )
 
       expect(Option.isSome(snapshot.output)).toBe(true)
       expect(Option.getOrThrow(snapshot.output)).toEqual({
         hasSelf: true,
         hasSystem: true,
       })
-    })
+    }))
 
-    it("should give an active initial snapshot with the input and run nothing", async () => {
+    it.effect("should give an active initial snapshot with the input and run nothing", () => Effect.gen(function* () {
       let runs = 0
       const effectActor = fromEffect(({ input }: { input: number }) =>
         Effect.sync(() => {
@@ -276,35 +260,32 @@ describe("Actor Logic", () => {
         })
       )
 
-      const snapshot = await Effect.runPromise(getInitialSnapshot(effectActor, 21))
+      const snapshot = yield* getInitialSnapshot(effectActor, 21)
 
       expect(snapshot.status).toBe("active")
       expect(snapshot.input).toBe(21)
       expect(Option.isNone(snapshot.output)).toBe(true)
       expect(runs).toBe(0)
-    })
+    }))
 
     // AC 4: a live effect actor starts without blocking, delivers its value to the snapshot,
     // and is interrupted when it stops (C10, D12)
     describe("as a live actor (AC 4)", () => {
-      it("starts without blocking the caller while its effect runs", async () => {
-        const snapshot = await Effect.runPromise(
-          Effect.scoped(Effect.gen(function* () {
+      it.effect("starts without blocking the caller while its effect runs", () => Effect.gen(function* () {
+        const snapshot = yield* Effect.scoped(Effect.gen(function* () {
             const gate = yield* Deferred.make<number>()
             const actor = yield* createActor(fromEffect(() => Deferred.await(gate)))
             // The effect waits for the gate, which never opens: `start` must return while it waits
             yield* actor.start
             return yield* actor.getSnapshot
           }))
-        )
 
         expect(snapshot.status).toBe("active")
         expect(Option.isNone(snapshot.output)).toBe(true)
-      })
+      }))
 
-      it("delivers its value to the actor snapshot and is done when the effect succeeds", async () => {
-        const result = await Effect.runPromise(
-          Effect.scoped(Effect.gen(function* () {
+      it.effect("delivers its value to the actor snapshot and is done when the effect succeeds", () => Effect.gen(function* () {
+        const result = yield* Effect.scoped(Effect.gen(function* () {
             const gate = yield* Deferred.make<number>()
             const actor = yield* createActor(fromEffect(({ input }: { input: number }) =>
               Effect.map(Deferred.await(gate), (value) => value + input)
@@ -314,18 +295,16 @@ describe("Actor Logic", () => {
             yield* Deferred.succeed(gate, 41)
             return { before, after: yield* settled(actor) }
           }))
-        )
 
         expect(result.before.status).toBe("active")
         expect(result.after.status).toBe("done")
         expect(result.after.output).toEqual(Option.some(42))
-      })
+      }))
 
-      it("is interrupted when its actor stops", async () => {
+      it.effect("is interrupted when its actor stops", () => Effect.gen(function* () {
         let interrupted = 0
         let finalized = 0
-        const result = await Effect.runPromise(
-          Effect.scoped(Effect.gen(function* () {
+        const result = yield* Effect.scoped(Effect.gen(function* () {
             const gate = yield* Deferred.make<number>()
             const actor = yield* createActor(
               fromEffect(() =>
@@ -350,13 +329,12 @@ describe("Actor Logic", () => {
             }
             return { atStop, snapshot: yield* actor.getSnapshot }
           }))
-        )
 
         expect(result.atStop).toEqual({ interrupted: 1, finalized: 1 })
         expect(finalized).toBe(1)
         expect(result.snapshot.status).toBe("stopped")
         expect(Option.isNone(result.snapshot.output)).toBe(true)
-      })
+      }))
     })
   })
 
@@ -396,22 +374,20 @@ describe("Actor Logic", () => {
       expect(observableActor.start).toBeDefined()
     })
 
-    it("should get initial snapshot with active status", async () => {
+    it.effect("should get initial snapshot with active status", () => Effect.gen(function* () {
       const observableActor = fromObservable<string, number>(() => ({
         subscribe: () => ({ unsubscribe: () => {} })
       }))
 
       // A logic reads the ActorScope service; the testing getInitialSnapshot provides an inert one (DEV-45, D6)
-      const snapshot = await Effect.runPromise(
-        getInitialSnapshot(observableActor, 42)
-      )
+      const snapshot = yield* getInitialSnapshot(observableActor, 42)
 
       expect(snapshot.status).toBe("active")
       expect(Option.isNone(snapshot.context)).toBe(true)
       expect(snapshot.input).toBe(42)
-    })
+    }))
 
-    it("should pass input to observable creator", async () => {
+    it.effect("should pass input to observable creator", () => Effect.gen(function* () {
       let receivedInput: number | undefined
 
       const observableActor = fromObservable<string, number>(({ input }) => {
@@ -423,12 +399,10 @@ describe("Actor Logic", () => {
 
       // Get initial snapshot to verify input handling
       // A logic reads the ActorScope service; the testing getInitialSnapshot provides an inert one (DEV-45, D6)
-      const snapshot = await Effect.runPromise(
-        getInitialSnapshot(observableActor, 123)
-      )
+      const snapshot = yield* getInitialSnapshot(observableActor, 123)
 
       expect(snapshot.input).toBe(123)
-    })
+    }))
 
     it("should provide self and system to observable creator", () => {
       let hasSelf = false
@@ -445,24 +419,20 @@ describe("Actor Logic", () => {
       expect(observableActor).toBeDefined()
     })
 
-    it("should persist snapshot correctly", async () => {
+    it.effect("should persist snapshot correctly", () => Effect.gen(function* () {
       const observableActor = fromObservable<string, { id: string }>(() => ({
         subscribe: () => ({ unsubscribe: () => {} })
       }))
 
       // A logic reads the ActorScope service; the testing getInitialSnapshot provides an inert one (DEV-45, D6)
-      const initialSnapshot = await Effect.runPromise(
-        getInitialSnapshot(observableActor, { id: "test-123" })
-      )
+      const initialSnapshot = yield* getInitialSnapshot(observableActor, { id: "test-123" })
 
       // The persisted form is the codec's encoding, typed unknown (SD-7, DEV-11)
-      const persisted = (await Effect.runPromise(
-        observableActor.getPersistedSnapshot(initialSnapshot)
-      )) as { readonly status: string; readonly input: unknown }
+      const persisted = (yield* observableActor.getPersistedSnapshot(initialSnapshot)) as { readonly status: string; readonly input: unknown }
 
       expect(persisted.status).toBe("active")
       expect(persisted.input).toEqual({ id: "test-123" })
-    })
+    }))
   })
 
   describe("fromStream", () => {
@@ -477,33 +447,29 @@ describe("Actor Logic", () => {
       expect(streamActor.start).toBeDefined()
     })
 
-    it("should get initial snapshot with active status", async () => {
+    it.effect("should get initial snapshot with active status", () => Effect.gen(function* () {
       const streamActor = fromStream<number, string, never, never>(() =>
         Stream.fromIterable(["a", "b", "c"])
       )
 
       // A logic reads the ActorScope service; the testing getInitialSnapshot provides an inert one (DEV-45, D6)
-      const snapshot = await Effect.runPromise(
-        getInitialSnapshot(streamActor, 42)
-      )
+      const snapshot = yield* getInitialSnapshot(streamActor, 42)
 
       expect(snapshot.status).toBe("active")
       expect(Option.isNone(snapshot.context)).toBe(true)
       expect(snapshot.input).toBe(42)
-    })
+    }))
 
-    it("should pass input to stream creator", async () => {
+    it.effect("should pass input to stream creator", () => Effect.gen(function* () {
       const streamActor = fromStream<{ count: number }, number, never, never>(({ input }) =>
         Stream.fromIterable(Array.from({ length: input.count }, (_, i) => i))
       )
 
       // A logic reads the ActorScope service; the testing getInitialSnapshot provides an inert one (DEV-45, D6)
-      const snapshot = await Effect.runPromise(
-        getInitialSnapshot(streamActor, { count: 5 })
-      )
+      const snapshot = yield* getInitialSnapshot(streamActor, { count: 5 })
 
       expect(snapshot.input).toEqual({ count: 5 })
-    })
+    }))
 
     it("should provide self and system to stream creator", () => {
       let hasSelf = false
@@ -518,24 +484,20 @@ describe("Actor Logic", () => {
       expect(streamActor).toBeDefined()
     })
 
-    it("should persist snapshot correctly", async () => {
+    it.effect("should persist snapshot correctly", () => Effect.gen(function* () {
       const streamActor = fromStream<{ label: string }, number, never, never>(() =>
         Stream.fromIterable([1, 2, 3])
       )
 
       // A logic reads the ActorScope service; the testing getInitialSnapshot provides an inert one (DEV-45, D6)
-      const initialSnapshot = await Effect.runPromise(
-        getInitialSnapshot(streamActor, { label: "my-stream" })
-      )
+      const initialSnapshot = yield* getInitialSnapshot(streamActor, { label: "my-stream" })
 
       // The persisted form is the codec's encoding, typed unknown (SD-7, DEV-11)
-      const persisted = (await Effect.runPromise(
-        streamActor.getPersistedSnapshot(initialSnapshot)
-      )) as { readonly status: string; readonly input: unknown }
+      const persisted = (yield* streamActor.getPersistedSnapshot(initialSnapshot)) as { readonly status: string; readonly input: unknown }
 
       expect(persisted.status).toBe("active")
       expect(persisted.input).toEqual({ label: "my-stream" })
-    })
+    }))
 
     it("should handle streams with errors", () => {
       const streamActor = fromStream(() =>
@@ -560,24 +522,21 @@ describe("Actor Logic", () => {
           return false
         })
 
-      it("starts without blocking the caller while its stream runs", async () => {
-        const snapshot = await Effect.runPromise(
-          Effect.scoped(Effect.gen(function* () {
+      it.effect("starts without blocking the caller while its stream runs", () => Effect.gen(function* () {
+        const snapshot = yield* Effect.scoped(Effect.gen(function* () {
             const queue = yield* Queue.unbounded<number, Cause.Done>()
             const actor = yield* createActor(fromStream(() => Stream.fromQueue(queue)))
             // The stream never ends on its own: `start` must return while it waits
             yield* actor.start
             return yield* actor.getSnapshot
           }))
-        )
 
         expect(snapshot.status).toBe("active")
         expect(Option.isNone(snapshot.context)).toBe(true)
-      })
+      }))
 
-      it("delivers each element to the actor snapshot and is done when the stream ends", async () => {
-        const result = await Effect.runPromise(
-          Effect.scoped(Effect.gen(function* () {
+      it.effect("delivers each element to the actor snapshot and is done when the stream ends", () => Effect.gen(function* () {
+        const result = yield* Effect.scoped(Effect.gen(function* () {
             const queue = yield* Queue.unbounded<number, Cause.Done>()
             const actor = yield* createActor(fromStream(() => Stream.fromQueue(queue)))
             yield* actor.start
@@ -589,18 +548,16 @@ describe("Actor Logic", () => {
             yield* Queue.end(queue)
             return { reached, snapshot: yield* settled(actor) }
           }))
-        )
 
         expect(result.reached).toEqual([true, true, true])
         expect(result.snapshot.status).toBe("done")
         expect(result.snapshot.context).toEqual(Option.some(3))
         expect(Option.isNone(result.snapshot.output)).toBe(true)
-      })
+      }))
 
-      it("is interrupted when its actor stops", async () => {
+      it.effect("is interrupted when its actor stops", () => Effect.gen(function* () {
         let finalized = 0
-        const result = await Effect.runPromise(
-          Effect.scoped(Effect.gen(function* () {
+        const result = yield* Effect.scoped(Effect.gen(function* () {
             const queue = yield* Queue.unbounded<number, Cause.Done>()
             const actor = yield* createActor(
               fromStream(() =>
@@ -623,14 +580,13 @@ describe("Actor Logic", () => {
             }
             return { reached, finalizedAtStop, snapshot: yield* actor.getSnapshot }
           }))
-        )
 
         expect(result.reached).toBe(true)
         expect(result.finalizedAtStop).toBe(1)
         expect(finalized).toBe(1)
         expect(result.snapshot.status).toBe("stopped")
         expect(result.snapshot.context).toEqual(Option.some(1))
-      })
+      }))
     })
   })
 })

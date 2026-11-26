@@ -1,7 +1,7 @@
 /**
  * Testing utilities tests
  */
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi } from "@effect/vitest"
 import { Cause, Effect, Duration, Exit } from "effect"
 import {
   makeSimulatedClock,
@@ -186,7 +186,7 @@ describe("Testing Utilities", () => {
   })
 
   describe("SimulatedClock class", () => {
-    it("stays usable after a callback throws: the throw is a defect of increment, then a later increment or set fires the due timers", async () => {
+    it.effect("stays usable after a callback throws: the throw is a defect of increment, then a later increment or set fires the due timers", () => Effect.gen(function* () {
       const clock = new SimulatedClock()
       const failure = new Error("timer A failed")
       const fired: Array<string> = []
@@ -211,12 +211,12 @@ describe("Testing Utilities", () => {
         expect(fired).toEqual(["A", "B", "C"])
       })
 
-      await Effect.runPromise(program)
-    })
+      yield* program
+    }))
   })
 
   describe("SimulatedClockEffect", () => {
-    it("should work with Effect", async () => {
+    it.effect("should work with Effect", () => Effect.gen(function* () {
       const program = Effect.gen(function* () {
         const clock = yield* makeSimulatedClockEffect
 
@@ -229,10 +229,10 @@ describe("Testing Utilities", () => {
         expect(yield* clock.now).toBe(500)
       })
 
-      await Effect.runPromise(program)
-    })
+      yield* program
+    }))
 
-    it("should fail with TimeTravelError when set backwards", async () => {
+    it.effect("should fail with TimeTravelError when set backwards", () => Effect.gen(function* () {
       const program = Effect.gen(function* () {
         const clock = yield* makeSimulatedClockEffect
         yield* clock.set(100)
@@ -246,10 +246,10 @@ describe("Testing Utilities", () => {
         expect(yield* clock.now).toBe(100)
       })
 
-      await Effect.runPromise(program)
-    })
+      yield* program
+    }))
 
-    it("should execute timeouts with Effect", async () => {
+    it.effect("should execute timeouts with Effect", () => Effect.gen(function* () {
       const program = Effect.gen(function* () {
         const clock = yield* makeSimulatedClockEffect
         let called = false
@@ -265,8 +265,8 @@ describe("Testing Utilities", () => {
         expect(called).toBe(true)
       })
 
-      await Effect.runPromise(program)
-    })
+      yield* program
+    }))
   })
 
   describe("WaitForTimeoutError", () => {

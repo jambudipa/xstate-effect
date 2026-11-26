@@ -1,7 +1,7 @@
 /**
  * Guards tests
  */
-import { describe, it, expect } from "vitest"
+import { describe, it, expect } from "@effect/vitest"
 import { Effect } from "effect"
 import { and, or, not, stateIn, when, guard } from "../src/index.js"
 import { GuardError } from "../src/Errors.js"
@@ -23,7 +23,7 @@ const createMockGuardContext = <TContext, TEvent extends EventObject>(
 
 describe("Guards", () => {
   describe("when", () => {
-    it("should create guard from predicate function", async () => {
+    it.effect("should create guard from predicate function", () => Effect.gen(function* () {
       interface Context {
         count: number
       }
@@ -39,9 +39,7 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
 
-      const result1 = await Effect.runPromise(
-        isPositive.predicate(ctx1, isPositive.params)
-      )
+      const result1 = yield* isPositive.predicate(ctx1, isPositive.params)
       expect(result1).toBe(true)
 
       const ctx2 = createMockGuardContext<Context, Event>(
@@ -49,15 +47,13 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
 
-      const result2 = await Effect.runPromise(
-        isPositive.predicate(ctx2, isPositive.params)
-      )
+      const result2 = yield* isPositive.predicate(ctx2, isPositive.params)
       expect(result2).toBe(false)
-    })
+    }))
   })
 
   describe("guard", () => {
-    it("should create guard with Effect predicate", async () => {
+    it.effect("should create guard with Effect predicate", () => Effect.gen(function* () {
       interface Context {
         items: string[]
       }
@@ -75,9 +71,7 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
 
-      const result1 = await Effect.runPromise(
-        hasItems.predicate(ctx1, hasItems.params)
-      )
+      const result1 = yield* hasItems.predicate(ctx1, hasItems.params)
       expect(result1).toBe(true)
 
       const ctx2 = createMockGuardContext<Context, Event>(
@@ -85,15 +79,13 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
 
-      const result2 = await Effect.runPromise(
-        hasItems.predicate(ctx2, hasItems.params)
-      )
+      const result2 = yield* hasItems.predicate(ctx2, hasItems.params)
       expect(result2).toBe(false)
-    })
+    }))
   })
 
   describe("and", () => {
-    it("should combine guards with AND logic", async () => {
+    it.effect("should combine guards with AND logic", () => Effect.gen(function* () {
       interface Context {
         count: number
         enabled: boolean
@@ -113,9 +105,7 @@ describe("Guards", () => {
         { count: 5, enabled: true },
         { type: "CHECK" }
       )
-      const result1 = await Effect.runPromise(
-        combined.predicate(ctx1, combined.params!)
-      )
+      const result1 = yield* combined.predicate(ctx1, combined.params!)
       expect(result1).toBe(true)
 
       // First false
@@ -123,9 +113,7 @@ describe("Guards", () => {
         { count: -1, enabled: true },
         { type: "CHECK" }
       )
-      const result2 = await Effect.runPromise(
-        combined.predicate(ctx2, combined.params!)
-      )
+      const result2 = yield* combined.predicate(ctx2, combined.params!)
       expect(result2).toBe(false)
 
       // Second false
@@ -133,9 +121,7 @@ describe("Guards", () => {
         { count: 5, enabled: false },
         { type: "CHECK" }
       )
-      const result3 = await Effect.runPromise(
-        combined.predicate(ctx3, combined.params!)
-      )
+      const result3 = yield* combined.predicate(ctx3, combined.params!)
       expect(result3).toBe(false)
 
       // Both false
@@ -143,13 +129,11 @@ describe("Guards", () => {
         { count: -1, enabled: false },
         { type: "CHECK" }
       )
-      const result4 = await Effect.runPromise(
-        combined.predicate(ctx4, combined.params!)
-      )
+      const result4 = yield* combined.predicate(ctx4, combined.params!)
       expect(result4).toBe(false)
-    })
+    }))
 
-    it("should handle inline function guards", async () => {
+    it.effect("should handle inline function guards", () => Effect.gen(function* () {
       interface Context {
         a: number
         b: number
@@ -166,24 +150,20 @@ describe("Guards", () => {
         { a: 5, b: 10 },
         { type: "CHECK" }
       )
-      const result1 = await Effect.runPromise(
-        combined.predicate(ctx1, combined.params!)
-      )
+      const result1 = yield* combined.predicate(ctx1, combined.params!)
       expect(result1).toBe(true)
 
       const ctx2 = createMockGuardContext<Context, Event>(
         { a: 5, b: -1 },
         { type: "CHECK" }
       )
-      const result2 = await Effect.runPromise(
-        combined.predicate(ctx2, combined.params!)
-      )
+      const result2 = yield* combined.predicate(ctx2, combined.params!)
       expect(result2).toBe(false)
-    })
+    }))
   })
 
   describe("or", () => {
-    it("should combine guards with OR logic", async () => {
+    it.effect("should combine guards with OR logic", () => Effect.gen(function* () {
       interface Context {
         isAdmin: boolean
         hasPermission: boolean
@@ -203,9 +183,7 @@ describe("Guards", () => {
         { isAdmin: true, hasPermission: true },
         { type: "CHECK" }
       )
-      const result1 = await Effect.runPromise(
-        combined.predicate(ctx1, combined.params!)
-      )
+      const result1 = yield* combined.predicate(ctx1, combined.params!)
       expect(result1).toBe(true)
 
       // First true only
@@ -213,9 +191,7 @@ describe("Guards", () => {
         { isAdmin: true, hasPermission: false },
         { type: "CHECK" }
       )
-      const result2 = await Effect.runPromise(
-        combined.predicate(ctx2, combined.params!)
-      )
+      const result2 = yield* combined.predicate(ctx2, combined.params!)
       expect(result2).toBe(true)
 
       // Second true only
@@ -223,9 +199,7 @@ describe("Guards", () => {
         { isAdmin: false, hasPermission: true },
         { type: "CHECK" }
       )
-      const result3 = await Effect.runPromise(
-        combined.predicate(ctx3, combined.params!)
-      )
+      const result3 = yield* combined.predicate(ctx3, combined.params!)
       expect(result3).toBe(true)
 
       // Both false
@@ -233,15 +207,13 @@ describe("Guards", () => {
         { isAdmin: false, hasPermission: false },
         { type: "CHECK" }
       )
-      const result4 = await Effect.runPromise(
-        combined.predicate(ctx4, combined.params!)
-      )
+      const result4 = yield* combined.predicate(ctx4, combined.params!)
       expect(result4).toBe(false)
-    })
+    }))
   })
 
   describe("not", () => {
-    it("should negate a guard", async () => {
+    it.effect("should negate a guard", () => Effect.gen(function* () {
       interface Context {
         disabled: boolean
       }
@@ -258,9 +230,7 @@ describe("Guards", () => {
         { disabled: true },
         { type: "CHECK" }
       )
-      const result1 = await Effect.runPromise(
-        isEnabled.predicate(ctx1, isEnabled.params!)
-      )
+      const result1 = yield* isEnabled.predicate(ctx1, isEnabled.params!)
       expect(result1).toBe(false)
 
       // disabled = false -> not = true
@@ -268,13 +238,11 @@ describe("Guards", () => {
         { disabled: false },
         { type: "CHECK" }
       )
-      const result2 = await Effect.runPromise(
-        isEnabled.predicate(ctx2, isEnabled.params!)
-      )
+      const result2 = yield* isEnabled.predicate(ctx2, isEnabled.params!)
       expect(result2).toBe(true)
-    })
+    }))
 
-    it("should negate inline function guard", async () => {
+    it.effect("should negate inline function guard", () => Effect.gen(function* () {
       interface Context {
         value: number
       }
@@ -287,20 +255,16 @@ describe("Guards", () => {
         { value: 0 },
         { type: "CHECK" }
       )
-      const result1 = await Effect.runPromise(
-        isNotZero.predicate(ctx1, isNotZero.params!)
-      )
+      const result1 = yield* isNotZero.predicate(ctx1, isNotZero.params!)
       expect(result1).toBe(false)
 
       const ctx2 = createMockGuardContext<Context, Event>(
         { value: 5 },
         { type: "CHECK" }
       )
-      const result2 = await Effect.runPromise(
-        isNotZero.predicate(ctx2, isNotZero.params!)
-      )
+      const result2 = yield* isNotZero.predicate(ctx2, isNotZero.params!)
       expect(result2).toBe(true)
-    })
+    }))
   })
 
   describe("stateIn", () => {
@@ -313,7 +277,7 @@ describe("Guards", () => {
   })
 
   describe("complex combinations", () => {
-    it("should handle nested guard combinations", async () => {
+    it.effect("should handle nested guard combinations", () => Effect.gen(function* () {
       interface Context {
         age: number
         hasLicense: boolean
@@ -338,7 +302,7 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
       expect(
-        await Effect.runPromise(canDrive.predicate(ctx1, canDrive.params!))
+        yield* canDrive.predicate(ctx1, canDrive.params!)
       ).toBe(true)
 
       // Underage with license
@@ -347,7 +311,7 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
       expect(
-        await Effect.runPromise(canDrive.predicate(ctx2, canDrive.params!))
+        yield* canDrive.predicate(ctx2, canDrive.params!)
       ).toBe(false)
 
       // Supervisor (any age)
@@ -356,7 +320,7 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
       expect(
-        await Effect.runPromise(canDrive.predicate(ctx3, canDrive.params!))
+        yield* canDrive.predicate(ctx3, canDrive.params!)
       ).toBe(true)
 
       // No conditions met
@@ -365,13 +329,13 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
       expect(
-        await Effect.runPromise(canDrive.predicate(ctx4, canDrive.params!))
+        yield* canDrive.predicate(ctx4, canDrive.params!)
       ).toBe(false)
-    })
+    }))
   })
 
   describe("named guards with implementations", () => {
-    it("should resolve named guards from implementations in and()", async () => {
+    it.effect("should resolve named guards from implementations in and()", () => Effect.gen(function* () {
       interface Context {
         count: number
         enabled: boolean
@@ -407,9 +371,7 @@ describe("Guards", () => {
         { count: 5, enabled: true },
         { type: "CHECK" }
       )
-      const result1 = await Effect.runPromise(
-        combined.predicate(ctx1, combined.params!)
-      )
+      const result1 = yield* combined.predicate(ctx1, combined.params!)
       expect(result1).toBe(true)
 
       // First false
@@ -417,13 +379,11 @@ describe("Guards", () => {
         { count: -1, enabled: true },
         { type: "CHECK" }
       )
-      const result2 = await Effect.runPromise(
-        combined.predicate(ctx2, combined.params!)
-      )
+      const result2 = yield* combined.predicate(ctx2, combined.params!)
       expect(result2).toBe(false)
-    })
+    }))
 
-    it("should resolve named guards from implementations in or()", async () => {
+    it.effect("should resolve named guards from implementations in or()", () => Effect.gen(function* () {
       interface Context {
         isAdmin: boolean
         hasPermission: boolean
@@ -458,9 +418,7 @@ describe("Guards", () => {
         { isAdmin: false, hasPermission: false },
         { type: "CHECK" }
       )
-      const result1 = await Effect.runPromise(
-        combined.predicate(ctx1, combined.params!)
-      )
+      const result1 = yield* combined.predicate(ctx1, combined.params!)
       expect(result1).toBe(false)
 
       // One true
@@ -468,13 +426,11 @@ describe("Guards", () => {
         { isAdmin: true, hasPermission: false },
         { type: "CHECK" }
       )
-      const result2 = await Effect.runPromise(
-        combined.predicate(ctx2, combined.params!)
-      )
+      const result2 = yield* combined.predicate(ctx2, combined.params!)
       expect(result2).toBe(true)
-    })
+    }))
 
-    it("should resolve named guards from implementations in not()", async () => {
+    it.effect("should resolve named guards from implementations in not()", () => Effect.gen(function* () {
       interface Context {
         disabled: boolean
       }
@@ -499,9 +455,7 @@ describe("Guards", () => {
         { disabled: true },
         { type: "CHECK" }
       )
-      const result1 = await Effect.runPromise(
-        isEnabled.predicate(ctx1, isEnabled.params!)
-      )
+      const result1 = yield* isEnabled.predicate(ctx1, isEnabled.params!)
       expect(result1).toBe(false)
 
       // disabled = false -> not = true
@@ -509,13 +463,11 @@ describe("Guards", () => {
         { disabled: false },
         { type: "CHECK" }
       )
-      const result2 = await Effect.runPromise(
-        isEnabled.predicate(ctx2, isEnabled.params!)
-      )
+      const result2 = yield* isEnabled.predicate(ctx2, isEnabled.params!)
       expect(result2).toBe(true)
-    })
+    }))
 
-    it("should use implementations from context when not provided directly", async () => {
+    it.effect("should use implementations from context when not provided directly", () => Effect.gen(function* () {
       interface Context {
         value: number
       }
@@ -543,16 +495,14 @@ describe("Guards", () => {
         implementations
       )
 
-      const result = await Effect.runPromise(
-        combined.predicate(ctx, combined.params!)
-      )
+      const result = yield* combined.predicate(ctx, combined.params!)
       expect(result).toBe(true)
-    })
+    }))
 
     // SD-20: these replace the former "defaults to true/false" tests, which contradicted S16.
     // A missing name fails the guard Effect with the upstream message; T3.17 (S16) turns that
     // failure into the actor's `error` status.
-    it("should fail with the not-implemented GuardError for a missing named guard in and()", async () => {
+    it.effect("should fail with the not-implemented GuardError for a missing named guard in and()", () => Effect.gen(function* () {
       type Event = { type: "CHECK" }
 
       // No implementations provided
@@ -563,15 +513,13 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
 
-      const error = await Effect.runPromise(
-        Effect.flip(combined.predicate(ctx, combined.params!))
-      )
+      const error = yield* Effect.flip(combined.predicate(ctx, combined.params!))
       expect(error).toBeInstanceOf(GuardError)
       expect(error.message).toBe("Guard 'nonExistentGuard' is not implemented.'.")
       expect(error.guard).toBe("nonExistentGuard")
-    })
+    }))
 
-    it("should fail with the not-implemented GuardError for a missing named guard in or()", async () => {
+    it.effect("should fail with the not-implemented GuardError for a missing named guard in or()", () => Effect.gen(function* () {
       type Event = { type: "CHECK" }
 
       // No implementations provided
@@ -582,15 +530,13 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
 
-      const error = await Effect.runPromise(
-        Effect.flip(combined.predicate(ctx, combined.params!))
-      )
+      const error = yield* Effect.flip(combined.predicate(ctx, combined.params!))
       expect(error).toBeInstanceOf(GuardError)
       expect(error.message).toBe("Guard 'nonExistentGuard' is not implemented.'.")
       expect(error.guard).toBe("nonExistentGuard")
-    })
+    }))
 
-    it("should fail with the not-implemented GuardError for a missing named guard in not()", async () => {
+    it.effect("should fail with the not-implemented GuardError for a missing named guard in not()", () => Effect.gen(function* () {
       type Event = { type: "CHECK" }
 
       // No implementations provided
@@ -601,12 +547,10 @@ describe("Guards", () => {
         { type: "CHECK" }
       )
 
-      const error = await Effect.runPromise(
-        Effect.flip(negated.predicate(ctx, negated.params!))
-      )
+      const error = yield* Effect.flip(negated.predicate(ctx, negated.params!))
       expect(error).toBeInstanceOf(GuardError)
       expect(error.message).toBe("Guard 'nonExistentGuard' is not implemented.'.")
       expect(error.guard).toBe("nonExistentGuard")
-    })
+    }))
   })
 })

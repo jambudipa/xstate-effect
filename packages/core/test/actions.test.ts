@@ -1,7 +1,7 @@
 /**
  * Actions tests
  */
-import { assert, describe, it, expect, vi } from "vitest"
+import { assert, describe, it, expect, vi } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { evaluateGuard } from "../src/guards/evaluateGuard.js"
 import {
@@ -38,7 +38,7 @@ const createMockContext = <TContext, TEvent extends EventObject>(
 
 describe("Actions", () => {
   describe("assign", () => {
-    it("should create assign action with static value", async () => {
+    it.effect("should create assign action with static value", () => Effect.gen(function* () {
       interface Context {
         count: number
         name: string
@@ -55,15 +55,15 @@ describe("Actions", () => {
         { type: "INCREMENT" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result._tag).toBe("ContextUpdate")
       if (result._tag === "ContextUpdate") {
         expect((result as any).context.count).toBe(5)
       }
-    })
+    }))
 
-    it("should create assign action with function", async () => {
+    it.effect("should create assign action with function", () => Effect.gen(function* () {
       interface Context {
         count: number
       }
@@ -79,15 +79,15 @@ describe("Actions", () => {
         { type: "INCREMENT", amount: 5 }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result._tag).toBe("ContextUpdate")
       if (result._tag === "ContextUpdate") {
         expect((result as any).context.count).toBe(15)
       }
-    })
+    }))
 
-    it("should handle Effect-based assignment", async () => {
+    it.effect("should handle Effect-based assignment", () => Effect.gen(function* () {
       interface Context {
         value: string
       }
@@ -103,17 +103,17 @@ describe("Actions", () => {
         { type: "SET" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result._tag).toBe("ContextUpdate")
       if (result._tag === "ContextUpdate") {
         expect((result as any).context.value).toBe("computed")
       }
-    })
+    }))
   })
 
   describe("assignProperty", () => {
-    it("should assign a single property with static value", async () => {
+    it.effect("should assign a single property with static value", () => Effect.gen(function* () {
       interface Context {
         count: number
         name: string
@@ -128,15 +128,15 @@ describe("Actions", () => {
         { type: "SET_COUNT" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result._tag).toBe("ContextUpdate")
       if (result._tag === "ContextUpdate") {
         expect((result as any).context.count).toBe(42)
       }
-    })
+    }))
 
-    it("should assign a single property with function", async () => {
+    it.effect("should assign a single property with function", () => Effect.gen(function* () {
       interface Context {
         count: number
       }
@@ -153,17 +153,17 @@ describe("Actions", () => {
         { type: "DOUBLE" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result._tag).toBe("ContextUpdate")
       if (result._tag === "ContextUpdate") {
         expect((result as any).context.count).toBe(10)
       }
-    })
+    }))
   })
 
   describe("raise", () => {
-    it("should create raise action with static event", async () => {
+    it.effect("should create raise action with static event", () => Effect.gen(function* () {
       type Event = { type: "RAISED" } | { type: "TRIGGER" }
 
       const action = raise<unknown, Event>({ type: "RAISED" })
@@ -175,15 +175,15 @@ describe("Actions", () => {
         { type: "TRIGGER" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result._tag).toBe("RaiseEvent")
       if (result._tag === "RaiseEvent") {
         expect((result as any).event.type).toBe("RAISED")
       }
-    })
+    }))
 
-    it("should create raise action with function", async () => {
+    it.effect("should create raise action with function", () => Effect.gen(function* () {
       interface Context {
         eventType: string
       }
@@ -200,18 +200,18 @@ describe("Actions", () => {
         { type: "TRIGGER" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result._tag).toBe("RaiseEvent")
       if (result._tag === "RaiseEvent") {
         expect((result as any).event.type).toBe("RAISED")
         expect((result as any).event.data).toBe("test-data")
       }
-    })
+    }))
   })
 
   describe("emit", () => {
-    it("should create emit action", async () => {
+    it.effect("should create emit action", () => Effect.gen(function* () {
       type Event = { type: "TRIGGER" }
 
       const action = emit<unknown, Event>({ type: "EMITTED_EVENT" })
@@ -223,13 +223,13 @@ describe("Actions", () => {
         { type: "TRIGGER" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result._tag).toBe("EmitEvent")
       if (result._tag === "EmitEvent") {
         expect((result as any).event.type).toBe("EMITTED_EVENT")
       }
-    })
+    }))
   })
 
   describe("cancel", () => {
@@ -269,26 +269,26 @@ describe("Actions", () => {
       return { ctx, self, cancelled, runDeferred }
     }
 
-    it("should call scheduler.cancel with self and the id once the macrostep commits", async () => {
+    it.effect("should call scheduler.cancel with self and the id once the macrostep commits", () => Effect.gen(function* () {
       type Event = { type: "CANCEL" }
 
       const action = cancel<unknown, Event>("delayed-event-id")
       const { ctx, self, cancelled, runDeferred } = createCancelContext<unknown, Event>({}, { type: "CANCEL" })
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       // Upstream `resolveCancel`'s params, which the engine reports through the action
       // executor (`@xstate.action`, T6.8; SD-20)
       expect(result).toMatchObject({ _tag: "Cancel", sendId: "delayed-event-id" })
       // Upstream `executeCancel` defers the scheduler call
       expect(cancelled).toHaveLength(0)
-      await Effect.runPromise(runDeferred)
+      yield* runDeferred
       expect(cancelled).toHaveLength(1)
       expect(cancelled[0]?.actor).toBe(self)
       expect(cancelled[0]?.id).toBe("delayed-event-id")
-    })
+    }))
 
-    it("should call scheduler.cancel with an id computed from the context", async () => {
+    it.effect("should call scheduler.cancel with an id computed from the context", () => Effect.gen(function* () {
       interface Context {
         timerId: string
       }
@@ -300,18 +300,18 @@ describe("Actions", () => {
         { type: "CANCEL" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result).toMatchObject({ _tag: "Cancel", sendId: "timer-7" })
-      await Effect.runPromise(runDeferred)
+      yield* runDeferred
       expect(cancelled).toHaveLength(1)
       expect(cancelled[0]?.actor).toBe(self)
       expect(cancelled[0]?.id).toBe("timer-7")
-    })
+    }))
   })
 
   describe("log", () => {
-    it("should create log action", async () => {
+    it.effect("should create log action", () => Effect.gen(function* () {
       type Event = { type: "LOG" }
 
       const action = log<unknown, Event>("Test message")
@@ -323,13 +323,13 @@ describe("Actions", () => {
         { type: "LOG" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       // Log action returns the Log result with the value; the engine logs it
       expect(result._tag).toBe("Log")
-    })
+    }))
 
-    it("should create log action with function message", async () => {
+    it.effect("should create log action with function message", () => Effect.gen(function* () {
       interface Context {
         userId: string
       }
@@ -343,15 +343,15 @@ describe("Actions", () => {
         { type: "LOG" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       // Log action returns the Log result with the computed value; the engine logs it
       expect(result._tag).toBe("Log")
-    })
+    }))
   })
 
   describe("sendTo", () => {
-    it("should create sendTo action with ActorRef target", async () => {
+    it.effect("should create sendTo action with ActorRef target", () => Effect.gen(function* () {
       interface Context {
         targetRef: { id: string; sendUntyped: (e: any) => Effect.Effect<void> }
       }
@@ -359,7 +359,7 @@ describe("Actions", () => {
       type Event = { type: "TRIGGER" }
 
       // Import sendTo
-      const { sendTo } = await import("../src/actions/sendTo.js")
+      const { sendTo } = yield* Effect.promise(() => import("../src/actions/sendTo.js"))
 
       const mockTarget = {
         id: "target-actor",
@@ -380,13 +380,13 @@ describe("Actions", () => {
         { type: "TRIGGER" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(result._tag).toBe("SendEvent")
       if (result._tag === "SendEvent") {
         expect((result as any).event.type).toBe("PING")
       }
-    })
+    }))
 
     it("should create sendTo action with string target", async () => {
       type Event = { type: "TRIGGER" }
@@ -430,17 +430,17 @@ describe("Actions", () => {
       expect(action.type).toBe("xstate.sendTo")
     })
 
-    it("should create sendSelf action", async () => {
+    it.effect("should create sendSelf action", () => Effect.gen(function* () {
       type Event = { type: "TRIGGER" } | { type: "RETRY" }
 
-      const { sendSelf } = await import("../src/actions/sendTo.js")
+      const { sendSelf } = yield* Effect.promise(() => import("../src/actions/sendTo.js"))
 
       const action = sendSelf<unknown, Event>({ type: "RETRY" })
 
       expect(action.type).toBe("xstate.sendTo")
 
       // The action it creates works: run by an actor, it sends the event to that same actor
-      const { createActor, createMachine, waitFor } = await import("../src/index.js")
+      const { createActor, createMachine, waitFor } = yield* Effect.promise(() => import("../src/index.js"))
       const machine = createMachine<object, Event>({
         context: {},
         initial: "idle",
@@ -449,18 +449,16 @@ describe("Actions", () => {
           retried: {},
         },
       })
-      const value = await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const actor = yield* createActor(machine)
-            yield* actor.start
-            yield* actor.send({ type: "TRIGGER" })
-            return (yield* waitFor(actor, (snapshot) => snapshot.matches("retried"))).value
-          })
-        )
+      const value = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const actor = yield* createActor(machine)
+          yield* actor.start
+          yield* actor.send({ type: "TRIGGER" })
+          return (yield* waitFor(actor, (snapshot) => snapshot.matches("retried"))).value
+        })
       )
       expect(value).toBe("retried")
-    })
+    }))
   })
 
   describe("spawnChild", () => {
@@ -536,7 +534,7 @@ describe("Actions", () => {
     const typesOf = (actions: ReadonlyArray<unknown>): ReadonlyArray<unknown> =>
       actions.map((action) => (typeof action === "object" && action !== null && "type" in action ? action.type : action))
 
-    it("should queue multiple actions", async () => {
+    it.effect("should queue multiple actions", () => Effect.gen(function* () {
       interface Context {
         count: number
         message: string
@@ -556,12 +554,12 @@ describe("Actions", () => {
         { type: "UPDATE" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
 
       expect(typesOf(enqueuedOf(result))).toEqual(["xstate.assign", "xstate.assign"])
-    })
+    }))
 
-    it("should conditionally queue actions", async () => {
+    it.effect("should conditionally queue actions", () => Effect.gen(function* () {
       interface Context {
         count: number
         shouldDouble: boolean
@@ -583,7 +581,7 @@ describe("Actions", () => {
         { type: "PROCESS" }
       )
 
-      const result1 = await Effect.runPromise(action.exec(ctx1, undefined))
+      const result1 = yield* action.exec(ctx1, undefined)
       expect(typesOf(enqueuedOf(result1))).toEqual(["xstate.assign"])
 
       // Test with doubling
@@ -592,11 +590,11 @@ describe("Actions", () => {
         { type: "PROCESS" }
       )
 
-      const result2 = await Effect.runPromise(action.exec(ctx2, undefined))
+      const result2 = yield* action.exec(ctx2, undefined)
       expect(typesOf(enqueuedOf(result2))).toEqual(["xstate.assign", "xstate.assign"])
-    })
+    }))
 
-    it("should check guards with inline functions", async () => {
+    it.effect("should check guards with inline functions", () => Effect.gen(function* () {
       interface Context {
         value: number
       }
@@ -612,20 +610,20 @@ describe("Actions", () => {
       })
 
       // The one assign it enqueued, run against the same context
-      const assigned = async (ctx: ActionContext<Context, Event>) => {
-        const [enqueued] = enqueuedOf(await Effect.runPromise(action.exec(ctx, undefined)))
-        const result = await Effect.runPromise((enqueued as ActionDefinition<Context, Event>).exec(ctx, undefined))
+      const assigned = Effect.fnUntraced(function* (ctx: ActionContext<Context, Event>) {
+        const [enqueued] = enqueuedOf(yield* action.exec(ctx, undefined))
+        const result = yield* (enqueued as ActionDefinition<Context, Event>).exec(ctx, undefined)
         return result._tag === "ContextUpdate" ? (result.context as Context).value : undefined
-      }
+      })
 
       // Test value > 10
-      expect(await assigned(createMockContext<Context, Event>({ value: 15 }, { type: "CHECK" }))).toBe(100)
+      expect(yield* assigned(createMockContext<Context, Event>({ value: 15 }, { type: "CHECK" }))).toBe(100)
 
       // Test value <= 10
-      expect(await assigned(createMockContext<Context, Event>({ value: 5 }, { type: "CHECK" }))).toBe(0)
-    })
+      expect(yield* assigned(createMockContext<Context, Event>({ value: 5 }, { type: "CHECK" }))).toBe(0)
+    }))
 
-    it("should enqueue raise action", async () => {
+    it.effect("should enqueue raise action", () => Effect.gen(function* () {
       interface Context {
         triggered: boolean
       }
@@ -641,12 +639,12 @@ describe("Actions", () => {
         { type: "TRIGGER" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
       // The engine raises it when it runs the enqueued action
       expect(typesOf(enqueuedOf(result))).toEqual(["xstate.raise"])
-    })
+    }))
 
-    it("should enqueue emit action", async () => {
+    it.effect("should enqueue emit action", () => Effect.gen(function* () {
       type Event = { type: "TRIGGER" }
 
       const action = enqueueActions<unknown, Event>(({ enqueue }) => {
@@ -658,11 +656,11 @@ describe("Actions", () => {
         { type: "TRIGGER" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
       expect(typesOf(enqueuedOf(result))).toEqual(["xstate.emit"])
-    })
+    }))
 
-    it("should enqueue nothing when no actions are enqueued", async () => {
+    it.effect("should enqueue nothing when no actions are enqueued", () => Effect.gen(function* () {
       type Event = { type: "TRIGGER" }
 
       const action = enqueueActions<unknown, Event>(() => {
@@ -674,11 +672,11 @@ describe("Actions", () => {
         { type: "TRIGGER" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
       expect(enqueuedOf(result)).toEqual([])
-    })
+    }))
 
-    it("should enqueue string action reference", async () => {
+    it.effect("should enqueue string action reference", () => Effect.gen(function* () {
       type Event = { type: "TRIGGER" }
 
       const action = enqueueActions<unknown, Event>(({ enqueue }) => {
@@ -690,11 +688,11 @@ describe("Actions", () => {
         { type: "TRIGGER" }
       )
 
-      const result = await Effect.runPromise(action.exec(ctx, undefined))
+      const result = yield* action.exec(ctx, undefined)
       // The name as enqueued: the engine resolves it against the machine's actions (A11,
       // SD-20: it was a NoOp stand-in)
       expect(enqueuedOf(result)).toEqual(["namedAction"])
-    })
+    }))
 
     it("should have access to collect function on the definition", () => {
       type Event = { type: "TEST" }

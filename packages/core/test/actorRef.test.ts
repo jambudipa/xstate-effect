@@ -1,7 +1,7 @@
 /**
  * ActorRef tests
  */
-import { describe, it, expect } from "vitest"
+import { describe, it, expect } from "@effect/vitest"
 import { Effect, Fiber, Option, Stream, SubscriptionRef } from "effect"
 import {
   ActorRefTypeId,
@@ -91,7 +91,7 @@ describe("ActorRef", () => {
   })
 
   describe("isChildOf", () => {
-    it("should return true when child has parent", async () => {
+    it.effect("should return true when child has parent", () => Effect.gen(function* () {
       const parent = createMockActorRef({ id: "parent", sessionId: "parent-session" })
       const child = createMockActorRef({
         id: "child",
@@ -99,11 +99,11 @@ describe("ActorRef", () => {
         _parent: Option.some(parent),
       })
 
-      const result = await Effect.runPromise(isChildOf(child, parent))
+      const result = yield* isChildOf(child, parent)
       expect(result).toBe(true)
-    })
+    }))
 
-    it("should return false when child has different parent", async () => {
+    it.effect("should return false when child has different parent", () => Effect.gen(function* () {
       const parent1 = createMockActorRef({ id: "parent1", sessionId: "parent1-session" })
       const parent2 = createMockActorRef({ id: "parent2", sessionId: "parent2-session" })
       const child = createMockActorRef({
@@ -112,11 +112,11 @@ describe("ActorRef", () => {
         _parent: Option.some(parent1),
       })
 
-      const result = await Effect.runPromise(isChildOf(child, parent2))
+      const result = yield* isChildOf(child, parent2)
       expect(result).toBe(false)
-    })
+    }))
 
-    it("should return false when child has no parent", async () => {
+    it.effect("should return false when child has no parent", () => Effect.gen(function* () {
       const parent = createMockActorRef({ id: "parent", sessionId: "parent-session" })
       const child = createMockActorRef({
         id: "child",
@@ -124,13 +124,13 @@ describe("ActorRef", () => {
         _parent: Option.none(),
       })
 
-      const result = await Effect.runPromise(isChildOf(child, parent))
+      const result = yield* isChildOf(child, parent)
       expect(result).toBe(false)
-    })
+    }))
   })
 
   describe("sendUntyped", () => {
-    it("should call sendUntyped on the ref", async () => {
+    it.effect("should call sendUntyped on the ref", () => Effect.gen(function* () {
       let sentEvent: any = null
       const ref = createMockActorRef({
         sendUntyped: (event) => {
@@ -139,13 +139,13 @@ describe("ActorRef", () => {
         },
       })
 
-      await Effect.runPromise(sendUntyped(ref, { type: "TEST_EVENT" }))
+      yield* sendUntyped(ref, { type: "TEST_EVENT" })
       expect(sentEvent).toEqual({ type: "TEST_EVENT" })
-    })
+    }))
   })
 
   describe("toSnapshotStream", () => {
-    it("should create a SnapshotStream from SubscriptionRef", async () => {
+    it.effect("should create a SnapshotStream from SubscriptionRef", () => Effect.gen(function* () {
       const program = Effect.gen(function* () {
         const ref = yield* SubscriptionRef.make({ count: 0 })
         const stream = toSnapshotStream(ref)
@@ -157,10 +157,10 @@ describe("ActorRef", () => {
         return current
       }).pipe(Effect.scoped)
 
-      await Effect.runPromise(program)
-    })
+      yield* program
+    }))
 
-    it("should provide changes stream", async () => {
+    it.effect("should provide changes stream", () => Effect.gen(function* () {
       const program = Effect.gen(function* () {
         const ref = yield* SubscriptionRef.make({ count: 0 })
         const stream = toSnapshotStream(ref)
@@ -175,10 +175,10 @@ describe("ActorRef", () => {
         return true
       }).pipe(Effect.scoped)
 
-      await Effect.runPromise(program)
-    })
+      yield* program
+    }))
 
-    it("should give changes after the current value only", async () => {
+    it.effect("should give changes after the current value only", () => Effect.gen(function* () {
       const program = Effect.gen(function* () {
         const ref = yield* SubscriptionRef.make(0)
         const snapshotStream = toSnapshotStream(ref)
@@ -193,10 +193,10 @@ describe("ActorRef", () => {
         return yield* Fiber.join(fiber)
       }).pipe(Effect.scoped)
 
-      expect(await Effect.runPromise(program)).toEqual([1, 2])
-    })
+      expect(yield* program).toEqual([1, 2])
+    }))
 
-    it("should provide stream starting with current value", async () => {
+    it.effect("should provide stream starting with current value", () => Effect.gen(function* () {
       const program = Effect.gen(function* () {
         const ref = yield* SubscriptionRef.make("initial")
         const snapshotStream = toSnapshotStream(ref)
@@ -210,8 +210,8 @@ describe("ActorRef", () => {
         return true
       }).pipe(Effect.scoped)
 
-      await Effect.runPromise(program)
-    })
+      yield* program
+    }))
   })
 
   describe("ActorRef properties", () => {
