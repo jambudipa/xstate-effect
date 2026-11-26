@@ -123,7 +123,11 @@ export declare const explore: <TMachine extends AnyStateMachine>(
 ) => Effect.Effect<ExploreResult, ExploreFailure>
 ```
 
-The result's requirements are those of the machine. `explore` drives the real machine with each
+The parameter type `AnyStateMachine` rejects a machine whose Effect needs a service, so the result
+needs no service. `explore` expands a merged state again for each distinct raw value of
+its fields, so an abstraction does not reduce the work. The
+[graph folder's known limits](../../src/graph/README.md#known-limits-found-by-a-consumer-041) give
+both limits in full. `explore` drives the real machine with each
 input of the environment, from each state that it reaches. It has no state limit: the
 environment's `timeout` bounds it, and a run past the timeout fails. A custom action does not
 run, and no actor starts.
