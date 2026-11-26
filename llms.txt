@@ -17,6 +17,7 @@ The package lives in `packages/core`; its documentation is in four Diátaxis sec
 - [Port XState code](packages/core/docs/how-to/migrate-from-xstate.md): what changes when you move XState v5 code to this package.
 - [Give a machine Effect services](packages/core/docs/how-to/provide-services-to-a-machine.md): provide the services that actions and actors need.
 - [Persist and restore an actor](packages/core/docs/how-to/persist-and-restore-an-actor.md): save a snapshot through a Schema codec and restore it.
+- [Stop an actor and wait for cleanup](packages/core/docs/how-to/stop-an-actor.md): `yield* actor.stop` waits for cleanup; scope closure and supervised stop requests.
 - [Test delayed transitions](packages/core/docs/how-to/test-delayed-transitions.md): drive timers with the simulated clock.
 - [Prove that an agent machine settles](packages/core/docs/how-to/prove-an-agent-machine-settles.md): the compile-time proof, `proveSettlement`, `explore` and certificates in CI.
 
@@ -38,7 +39,7 @@ The package lives in `packages/core`; its documentation is in four Diátaxis sec
 
 ## Optional
 
-- [Effect v4 feature alignment](packages/core/docs/reference/effect-v4-feature-alignment.md): maintainer reference on Effect APIs, actor lifecycle gaps and the planned order of fixes.
+- [Effect v4 feature alignment](packages/core/docs/reference/effect-v4-feature-alignment.md): the maintainer audit that led to 0.5.0, kept as a historical baseline.
 - [Design decisions](packages/core/docs/decisions.md): the D and SD decisions that the conformance ledger cites.
 - [Graph folder and its known limits](packages/core/src/graph/README.md): the explorer's cost and the machine types the proofs accept.
 - [Testing guide](docs/testing.md): how to run the suite and which COV spec covers each source folder.
