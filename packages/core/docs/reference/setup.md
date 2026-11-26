@@ -418,13 +418,15 @@ does not guarantee settlement, so run `proveSettlement` too. The investigation r
 
 - **Observed: the proof cannot read the value of a named delay.** An `after` key names a delay,
   and the setup's `delays` type holds `number`, so `after: { slow: "done" }` counts as progress at
-  compile time whatever `slow` is. `proveSettlement` resolves the name, and refuses a name with no
-  implementation, an infinite delay and a function. An inline `Infinity` key is refused at
-  compile time.
-- **Observed: a spread into `states` with an explicit key compiles.** TypeScript 6.0.3 and tsgo
-  7.0.0-dev give 0 diagnostics on the form below, with `hidden` an agent state that has no
-  `onDone`. A config of only `{ ...wideStates }` is refused. To reproduce it, run
-  `node scripts/repro-wide-spread.mjs --tsgo <path>`.
+  compile time whatever `slow` is. `proveSettlement` resolves the name. A finite number or a
+  [`finiteDelay`](./finite-delay.md) wrapper counts as a progress delay. A name with no
+  implementation, an infinite delay and a plain function count as no guarantee. The proof then
+  refuses the state only when nothing else guarantees its exit: an agent invocation with an
+  `onDone` still does. An inline `Infinity` key is refused at compile time.
+- **Observed: a spread into `states` with an explicit key compiles.** The compiler accepts the
+  form below, with `hidden` an agent state that has no `onDone`. A config of only
+  `{ ...wideStates }` is refused. The investigation record holds the compiler versions, the
+  measurements and the command that reproduces it.
 
   ```text
   const wideStates: Readonly<Record<string, object>> = { hidden: { invoke: { src: "agent", input: 1 } } }
