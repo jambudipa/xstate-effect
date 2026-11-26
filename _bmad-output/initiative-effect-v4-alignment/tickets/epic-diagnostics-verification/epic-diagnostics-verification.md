@@ -7,6 +7,7 @@ sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-align
 companions: [_bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-alignment/architecture-effect-v4-alignment.md, _bmad-output/initiative-effect-v4-alignment/requirements.md]
 after: ["epic-services-data"]
 refined: true
+status: done
 risk: high
 ---
 
@@ -56,13 +57,18 @@ The package behavior and its checks meet the owned initiative requirements witho
 
 | Requirement | Outcome | Evidence and verification |
 | --- | --- | --- |
-| R41 | Pending | Pending |
-| R42 | Pending | Pending |
-| R43 | Pending | Pending |
-| R44 | Pending | Pending |
-| R45 | Pending | Pending |
-| R46 | Pending | Pending |
+| R41 | Applied | Both peers verified opt-in registry ownership, lifecycle counts, reported cleanup, mailbox depth, durations and timer samples. The matched benchmark recorded delivery and stop cost. [Verification](tickets/story-provide-measured-optional-diagnostics-plan.md#auto-run-result) |
+| R42 | Applied | Fixed metric attributes and bounded Debug fields passed on both peers. Optional observations excluded the sample event, context, agent and cleanup fields. [Verification](tickets/story-provide-measured-optional-diagnostics-plan.md#auto-run-result) |
+| R43 | Applied | The 100 seeded actor schedules run as individually named cases. Scoped latches and clocks cover interleavings. TD-1 also passed its 50 generated contexts. [Verification](tickets/story-verify-generated-lifecycle-and-graph-behavior-plan.md#auto-run-result) |
+| R44 | Retained | Graph cases and settlement fixtures verified the inert scope, timeout, projection, path order, computed hashes and proof outcomes. No concurrent traversal was added. [Verification](tickets/story-verify-generated-lifecycle-and-graph-behavior-plan.md#auto-run-result) |
+| R45 | Applied | The isolated Effect 4.0.0 CI job built source and passed default and enabled smoke cases locally. Both exact peers retained the public entry shape. [Verification](tickets/story-run-peer-floor-and-final-package-gates-plan.md#auto-run-result) |
+| R46 | Applied | Final package checks passed. Coverage passed 4,184 tests in 160 files, with 98.38% line coverage and 95.45% branch coverage. The affected upstream run passed 272 cases. [Verification](tickets/story-run-peer-floor-and-final-package-gates-plan.md#auto-run-result) |
 
 ## Notes
 
 - Decision: 2026-11-17 — Provide measured optional diagnostics is the tracer; graph and final gate stories follow because they verify the completed runtime.
+- Baseline evidence: 2026-11-18 — The development CI matrix exercised only the frozen 4.1.4 lockfile. Story 7.3 added the [isolated floor job](../../../../.github/workflows/ci.yml) and verified it with Effect 4.0.0.
+
+## Closure
+
+The independent review traced all six requirements. It confirmed the public system option, benchmark comparison and reproducible seeded schedules. Both exact peers passed the final compiled probes. The package gate, coverage and final conformance checks passed.

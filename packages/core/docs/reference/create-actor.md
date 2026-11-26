@@ -1,7 +1,7 @@
 ---
 title: createActor and the actor
 doc-type: reference
-sources: [packages/core/src/Actor.ts, packages/core/src/Types.ts]
+sources: [packages/core/src/Actor.ts, packages/core/src/Types.ts, packages/core/src/internal/diagnostics.ts]
 ---
 
 # createActor and the actor
@@ -22,6 +22,7 @@ All names on this page come from `@jambudipa/xstate-effect`.
 |---|---|---|
 | [`createActor`](#createactor) | `MakeActor` | Creates an actor from any actor logic. The actor is not started. |
 | `makeActor`, `Actor.make`, `Actor.createActor` | `MakeActor` | The same function as `createActor`. |
+| `Actor.makeStopRequest` | `typeof makeStopRequest` | The same function as [`makeStopRequest`](./actors/custom-logic.md#makestoprequest). |
 | [`isActor`](#isactor) | `(u: unknown) => u is Actor.Actor.Any` | Whether a value is an actor. |
 
 ### Options of `createActor`
@@ -39,6 +40,7 @@ All names on this page come from `@jambudipa/xstate-effect`.
 | [`clock`](#actoroptions) | `ActorSystem.Clock` | the Effect clock |
 | [`logger`](#actoroptions) | `(...args: ReadonlyArray<unknown>) => void` | Effect logging |
 | [`inspect`](#actoroptions) | `(event: InspectionEvent) => Effect.Effect<void>` | none |
+| [`diagnostics`](#optional-diagnostics) | `boolean` | `false` |
 | [`devTools`](#actoroptions) | `boolean \| DevToolsAdapter` | `false` |
 
 ### Members of the actor
@@ -50,7 +52,7 @@ All names on this page come from `@jambudipa/xstate-effect`.
 | [`send`](#send) | `(event) => Effect.Effect<void>` | after the event's macrostep commits | never |
 | [`getSnapshot`](#getsnapshot) | `Effect.Effect<TSnapshot>` | at once | never |
 | [`getPersistedSnapshot`](#getpersistedsnapshot) | `Effect.Effect<unknown, SerializationError>` | at once | `SerializationError` |
-| [`changes`](#changes) | `Stream.Stream<TSnapshot, unknown>` | ends when the actor is done or stopped | the actor's error |
+| [`changes`](#changes) | `Stream.Stream<TSnapshot, unknown>` | after cleanup when the actor is done or stopped | the actor's error |
 | [`snapshotStream`](#snapshotstream) | `SnapshotStream<TSnapshot, unknown>` | as `changes` | the actor's error |
 | [`subscribe`](#subscribe) | `(observer) => Effect.Effect<void, never, Scope>` | at once | never |
 | [`on`](#on) | `(type, handler) => Effect.Effect<void, never, Scope>` | at once | never |
@@ -174,7 +176,8 @@ optional, except `input` when `RequiredActorOptionsKeys<TLogic>` is `"input"`.
 | `clock` | `ActorSystem.Clock` | The clock that starts and clears the timers of delayed events: an object with `setTimeout` and `clearTimeout`, or a [`SimulatedClock`](./testing/simulated-clock.md). A root actor's system starts every delayed event of the system on it. Without one, timers run on the Effect clock. For an actor with a `parent`, it sets only the actor's `clock` member. |
 | `logger` | `(...args: ReadonlyArray<unknown>) => void` | The function that [`log`](./actions/log.md) actions call: `(label, value)` with a label, `(value)` without one. A root actor's system keeps it, so every child at any depth logs through it unless the child has its own. Without one, `log` actions go to Effect logging at their level. A logger that throws gives the actor status `error`. |
 | `inspect` | `(event: InspectionEvent) => Effect.Effect<void>` | An [inspection function](./inspection.md) for the system of a root actor. It is registered before every other one and stays registered while the actor's scope is open. An actor with a `parent` ignores it. |
-| `devTools` | `boolean \| DevToolsAdapter` | `true` calls `devToolsAdapter` of the [`/dev` entry point](./dev.md) with the actor in `start`; a function is called instead of it; `false` registers nothing. It runs once, after the actor publishes the snapshot it starts from and before it processes the events sent before `start`. It does not run for an actor that is done or errored before `start`, or whose logic's `start` fails. A failure or a defect of the adapter makes `start` die, and the actor then processes no event. A child does not inherit it. |
+| `diagnostics` | `boolean` | Enables [optional Effect diagnostics](#optional-diagnostics) for the root actor's system. Children inherit the system setting. |
+| `devTools` | `boolean \| DevToolsAdapter` | `true` calls [`devToolsAdapter`](./dev.md#devtoolsadapter). A function supplies a custom adapter. `false` skips registration. The adapter runs at most once during [`start`](#start). A child does not inherit the option. |
 
 `ActorOptionsArgs<TLogic>` is the options argument as a rest tuple: `[options?: ActorOptions<TLogic>]`
 when `RequiredActorOptionsKeys<TLogic>` is `never`, else `[options: ActorOptions<TLogic> & { readonly input: unknown }]`.
@@ -202,6 +205,32 @@ const program = Effect.gen(function* () {
 void Effect.runPromise(Effect.scoped(program))
 ```
 
+## Optional diagnostics
+
+Pass `{ diagnostics: true }` to `createActor` for a root actor. The root captures the current
+Effect metric registry at construction. Its actors and scheduler use that registry for all
+measurements. Cleanup messages use the current Effect logger. Diagnostics default to off for
+each root. A child always uses its parent's system setting.
+
+| Effect metric | Type | Sample point |
+|---|---|---|
+| `xstate.actor.lifecycle` | Counter | Counts each completed actor construction with `phase=created` and each terminal publication with `phase=terminated`. |
+| `xstate.actor.cleanup_failures` | Counter | Counts each actor lifetime close that reports a cleanup cause. An interruption-only cause adds no count. |
+| `xstate.actor.macrostep_duration` | Histogram | Records elapsed time in milliseconds when an event macrostep completes. The fixed attribute is `time_unit=milliseconds`. |
+| `xstate.actor.mailbox_depth` | Histogram | Samples the remaining queue depth just after an event leaves the mailbox. The sample is recorded when its macrostep completes. |
+| `xstate.system.pending_timers` | Histogram | Captures the logical depth at registration, rollback, or removal by cancel or fire. An overdue restored timer captures the current depth before direct delivery. The scheduler publishes the captured value after the operation. |
+
+Read the measurements with Effect's `Metric.snapshot` in the root registry or export them through that
+registry. Metric attributes are fixed. The optional signals exclude event and context
+payloads, agent data and cleanup details.
+
+Each counted close also produces an `xstate.diagnostics.cleanup` message at Debug level. The
+message contains the actor ID, session ID and number of reasons in that close's report.
+The summary omits inherited log annotations and spans.
+The existing cleanup error report still carries the full cause. A close can aggregate
+several reasons into one report. A parent close adds its own count when it reports a
+propagated child failure. Telemetry defects leave event delivery and cleanup intact.
+
 ## The actor
 
 `Actor.Actor<TSnapshot, TEvent, TEmitted>` is the object that `createActor` gives. An actor is
@@ -225,13 +254,18 @@ actor took the actor's `systemId` after its creation.
 - It runs in order: the logic's `start`, the initial actions, a first notification of the
   observers, then the events sent before `start`, one macrostep at a time in the actor's own
   fiber.
-- On an actor that started, stopped, is done or errored, `start` does nothing.
-- An actor whose snapshot has status `error` (its initial snapshot failed, or it was restored
-  so), or whose logic's `start` or initial actions fail, ends in status `error` with the
-  original value.
-- An actor whose snapshot has status `done` runs its initial actions, notifies its observers
-  once and ends: the logic's `start` does not run, later sends are dropped, and its parent
-  receives `xstate.done.actor.<id>`.
+- Concurrent external starts wait for the same startup. Later calls after startup or termination return at once.
+- An actor whose initial snapshot has status `error` ends with that error. A failure in the
+  logic's `start` or the initial actions ends the actor with the original value.
+- An initially done actor runs its initial actions. Its logic's `start` does not run.
+  When those actions succeed, the actor notifies its observers after cleanup.
+  Its parent receives `xstate.done.actor.<id>`.
+- For an active actor, the dev tools adapter runs after the initial snapshot publication and before
+  mailbox processing. If the adapter fails, `start` dies. The snapshot stays active, and pending
+  sends wait until stop or scope closure.
+- After an initial action failure, the adapter runs after terminal cleanup while the enclosing scope
+  stays open. Termination retains the original action error. The adapter can still make `start` die.
+  An initially done or errored actor skips the adapter. A failure in the logic's `start` also skips it.
 
 ```ts
 import { Effect } from "effect"
@@ -267,11 +301,18 @@ the stop finishes after the current macrostep.
 created with the `parent` option) it dies with `A non-root actor cannot be stopped directly.`,
 and the actor goes on. Its parent stops it.
 
-- The queued events are dropped. Later sends are dropped with a warning.
+- Stop drops queued events and releases their waiting sends after cleanup.
 - The snapshot after the stop: machine, promise, callback and observable logic give status
-  `stopped` (a machine stops its children and keeps none in `children`); transition logic gives
-  what its reducer returns for the stop event, and stays `active`.
-- A second `stop` does nothing. A not-started actor keeps its snapshot and never starts.
+  `stopped` (a machine stops its children and keeps none in `children`). Transition logic uses
+  what its reducer returns for the stop event, and its snapshot stays `active`.
+- When stop interrupts startup, [`startupCleanupOrder`](./actors/custom-logic.md#startup-cleanup-order)
+  controls the order of startup cleanup and actor resource finalizers.
+- Concurrent external stops wait for the same cleanup. A stop after cleanup returns at once.
+- A root actor's sequential finalizer can call its actor's `stop` directly and continue.
+- Create a [`makeStopRequest`](./actors/custom-logic.md#makestoprequest) under an independent
+  supervisor scope for a parallel finalizer. In the finalizer, await acceptance from
+  `request`. Await `completion` outside the actor's cleanup.
+- A not-started actor keeps its snapshot and never starts.
 - Closing the scope that owns the actor stops it too, but its logic does not take the stop
   event: a running, active actor ends with status `stopped`.
 
@@ -296,15 +337,17 @@ void Effect.runPromise(Effect.scoped(program))
 **Type:** `(event: TEvent) => Effect.Effect<void>`
 
 **Completes:** from outside, to a running actor: after the event's macrostep commits, or after
-the event is dropped, so `getSnapshot` right after it shows the result. From inside an actor's
-processing or callbacks, or to an actor that has not started: once the event is queued.
+the event is dropped. A send that triggers termination waits for cleanup. From inside an actor's
+processing or callbacks, or to an actor that has not started, it completes when the actor queues the event.
 
 **Fails with:** nothing.
 
 - The [inspection functions](./inspection.md) receive the event as `@xstate.event`, with no
   `sourceRef`, before the actor does.
-- Events sent before `start` are processed at `start`, in order.
-- A send to a stopped, done or errored actor drops the event and logs the warning
+- The actor processes events in mailbox order, including events sent before `start`.
+- Interrupting a sender releases its wait. An accepted event stays in the mailbox until the
+  actor processes it or stops.
+- A send after actor termination drops the event and logs the warning
   `Event "<type>" was sent to stopped actor "<id> (<sessionId>)". This actor has already reached its final state, and will not transition.`
 - A string in place of an event object (outside the type system) dies with
   `Only event objects may be sent to actors; use .send({ type: "<type>" }) instead`.
@@ -408,17 +451,24 @@ void Effect.runPromise(Effect.scoped(program))
 
 **Type:** `Stream.Stream<TSnapshot, unknown>`
 
-**Gives:** the snapshot the actor holds when the stream runs, then each snapshot the actor
-publishes: one per processed event. It works before `start`.
+**Gives:** the latest published snapshot when the stream runs, then each snapshot the actor
+publishes. It works before `start`.
 
-**Ends:** after the done snapshot when the actor is done. After the snapshot that the logic
-gives for the stop when the actor stops, once its children and finalizers have stopped. The
-stop of an actor that never started ends it with no new snapshot. A stream that runs after the
-actor ended gives the final snapshot, then ends.
+**Ends:** after the final snapshot and the actor's cleanup, including its children's cleanup.
+During cleanup, `getSnapshot` can already give the snapshot that the actor will publish at
+termination. After cleanup, a new stream gives the final snapshot once and ends.
 
-**Fails with:** the actor's error, the original value, when the actor errors. It never gives a
-snapshot with status `error`. A stream that runs after the error fails too.
+**Fails with:** the original actor error after cleanup. The stream never emits a snapshot
+with status `error`. A new stream fails with the same error after cleanup.
 
+- An initially done actor gives its initial snapshot immediately, even before `start`.
+  Each reader receives that snapshot once. The stream stays open until the actor finishes
+  cleanup. A reader can cancel or use `Stream.take` to complete its own read earlier.
+- When cleanup defects, the actor reports its full cleanup cause through the Effect logger.
+  The stream still completes or fails with the actor's original outcome.
+- If a finalizer needs the actor's state, read it with `getSnapshot`. If it needs emitted
+  events, collect those events outside the finalizer's cleanup dependency. A finalizer must
+  return before a stream that depends on that finalizer can end.
 - A running `changes` stream is an observer with an error listener. A root actor whose error
   reaches at least one such stream, and no `subscribe` observer, does not log the error.
 - The stream reads the actor when it runs, not when it is built. A stream forked with
@@ -509,8 +559,9 @@ void Effect.runPromise(Effect.scoped(program))
 - `observer` receives each snapshot that the actor publishes after the call, one per processed
   event, and nothing at subscription time.
 - An observer added before `start` receives the initial snapshot once, at `start`.
-- It never receives a snapshot with status `error` or `stopped`. At a stop, it receives the
-  active snapshot that a transition logic gives for the stop event.
+  The actor publishes a done snapshot to observers after cleanup.
+- It never receives a snapshot with status `error` or `stopped`. After stop cleanup, it
+  receives the active snapshot that a transition logic gives for the stop event.
 - An observer that throws, fails or dies is reported with `Effect.logError`, through the Effect
   logger, and keeps its subscription.
 - An observer has no error listener: an actor that errors while it is subscribed logs the error.
@@ -590,8 +641,9 @@ void Effect.runPromise(Effect.scoped(program))
 **Gives:** each event that the actor emits after the stream starts to run, after the macrostep
 that emits it commits.
 
-**Ends:** when the actor ends (it stops, is done or errors), after the last event it gives. A
-stream that runs after the actor ended ends at once.
+**Ends:** after it drains buffered events in publication order. Actor termination ends the
+stream. Owner closure can end it while child cleanup is pending. A reader that starts after
+the emissions stream ends completes at once without past events.
 
 **Fails with:** nothing. An actor that errors ends the stream.
 
@@ -731,13 +783,14 @@ export const describe = (value: unknown): string => (isActor(value) ? `actor ${v
 
 | Name | Description |
 |---|---|
-| `Actor` (value) | The class of every actor: `actor instanceof Actor` is `true` for each actor that `createActor` or a parent builds. `new Actor(...)` does not compile. Its static members are `make`, `createActor`, `isActor` and `ActorTypeId`, and the engine members `allocateChild`, `buildChild`, `restoreChild` and `createSpawnFunction`. |
+| `Actor` (value) | The class of every actor: `actor instanceof Actor` is `true` for each actor that `createActor` or a parent builds. `new Actor(...)` does not compile. Its static members are `make`, `createActor`, `makeStopRequest`, `isActor` and `ActorTypeId`, and the engine members `allocateChild`, `buildChild`, `restoreChild` and `createSpawnFunction`. |
 | `Actor.Actor<TSnapshot, TEvent, TEmitted>` | The actor type. Invariant in `TSnapshot` and `TEvent`, covariant in `TEmitted` (default `EventObject`). Also exported as `ActorType`. |
 | `Actor.Actor.SnapshotOf<T>`, `Actor.Actor.EventOf<T>`, `Actor.Actor.EmittedOf<T>` | The snapshot, event and emitted types of an actor type. |
 | `Actor.Actor.Any` | `Actor.Actor<Snapshot, EventObject>`. |
 | `AnyActor` | A structural type that every actor fits: the members of `AnyActorRef`, and `id`, `sessionId`, `getSnapshot`, `changes`, `start` and `stop`. Its snapshot type, `AnyActor.Snapshot`, is a `Snapshot` with optional `value`, `context` and `children`. |
 | `Readable<T>` | The result of [`select`](#select). |
 | `MakeActor` | The type of `createActor`, with the four signatures in [createActor](#createactor). |
+| `Actor.StopRequest` | The same type as the root `StopRequest`. See [Stop requests](./actors/custom-logic.md#makestoprequest). |
 | `ActorTypeId` | The unique symbol that marks an actor. |
 | `ProcessingStatus` | `"not-started" \| "running" \| "stopped"`: whether the actor has started, runs, or has ended. The `Types.ProcessingStatus` object holds the three values as `NotStarted`, `Running` and `Stopped`. No member of the actor gives it. |
 

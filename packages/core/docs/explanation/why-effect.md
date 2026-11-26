@@ -45,12 +45,11 @@ value as `toEffect`.
 
 ## Lifetimes are scopes
 
-Every actor, and every invocation inside it, runs in its own fiber with its own scope.
-`createActor` needs a `Scope` from its caller, and the actor's scope is nested in it. Stopping
-an actor interrupts its fiber and closes its scope, which runs its finalizers and stops its
-children. Leaving a state ends the invocations of that state the same way. Closing the caller's
-scope stops a root actor, so `Effect.scoped(program)` is enough to guarantee that nothing it
-started is still running afterwards.
+Every actor has its own scope and owns its startup and mailbox fibers. `createActor` nests a
+root actor's scope under the creator's scope. An interrupted caller can stop waiting for
+`start` while the actor continues startup. Stopping the actor ends its owned work and closes
+its scope, which runs the finalizers and stops its children. Leaving a state ends its
+invocations the same way. Closing the creator's scope stops its root actor.
 
 ```ts
 import { Console, Effect } from "effect"
@@ -106,12 +105,12 @@ where the type tracking stops.
 
 ## Failures and absence as values
 
-The package never throws synchronously. A failure inside user code (an action, a guard, an
-invoked Effect) does not escape from `send`; it sets the actor's status to `error`, keeps the
-original error on the snapshot, ends the actor's `changes` stream with that error and reaches
-the parent as an `xstate.error.actor.<id>` event, as XState reports it. The Effect APIs that can
-fail have typed errors in their signatures, such as `GuardError` for a guard that throws while
-`getNextSnapshot` evaluates it. [How failures surface](failure-model.md) covers the whole path.
+The package never throws synchronously. A failure in user code gives the actor status
+`error` and keeps the original error on the snapshot. After cleanup, `changes` fails with
+that error and the parent receives it as an `xstate.error.actor.<id>` event. The runtime
+reports a cleanup defect with its full Effect `Cause` and preserves the actor's outcome.
+Effect APIs can fail with typed errors, such as `GuardError` from `getNextSnapshot`.
+See [How failures surface](failure-model.md).
 
 Values that may be absent are `Option`s: `snapshot.output`, `snapshot.error` and the `output`
 of a done event. In XState these are `undefined` until they are set, and nothing in the type

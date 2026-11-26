@@ -67,3 +67,34 @@ jobs:
 
     - name: Check package contents
       run: npm pack --dry-run --ignore-scripts
+
+  effect-peer-floor:
+    name: Effect 4.0.0 source and runtime smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: packages/core
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js 24
+      uses: actions/setup-node@v4
+      with:
+        node-version: 24.x
+
+    - name: Verify the minimum Effect peer
+      run: |
+        set -euo pipefail
+        package_dir="$PWD"
+        floor_dir="$(mktemp -d "$RUNNER_TEMP/xstate-effect-peer-floor.XXXXXX")"
+        npm install --prefix "$floor_dir" --save-exact --ignore-scripts --no-package-lock --no-audit --no-fund \
+          effect@4.0.0 typescript@6.0.3 @types/node@24.19.1
+        cp -R src package.json tsconfig.json tsconfig.build.json "$floor_dir/"
+
+        cd "$floor_dir"
+        ./node_modules/.bin/tsc -p tsconfig.build.json
+        node --input-type=module < "$package_dir/scripts/probe-termination-peer-floor.mjs"

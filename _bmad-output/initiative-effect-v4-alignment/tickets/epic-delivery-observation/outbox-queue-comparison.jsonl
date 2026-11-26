@@ -1,0 +1,32 @@
+{"variant":"array","runtimeRevision":"ac8752413f1b8f0965c90d4680d1ad49242231e0","sourceProvenance":"baseline-checkout","outboxSourceSha256":"2321695c56e9d07142232b9ba440deb41edf8c01bcea77aa021453cb779ade6f","node":"24.18.0","platform":"darwin","arch":"arm64","cpu":"Apple M1 Ultra","repetitions":5,"sizes":[250,1000,4000],"treeSizes":[16,64,256],"stopControl":false,"emissionsOnly":true,"waitersOnly":false,"effect":"4.1.4"}
+{"variant":"array","run":0,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":1.0145419999998921,"drainMs":10.092833000000155,"retainedBytes":99920}
+{"variant":"array","run":0,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":3.0305000000000746,"drainMs":20.244207999999844,"retainedBytes":368520}
+{"variant":"array","run":0,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":28.09220900000014,"drainMs":73.42008299999998,"retainedBytes":1306168}
+{"variant":"array","run":1,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":0.2710420000000795,"drainMs":4.3900000000001,"retainedBytes":80032}
+{"variant":"array","run":1,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":1.9773749999999382,"drainMs":13.566125000000056,"retainedBytes":331096}
+{"variant":"array","run":1,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":33.74254199999996,"drainMs":58.19979199999989,"retainedBytes":1487376}
+{"variant":"array","run":2,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":0.2731250000001637,"drainMs":3.8881249999999454,"retainedBytes":-419544}
+{"variant":"array","run":2,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":2.01820900000007,"drainMs":13.358167000000094,"retainedBytes":363032}
+{"variant":"array","run":2,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":24.360084000000143,"drainMs":53.32708300000013,"retainedBytes":1370968}
+{"variant":"array","run":3,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":0.19687500000009095,"drainMs":2.7781660000000556,"retainedBytes":81872}
+{"variant":"array","run":3,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":1.5067920000001322,"drainMs":11.39104199999997,"retainedBytes":331496}
+{"variant":"array","run":3,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":23.211291999999958,"drainMs":51.24629200000004,"retainedBytes":1327280}
+{"variant":"array","run":4,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":0.18449999999984357,"drainMs":2.9358749999998963,"retainedBytes":82288}
+{"variant":"array","run":4,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":1.4722919999999249,"drainMs":12.205834000000095,"retainedBytes":337184}
+{"variant":"array","run":4,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":22.465875000000096,"drainMs":49.5663340000001,"retainedBytes":1327288}
+{"variant":"mutable-list","runtimeRevision":"bfa0d296702364b6a321dce60ca0fe56e08bf9e3","candidateBaseRevision":"ac8752413f1b8f0965c90d4680d1ad49242231e0","sourceProvenance":"isolated-candidate","outboxSourceSha256":"88a1317dd30dc260a876ad512a4c9229be3551059fcd8f239e0f340474916b92","node":"24.18.0","platform":"darwin","arch":"arm64","cpu":"Apple M1 Ultra","repetitions":5,"sizes":[250,1000,4000],"treeSizes":[16,64,256],"stopControl":false,"emissionsOnly":true,"waitersOnly":false,"effect":"4.1.4"}
+{"variant":"mutable-list","run":0,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":0.9772500000000264,"drainMs":11.106417000000079,"retainedBytes":94632}
+{"variant":"mutable-list","run":0,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":1.8239999999999554,"drainMs":19.829333999999903,"retainedBytes":351688}
+{"variant":"mutable-list","run":0,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":3.302583000000027,"drainMs":56.81887500000005,"retainedBytes":1294888}
+{"variant":"mutable-list","run":1,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":0.20687500000008185,"drainMs":3.4034580000000005,"retainedBytes":93104}
+{"variant":"mutable-list","run":1,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":0.6472499999999854,"drainMs":12.896499999999946,"retainedBytes":329448}
+{"variant":"mutable-list","run":1,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":2.3218749999999773,"drainMs":57.18808400000012,"retainedBytes":1494552}
+{"variant":"mutable-list","run":2,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":0.1711249999998472,"drainMs":3.7897080000000187,"retainedBytes":121072}
+{"variant":"mutable-list","run":2,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":0.7440409999999247,"drainMs":13.820292000000109,"retainedBytes":193784}
+{"variant":"mutable-list","run":2,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":1.3076659999999265,"drainMs":46.313707999999906,"retainedBytes":1428152}
+{"variant":"mutable-list","run":3,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":0.15137499999991633,"drainMs":3.213459000000057,"retainedBytes":81712}
+{"variant":"mutable-list","run":3,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":0.30320800000004056,"drainMs":11.392000000000053,"retainedBytes":330040}
+{"variant":"mutable-list","run":3,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":1.1732079999999314,"drainMs":49.43399999999997,"retainedBytes":1314720}
+{"variant":"mutable-list","run":4,"scenario":"callback-outbox","size":250,"buffered":249,"issueMs":0.09841700000015408,"drainMs":2.9458750000001146,"retainedBytes":82256}
+{"variant":"mutable-list","run":4,"scenario":"callback-outbox","size":1000,"buffered":999,"issueMs":0.30337500000018736,"drainMs":12.622749999999996,"retainedBytes":329576}
+{"variant":"mutable-list","run":4,"scenario":"callback-outbox","size":4000,"buffered":3999,"issueMs":1.0995839999998225,"drainMs":47.57012499999996,"retainedBytes":1314728}

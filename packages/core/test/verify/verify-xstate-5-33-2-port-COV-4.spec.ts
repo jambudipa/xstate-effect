@@ -13,9 +13,11 @@
  * sure to fire only a wrapper it recorded, never a copy of one.
  */
 import { assert, describe, it, vi } from "@effect/vitest"
-import { Cause, Deferred, Duration, Effect, Exit, Logger, Option, Scope } from "effect"
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Logger, Metric, Option, Scope } from "effect"
 import { makeActorSystem } from "../../src/ActorSystem.js"
-import { DrainKey, hasDrain, hasSettle, SettleKey } from "../../src/internal/delivery.js"
+import { ActorLifetimeKey, CapturedClosingActors, ClosingActors, OwnerCloseSupervisor } from "../../src/internal/actorOwnership.js"
+import { canRegister, DrainKey, hasDrain, hasSettle, RegistrationAllowedKey, SettleKey } from "../../src/internal/delivery.js"
+import * as Diagnostics from "../../src/internal/diagnostics.js"
 import * as Outbox from "../../src/internal/outbox.js"
 import type { ActorLogic, AnyActorLogic, AnyLogicSlot } from "../../src/ActorLogic.js"
 import { raise } from "../../src/actions/raise.js"
@@ -179,77 +181,108 @@ describe("COV-4 shared private helpers (src/internal)", () => {
     })
   )
 
-  it.effect("[COV-4] outbox: the close interrupts a nested delivery that still waits, and drops every later post", () =>
+  it.effect("[COV-4] outbox: independent close interrupts both deliveries and drops queued and late posts", () =>
     Effect.gen(function* () {
       const order: Array<string> = []
-      const scope = yield* Scope.make()
+      const outerCleanupStarted = yield* Deferred.make<void>()
+      const releaseOuterCleanup = yield* Deferred.make<void>()
+      const innerCleanupStarted = yield* Deferred.make<void>()
+      const releaseInnerCleanup = yield* Deferred.make<void>()
+      const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
       const outbox = yield* Outbox.make.pipe(Scope.provide(scope))
 
       outbox.post(
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          order.push("outer start")
           outbox.post(
-            Effect.never.pipe(
-              Effect.onInterrupt(() =>
-                Effect.sync(() => {
-                  order.push("inner interrupted")
-                })
-              )
+            Effect.gen(function* () {
+              order.push("inner start")
+              return yield* Effect.never
+            }).pipe(
+              Effect.onInterrupt(() => Effect.gen(function* () {
+                yield* Deferred.succeed(innerCleanupStarted, undefined)
+                yield* Deferred.await(releaseInnerCleanup)
+                order.push("inner interrupted")
+              }))
             )
           )
-          order.push("outer end")
-        })
+          return yield* Effect.never
+        }).pipe(
+          Effect.onInterrupt(() => Effect.gen(function* () {
+            yield* Deferred.succeed(outerCleanupStarted, undefined)
+            yield* Deferred.await(releaseOuterCleanup)
+            order.push("outer interrupted")
+          }))
+        )
       )
-      assert.deepStrictEqual(order, ["outer end"])
+      outbox.post(Effect.sync(() => { order.push("queued") }))
+      const beforeClose = [...order]
 
-      yield* Scope.close(scope, Exit.void)
-      assert.deepStrictEqual(order, ["outer end", "inner interrupted"])
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
+      yield* Deferred.await(outerCleanupStarted)
+      const pendingDuringOuterCleanup = closing.pollUnsafe() === undefined
+      outbox.post(Effect.sync(() => { order.push("posted during close") }))
+      yield* Deferred.succeed(releaseOuterCleanup, undefined)
 
-      outbox.post(
-        Effect.sync(() => {
-          order.push("after close")
-        })
-      )
+      yield* Deferred.await(innerCleanupStarted)
+      const pendingDuringInnerCleanup = closing.pollUnsafe() === undefined
+      yield* Deferred.succeed(releaseInnerCleanup, undefined)
+      yield* Fiber.join(closing)
+      order.push("close completed")
+
+      outbox.post(Effect.sync(() => { order.push("posted after close") }))
       yield* settle
-      assert.deepStrictEqual(order, ["outer end", "inner interrupted"])
+      assert.deepStrictEqual(beforeClose, ["outer start", "inner start"])
+      assert.isTrue(pendingDuringOuterCleanup)
+      assert.isTrue(pendingDuringInnerCleanup)
+      assert.deepStrictEqual(order, ["outer start", "inner start", "outer interrupted", "inner interrupted", "close completed"])
     })
   )
 
-  it.effect("[COV-4] outbox: deliveries posted from outside run one at a time in post order, and one that dies is reported and the next runs", () =>
+  it.effect("[COV-4] outbox: the first prefix runs inline, a held burst drains in order, and nested defects are isolated", () =>
     Effect.gen(function* () {
-      const order: Array<string> = []
+      const order: Array<string | number> = []
       const entries: Array<Entry> = []
-      const gate = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const drained = yield* Deferred.make<void>()
+      const burst = Array.from({ length: 128 }, (_, index) => index)
       yield* withLogger(
         entries,
         Effect.gen(function* () {
-          const scope = yield* Scope.make()
+          const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
           const outbox = yield* Outbox.make.pipe(Scope.provide(scope))
           outbox.post(
             Effect.gen(function* () {
               order.push("first start")
-              yield* Deferred.await(gate)
+              yield* Deferred.await(release)
+              outbox.post(
+                Effect.gen(function* () {
+                  order.push("nested start")
+                  return yield* Effect.die("nested delivery")
+                })
+              )
               order.push("first end")
             })
           )
-          outbox.post(Effect.die("dead delivery"))
-          outbox.post(
-            Effect.sync(() => {
-              order.push("last")
-            })
-          )
-          // The first delivery waits, so the others wait behind it
           assert.deepStrictEqual(order, ["first start"])
 
-          yield* Deferred.succeed(gate, undefined)
-          yield* settle
+          outbox.post(Effect.die("queued delivery"))
+          for (const value of burst) {
+            outbox.post(Effect.sync(() => { order.push(value) }))
+          }
+          outbox.post(Effect.asVoid(Deferred.succeed(drained, undefined)))
+          assert.deepStrictEqual(order, ["first start"])
+
+          yield* Deferred.succeed(release, undefined)
+          yield* Deferred.await(drained)
           yield* Scope.close(scope, Exit.void)
         })
       )
 
-      assert.deepStrictEqual(order, ["first start", "first end", "last"])
+      assert.deepStrictEqual(order, ["first start", "nested start", "first end", ...burst])
       assert.deepStrictEqual(
         entries.map((entry) => [entry.logLevel, entry.message]),
-        [["Error", ["dead delivery"]]]
+        [["Error", ["nested delivery"]], ["Error", ["queued delivery"]]]
       )
     })
   )
@@ -290,6 +323,13 @@ describe("COV-4 shared private helpers (src/internal)", () => {
     })
   )
 
+  it("[COV-4] registration guard allows ordinary references and honors a runtime revocation", () => {
+    assert.isTrue(canRegister({}))
+    assert.isTrue(canRegister({ [RegistrationAllowedKey]: () => true }))
+    assert.isFalse(canRegister({ [RegistrationAllowedKey]: () => false }))
+    assert.isTrue(canRegister({ [RegistrationAllowedKey]: "not a guard" }))
+  })
+
   it.effect("[COV-4] delivery guards: an actor keeps a drain that gives its processed count, a system keeps a settle; other objects keep neither", () =>
     Effect.gen(function* () {
       const actor = yield* createActor(
@@ -327,10 +367,88 @@ const secondCopy = Effect.promise(() => {
     import("../../src/actors/fromAgent.js"),
     import("../../src/internal/actionDelay.js"),
     import("../../src/internal/stopTarget.js"),
-  ]).then(([root, settlement, agents, actionDelay, stopTarget]) => ({ root, settlement, agents, actionDelay, stopTarget }))
+    import("../../src/internal/actorOwnership.js"),
+    import("../../src/internal/diagnostics.js"),
+  ]).then(([root, settlement, agents, actionDelay, stopTarget, actorOwnership, diagnostics]) =>
+    ({ root, settlement, agents, actionDelay, stopTarget, actorOwnership, diagnostics }))
 })
 
 describe("COV-4 two copies of the library in one program", () => {
+  it.effect("[COV-4] a closed child from another copy cannot register after inspection", () =>
+    Effect.forEach(["startup-first", "resource-first"] as const, (policy) => Effect.gen(function* () {
+      const copy = yield* secondCopy
+      const parentOwner = yield* Scope.make()
+      const childOwner = yield* Scope.make()
+      const observers = yield* Scope.make()
+      const inspectionEntered = yield* Deferred.make<void>()
+      const inspectionRelease = yield* Deferred.make<void>()
+      const snapshotEntered = yield* Deferred.make<void>()
+      const snapshotRelease = yield* Deferred.make<void>()
+      const key = "cross-copy-closed-child"
+      const parent = yield* Scope.provide(createActor(createMachine({
+        initial: "ready",
+        states: { ready: {} },
+      }), {
+        inspect: (event) => event.type === "@xstate.actor" && event.actorRef.id === "foreign-child"
+          ? Effect.andThen(Deferred.succeed(inspectionEntered, undefined), Deferred.await(inspectionRelease))
+          : Effect.void,
+      }), parentOwner)
+      const logic = copy.root.makeActorLogic({
+        startupCleanupOrder: policy,
+        getInitialSnapshot: () => Effect.andThen(
+          Deferred.succeed(snapshotEntered, undefined),
+          Effect.andThen(Deferred.await(snapshotRelease), Effect.succeed(copy.root.active()))
+        ),
+        transition: (snapshot) => Effect.succeed(snapshot),
+        getPersistedSnapshot: (snapshot) => Effect.succeed(snapshot),
+      })
+      const creating = yield* Effect.forkIn(Scope.provide(copy.root.createActor(logic, {
+        parent,
+        id: "foreign-child",
+        systemId: key,
+      }), childOwner), observers, { startImmediately: true })
+
+      yield* Deferred.await(inspectionEntered)
+      yield* Scope.close(childOwner, Exit.void)
+      const afterClose = yield* parent.system.get(key)
+      yield* Deferred.succeed(inspectionRelease, undefined)
+      yield* Deferred.await(snapshotEntered)
+      const whileSnapshotHeld = yield* parent.system.get(key)
+      yield* Deferred.succeed(snapshotRelease, undefined)
+      yield* Fiber.join(creating)
+      const afterCreation = yield* parent.system.get(key)
+      yield* Scope.close(parentOwner, Exit.void)
+      yield* Scope.close(observers, Exit.void)
+
+      assert.isTrue(Option.isNone(afterClose), policy)
+      assert.isTrue(Option.isNone(whileSnapshotHeld), policy)
+      assert.isTrue(Option.isNone(afterCreation), policy)
+    }), { discard: true }))
+
+  it.effect("[COV-4] actor ownership context is shared between copies without enumerable state", () =>
+    Effect.gen(function* () {
+      const copy = yield* secondCopy
+      const owner = yield* Scope.make()
+      const actor = yield* Scope.provide(createActor(createMachine({ initial: "ready", states: { ready: {} } })), owner)
+      const descriptor = Object.getOwnPropertyDescriptor(actor, copy.actorOwnership.ActorLifetimeKey)
+      const closing = yield* Effect.provideService(ClosingActors, copy.actorOwnership.ClosingActors, [actor])
+      const captured = yield* Effect.provideService(copy.actorOwnership.CapturedClosingActors, CapturedClosingActors, [actor])
+      const marker = { scope: owner, fiber: 17 }
+      const supervisor = yield* Effect.provideService(OwnerCloseSupervisor,
+        copy.actorOwnership.OwnerCloseSupervisor, Option.some(marker))
+
+      assert.strictEqual(copy.actorOwnership.ActorLifetimeKey, ActorLifetimeKey)
+      assert.isDefined(descriptor?.value)
+      assert.strictEqual(descriptor?.enumerable, false)
+      assert.strictEqual(descriptor?.writable, false)
+      assert.strictEqual(descriptor?.configurable, false)
+      assert.strictEqual(closing[0], actor)
+      assert.strictEqual(captured[0], actor)
+      assert.isTrue(Option.contains(supervisor, marker))
+      yield* Scope.close(owner, Exit.void)
+    })
+  )
+
   it.effect("[COV-4] a stop target and an action delay written by one copy read in the other", () =>
     Effect.gen(function* () {
       const copy = yield* secondCopy
@@ -434,4 +552,67 @@ describe("COV-4 the finiteDelay registry clamps a result and counts only a recor
       assert.isFalse(isFiniteDelay(delay), String(delay))
     }
   })
+})
+
+describe("COV-4 optional diagnostics helpers", () => {
+  it.effect("[COV-4] a matching package copy reads the immutable system setting", () =>
+    Effect.gen(function* () {
+      const enabled = yield* makeActorSystem({ diagnostics: true })
+      const disabled = yield* makeActorSystem()
+      const { diagnostics } = yield* secondCopy
+      const marker = Symbol.for("@jambudipa/xstate-effect/diagnostics")
+
+      const captured = Option.getOrThrow(diagnostics.forSystem(enabled))
+      assert.strictEqual(Context.get(captured, Metric.MetricRegistry), yield* Metric.MetricRegistry)
+      assert.isTrue(Option.isNone(diagnostics.forSystem(disabled)))
+      assert.deepStrictEqual(Object.getOwnPropertyDescriptor(enabled, marker), {
+        value: captured,
+        enumerable: false,
+        writable: false,
+        configurable: false,
+      })
+      assert.isTrue(Option.isNone(diagnostics.forSystem({ ...enabled })))
+    })
+  )
+
+  it.effect("[COV-4] a defective timing sample preserves one execution and the macrostep's own failure", () =>
+    Effect.forEach([1, 2], (failOnRead) => {
+      const metricClockDefect = new Error("timing clock defect")
+      let reads = 0
+      let runs = 0
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => 0,
+        currentTimeMillis: Effect.succeed(0),
+        currentTimeNanosUnsafe: () => 0n,
+        currentTimeNanos: Effect.succeed(0n),
+        monotonicTimeNanosUnsafe: () => {
+          reads++
+          if (reads === failOnRead) throw metricClockDefect
+          return 0n
+        },
+        monotonicTimeNanos: Effect.succeed(0n),
+        sleep: () => Effect.void,
+      }
+      const work = Effect.sync(() => ++runs)
+
+      return Effect.gen(function* () {
+        const context = yield* Diagnostics.capture
+        assert.strictEqual(yield* Diagnostics.macrostep(context, 4, work), 1)
+        assert.strictEqual(reads, 2)
+        assert.strictEqual(runs, 1)
+        const metrics = yield* Metric.snapshot
+        assert.deepStrictEqual(metrics.map((metric) => metric.id), ["xstate.actor.mailbox_depth"])
+
+        reads = 0
+        const failure = Effect.andThen(work, Effect.fail("original macrostep failure"))
+        const exit = yield* Effect.exit(Diagnostics.macrostep(context, 0, failure))
+        assert.deepStrictEqual(exit, Exit.fail("original macrostep failure"))
+        assert.strictEqual(reads, 1, "a failed operation takes no end timestamp")
+        assert.strictEqual(runs, 2)
+        assert.deepStrictEqual(yield* Metric.snapshot, metrics)
+      }).pipe(Effect.provide(Context.make(Clock.Clock, clock).pipe(
+        Context.add(Metric.MetricRegistry, new Map())
+      )))
+    }, { discard: true })
+  )
 })

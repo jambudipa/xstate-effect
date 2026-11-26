@@ -7,7 +7,7 @@ paradigm: scoped actor model
 scope: Published core actor lifecycles, delivery, adapters, services and verification
 status: final
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-11-20
 binds: [R1-R48]
 sources: [_bmad-output/initiative-effect-v4-alignment/initiative-effect-v4-alignment.md, packages/core/docs/reference/effect-v4-feature-alignment.md, packages/core/docs/explanation/differences-from-xstate.md, packages/core/package.json]
 ---
@@ -41,12 +41,16 @@ flowchart TD
 - **Binds:** actor startup, stop, send, restore and child starts.
 - **Prevents:** a running actor without a mailbox or startup waiters stranded by owner closure.
 - **Rule:** One actor-owned startup operation shares one outcome. Protect claim, installation and cleanup registration; keep user startup and caller waits interruptible. If stop or owner closure claims termination before handoff, cancel startup, release its waiters and prevent later registration, update or mailbox installation. If handoff wins, termination stops the installed worker. Preserve the external startup barrier, pre-start messages and non-waiting re-entrant actor-processing path.
+- **Scheduler decision:** Each actor uses its own Effect scheduler for startup and mailbox event processing. Its execution mode matches the scheduler present at actor creation. This keeps synchronous runtimes free from asynchronous scheduler timers while allowing actor work to outlive a creator or caller scheduler that stops accepting tasks. Internal installation and recovery retain the actor's mode with independent scheduler instances. A custom scheduler supplied at creation or start does not control those fibers. Initial snapshot creation still runs in the creator context, and an explicit stop transition can run in the stopping context. Capture application services from creation for later actor work. The actor system's clock still controls delayed events.
 
 ### AD-3 — Termination signals [ADOPTED]
 
 - **Binds:** actor stop, completion, error, scope closure and child stop.
 - **Prevents:** cleanup defects stranding readers, sends or parents, or replacing the original actor error.
 - **Rule:** Claim termination once. Complete cleanup before terminal publication and waiter release, including when cleanup defects. Report the full cleanup cause through the existing Effect error-reporting boundary even when optional diagnostics are disabled. Isolate reporter defects so they cannot prevent signals. Streams and parent notification observe the same terminal outcome. External stop waits for cleanup and termination; finalizer re-entry must not await itself.
+- **Initial done snapshot:** A reader of `changes` can see an actor's initial done snapshot before cleanup, even before startup. Only actor-driven completion of that stream waits for cleanup. The owner selected this timing on 20 November 2026 in the [handover](../handover.md).
+- **Stream waits in finalizers:** A finalizer must return independently of stream termination when that termination waits for the finalizer. Read the needed snapshot directly, or collect the needed events outside that cleanup dependency. Keep the same cleanup barrier for external readers.
+- **Stop waits in finalizers:** The runtime recognizes a tracked cleanup fiber, including a child cleanup that its parent waits for. A parallel application scope can run finalizers in separate fibers. Use a supervised `makeStopRequest` in a finalizer that cannot join stop safely. Await request acceptance only.
 
 ### AD-4 — Macrostep and child order [ADOPTED]
 
@@ -82,13 +86,41 @@ flowchart TD
 
 - **Binds:** logging, inspection, metrics, queue pressure and latency.
 - **Prevents:** changed execution semantics, high-cardinality metrics and payload disclosure by default.
-- **Rule:** Preserve XState inspection. Make Effect diagnostics optional and behavior-preserving. Use low-cardinality metric labels and omit event, context and agent payloads by default. Optional diagnostics must not add a required Effect service or change behavior when disabled. One diagnostics story chooses the shared activation boundary before optional instrumentation is added; record any proposed public contract change first. Measure queue pressure and stop latency before choosing performance changes.
+- **Rule:** Preserve XState inspection. Make Effect diagnostics optional and behavior-preserving. Use low-cardinality metric labels and omit event, context and agent payloads by default. Optional diagnostics must not add a required Effect service or change behavior when disabled. A root opts in through its actor options and captures the metric registry for its own system. Children use that system setting. Record any proposed public contract change first. Measure queue pressure and stop latency before choosing performance changes.
 
 ### AD-10 — Verification [ADOPTED]
 
 - **Binds:** implementation and epic closure.
 - **Prevents:** a focused test standing in for the full compatibility and settlement gates.
 - **Rule:** Put regressions in the existing coverage spec for each changed source folder. Control interleavings with clocks and latches. Run relevant XState conformance checks, isolated peer-floor checks, `pnpm check` and `pnpm test:coverage` before completion.
+
+### AD-11 — Opt-in startup cleanup order [ADOPTED]
+
+- **Binds:** custom actor logic and actor startup termination.
+- **Reason:** A startup interruption finalizer can depend on an actor-scope resource finalizer. Effect does not reveal whether an external release will arrive, so the actor cannot infer when to change the order safely.
+- **Rule:** Custom logic selects `startupCleanupOrder: "resource-first"` when actor resources must release before startup interruption cleanup finishes. The default runs startup interruption cleanup, the stop transition and resource finalizers in that order. External waiters wait for both cleanup paths. The policy applies to direct, spawned and invoked actors.
+- **Transition boundary:** An opted-in stop transition must tolerate its actor resources closing while it runs. This allows resource cleanup to unblock startup cleanup that the transition awaits. The actor still completes any earlier macrostep before the stop transition.
+- **Self-interruption boundary:** A self-interruption handler that waits for resource cleanup must close a closeable child resource scope before it waits. The provided actor scope is not itself publicly closeable. The actor cannot observe the dependency through the supported Effect API while the handler is pending.
+- **Source:** The user directed, "Full fidelity. do whatever is best for the cleanest architecture," after the cleanup trade-off was presented. This is an additive public API change; the startup plan records the tests and remaining limitation.
+
+### AD-12 — Opt-in owner close request [ADOPTED]
+
+- **Binds:** custom startup that must request closure of its actor's owner scope.
+- **Rule:** `makeOwnerCloseRequest` creates a worker in an explicitly owned supervisor scope. Startup can request the close without joining it. The acknowledgement confirms acceptance; the worker's completion reports its own close attempt and says whether it claimed the owner. An independently winning close retains its own outcome. Existing unmarked closes keep their behavior.
+- **Ownership boundary:** If the supervisor is the owner or its descendant, every scope between them must use sequential closure. The constructor rejects a parallel path with `Errors.OwnerCloseSupervisorError`. Effect 4.0.0 can otherwise make the close worker wait for itself. A parallel owner can use its parent or another independently owned supervisor. The application must not add a separate cycle in which owner cleanup waits for that supervisor to close.
+- **Scheduler boundary:** The worker uses an independent Effect scheduler with the supervisor creator's execution mode. It preserves application services captured by scope finalizers and remains owned when its creator's scheduler stops.
+- **Actor context boundary:** A worker keeps inherited actor identities only when that actor's lifetime contains its supervisor. Updated copies share that lifetime through a non-enumerable registered symbol. A worker identifies its own fiber and supervisor to the actor, so an independent fork cannot claim that ownership. An older marker-bearing copy needs a caller-supplied actor and lifetime witness when its closing identity is present. The constructor rejects missing, duplicate and conflicting witnesses. Unknown processing-only identities keep the earlier behavior unless a witness identifies their scope.
+- **Mixed-version limit:** An older actor cannot read the worker's new fiber and supervisor identity. If that actor owns a worker created before an overlapping stop, the resource-first close can still wait for itself. Adding an inherited closing marker would let an independent fork return early; the startup plan records both probes. The witness must name the actual actor lifetime; a false witness can change the result or cause a cycle.
+- **Source:** The user chose, "Add an explicit close marker; callers opt in." The startup plan records the peer tests, the parallel-scope trade-off and the remaining unmarked race.
+
+### AD-13 — Opt-in actor stop request [ADOPTED]
+
+- **Binds:** actor finalizers that must request their actor's stop without waiting for their own cleanup.
+- **Rule:** `makeStopRequest` starts one worker in the caller's supervisor scope. Its request reports acceptance or unavailability. Its completion reports the worker's actual exit after its children finish; it does not report a competing stop's outcome. A cyclic finalizer may await acceptance but must not await completion. Unmarked `actor.stop` retains its existing behavior.
+- **Ownership boundary:** The supervisor must outlive the cyclic finalizer and must not wait for that finalizer while closing. Reject a supervisor within the actor's own enclosing scope. Reject an actor whose scope cannot be inspected because it comes from another package copy. An application must also avoid dependencies that the scope ancestry does not reveal.
+- **Context boundary:** The worker uses its own scheduler in the creator's execution mode. It clears private actor-processing and closing markers so an independent request cannot inherit a false re-entry classification. It retains application services. The worker remains owned by the supervisor.
+- **Compatibility:** The separate `StopRequestSupervisorError` reports construction failures and does not extend `XStateError`. Existing cleanup, actor stop, owner-close request and error union contracts remain unchanged.
+- **Source:** The owner chose, "Add an opt-in stop request; change cyclic callers." The startup plan records the unresolved unmarked race and the required peer and lifecycle checks.
 
 ## Consistency Conventions
 
@@ -124,8 +156,12 @@ The deliverable is an ESM library package. The manifest declares Node 20 or newe
 
 The detailed requirements in the initiative remain binding, including deadline races, native boundaries, persistence and settlement behavior.
 
-## Deferred
+## Delivery decisions
 
-- The mailbox handle and callback fiber collection remain implementation decisions until their required experiments prove equivalent semantics.
+The [scoped fiber evaluation](../tickets/epic-delivery-observation/scoped-fiber-evaluation.md) keeps the explicit mailbox handoff and foreign callback runner. The handle prototype stranded child startup callers. The set prototype changed interruption before registration.
+
+The [mailbox measurements](../tickets/epic-delivery-observation/tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#implementation-notes) support an actor-local map for send acknowledgements. The [outbox measurements](../tickets/epic-delivery-observation/tickets/story-evaluate-the-callback-outbox-plan.md#implementation-notes) support a mutable FIFO for waiting callbacks. The supported owner-close path uses the existing supervised request.
+
+## Deferred
 - Admission control, timer ownership changes and graph concurrency remain deferred until the relevant measurements or race tests justify them.
 - Application deployment and external integration design remain with the application that owns those resources.

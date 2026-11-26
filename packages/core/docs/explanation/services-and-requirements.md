@@ -30,6 +30,11 @@ the logic's start, the initial entry actions, every macrostep, the stop, and eve
 invokes or spawns, at any depth. `start`, `send` and `getSnapshot` need no services of their
 own; their type is `Effect<void>` or `Effect<Snapshot>` with no requirements.
 
+The actor supplies its own lifetime scope to the startup hook and uses the application services
+it captured at creation. The startup fiber can still use those services if the caller waiting
+for `start` is interrupted. The scope that owns the actor controls when its resources close.
+See [Actor lifetimes and scopes](actor-lifetimes-and-scopes.md).
+
 The design follows from how actors run. A started actor processes events in its own fiber, and
 events reach it from anywhere: an HTTP handler, a timer, another actor's `sendTo`. If an action
 read its services from whoever sent the event, every sender would have to provide every service

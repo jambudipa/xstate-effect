@@ -5,13 +5,9 @@ doc-type: reference
 
 # Effect v4 feature alignment
 
-> **TL;DR:** Keep the scoped actor tree and the ordered mailbox. Fix the startup handoff and the
-> termination signals first (P1). Then end emissions with `PubSub.end` and check timer ownership
-> (P2). Do not start all children in parallel: that changes observable XState behaviour.
-
-Keep the scoped actor tree and the ordered mailbox. Fix the startup and termination gaps
-before changing how the port spawns actors. The port already runs sibling actor work
-concurrently. Starting all children in parallel would change observable XState behaviour.
+> **TL;DR:** This audit records the Effect v4 alignment baseline and the recommendations that
+> led to 0.5.0. The port preserved the scoped actor tree and ordered mailboxes. The
+> [actor reference](./create-actor.md) describes the current release.
 
 This audit covers the published core at commit `63d6492d` on 17 November 2026. It uses
 XState 5.33.2, the port's development version of Effect 4.1.4, and its declared peer floor

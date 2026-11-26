@@ -13,9 +13,9 @@ up while you work; the [how-to guides](../how-to/README.md) show how to use them
 - [Entry points](./entry-points.md) — the six entry points and every name each one exports.
 - [setup and setupWithSchema](./setup.md) — declare a machine's types and its named actors, actions, guards and delays.
 - [createMachine and the machine](./create-machine.md) — the machine config and every member of a state machine.
-- [createActor and the actor](./create-actor.md) — the actor options and every member of a running actor.
+- [createActor and the actor](./create-actor.md) — actor options, optional diagnostics, and the actor lifecycle.
 - [Actor references](./actor-refs.md) — the part of an actor that other code talks to, and its helpers.
-- [The actor system](./actor-system.md) — the system a root actor creates: registry, scheduler and inspection.
+- [The actor system](./actor-system.md) — the actor registry, timer scheduler, and inspection.
 - [Inspection events](./inspection.md) — the events an inspection function receives, and their order.
 
 ## Actions
@@ -49,7 +49,7 @@ The [actor logic reference](./actors/README.md) lists the creators on their own.
 - [Settlement proof and certificates](./settlement.md) — `SettlementProof`, `proveSettlement`, `explore`, `certify`, `certified` and the `xstate-effect-certify` bin.
 - [finiteDelay](./finite-delay.md) — a delay computed at each state entry, clamped to a literal bound, that counts as a progress delay.
 - [fromStream](./actors/from-stream.md) — actor logic from an Effect `Stream`.
-- [Custom actor logic and createEmptyActor](./actors/custom-logic.md) — the `ActorLogic` contract and `makeActorLogic`.
+- [Custom actor logic and createEmptyActor](./actors/custom-logic.md) — the `ActorLogic` contract, startup cleanup order, owner close requests, and stop requests.
 
 ## Snapshots, values and events
 

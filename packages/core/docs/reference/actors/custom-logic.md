@@ -1,7 +1,7 @@
 ---
 title: Custom actor logic and createEmptyActor
 doc-type: reference
-sources: [packages/core/src/ActorLogic.ts, packages/core/src/actors/index.ts]
+sources: [packages/core/src/ActorLogic.ts, packages/core/src/Actor.ts, packages/core/src/OwnerClose.ts, packages/core/src/actors/index.ts]
 ---
 
 # Custom actor logic and createEmptyActor
@@ -30,6 +30,8 @@ namespace `ActorLogic`, so `ActorLogic.make` is `makeActorLogic`.
 | [`isActorLogic`](#isactorlogic) | function | Whether a value is actor logic. |
 | [`ActorLogicTypeId`](#actorlogictypeid) | symbol | The marker that every logic carries. |
 | [`ActorScope`](#actorscope) | service tag | The actor that runs the logic, its system, and its engine hooks. |
+| [`makeOwnerCloseRequest`](#makeownercloserequest) | function | Creates an owned request to close an actor's owner scope. |
+| [`makeStopRequest`](#makestoprequest) | function | Creates a supervised request to stop an actor. |
 | [`createEmptyActor`](#createemptyactor) | function | Creates an actor that does nothing. |
 | [Other module members](#other-module-members) | functions and types | The machine engine's helpers, reachable through the `ActorLogic` namespace. |
 
@@ -59,6 +61,7 @@ export interface ActorLogic<
 > {
   readonly [ActorLogicTypeId]: ActorLogicVariance<TSnapshot, TEvent, TInput, TEmitted, R>
   readonly config?: unknown
+  readonly startupCleanupOrder?: "startup-first" | "resource-first"
   readonly transition: (snapshot: TSnapshot, event: TEvent) => Effect.Effect<TSnapshot, Errors.TransitionError, ActorScope | R>
   readonly getInitialSnapshot: (input: TInput) => Effect.Effect<TSnapshot, Errors.InitializationError, ActorScope | R>
   readonly restoreSnapshot?: (persisted: unknown) => Effect.Effect<TSnapshot, Errors.RestoreError, ActorScope | R>
@@ -77,6 +80,7 @@ requirements of the logic.
 | --- | --- | --- |
 | `[ActorLogicTypeId]` | yes | The marker. `makeActorLogic` adds it. |
 | `config` | no | Any value. The built-in logics keep their creator function here. |
+| `startupCleanupOrder` | no | The cleanup order when explicit stop interrupts `start`. |
 | `getInitialSnapshot(input)` | yes | The snapshot that the actor starts from, for its input. |
 | `transition(snapshot, event)` | yes | The next snapshot for an event. |
 | `getPersistedSnapshot(snapshot)` | yes | The persisted form of a snapshot. It needs no service. |
@@ -108,6 +112,33 @@ How an actor uses the members:
 - **Persistence.** `actor.getPersistedSnapshot` calls `getPersistedSnapshot`.
 - **Requirements.** `R` joins the requirements of `createActor`. The actor reads the services from
   the caller of `createActor`.
+
+### Startup cleanup order
+
+The default `"startup-first"` order waits for interruption cleanup in `start`, runs the stop
+transition, then closes actor-scope resources. If that interruption cleanup waits for an actor-scope
+resource finalizer, the default order can deadlock. Set `startupCleanupOrder` to `"resource-first"`
+on the logic to let actor resources close while startup cleanup is pending. The policy follows the
+logic when it is invoked or spawned as a child. External callers wait for both kinds of cleanup.
+
+Resource-first cleanup can close resources while uninterruptible startup work still runs. Use it
+only when the logic can tolerate resources closing at that point. The option does not change the
+ownership of startup work or the resources.
+
+An opted-in stop transition must also tolerate resources closing while it runs. Resource cleanup
+can then release startup cleanup that the transition awaits. A preceding macrostep still completes
+before the stop transition starts. External callers wait for the transition and both cleanups.
+
+A self-interruption handler must initiate resource cleanup before it waits for that cleanup. Create
+a closeable child with `Scope.fork(yield* Effect.scope, "sequential")` and register the dependent
+resource in that child. Close the child in the interruption handler before waiting. This leaves the
+owner scope open. Without that cooperation, both cleanup policies can deadlock.
+
+### Requesting owner closure from startup
+
+Use [`makeOwnerCloseRequest`](#makeownercloserequest) when startup must request closure of the
+scope that owns the actor. The request is an explicit opt-in. Awaiting `Scope.close` from startup,
+including from a raced child, can still deadlock.
 
 ### Example
 
@@ -147,6 +178,7 @@ export declare function makeActorLogic<
   readonly restoreSnapshot?: (persisted: unknown) => Effect.Effect<TSnapshot, Errors.RestoreError, ActorScope | R>
   readonly start?: (snapshot: TSnapshot) => Effect.Effect<void, Errors.StartError, ActorScope | Scope.Scope | R>
   readonly config?: unknown
+  readonly startupCleanupOrder?: "startup-first" | "resource-first"
 }): ActorLogic<TSnapshot, TEvent, TInput, TEmitted, R>
 ```
 
@@ -160,6 +192,7 @@ export declare function makeActorLogic<
 | `config.restoreSnapshot` | `(persisted) => Effect<TSnapshot, RestoreError, ActorScope \| R>` | Optional. |
 | `config.start` | `(snapshot) => Effect<void, StartError, ActorScope \| Scope \| R>` | Optional. It runs in the actor's own scope. |
 | `config.config` | `unknown` | Optional. |
+| `config.startupCleanupOrder` | `"startup-first" \| "resource-first"` | Optional. It defaults to `"startup-first"`. |
 
 ### Return value
 
@@ -213,6 +246,203 @@ export const counter = makeActorLogic<CounterSnapshot, CounterEvent, { readonly 
     )
 })
 ```
+
+## Calls from finalizers
+
+A direct call to `start` or `stop` can re-enter the actor that runs a finalizer. It can also
+re-enter a parent that waits for that finalizer. The call can return before cleanup completes.
+A joined fork can inherit the re-entry context, which lets the finalizer join the call and
+continue. A raw `Effect.forkIn` can also inherit that context in an independent scope. Its result
+can arrive before cleanup completes.
+
+For independent startup completion, create the coordinator from an application fiber outside
+actor processing and cleanup. A fork made during actor startup or an action can inherit that
+actor's processing context. Give the coordinator a supervisor scope that stays open through cleanup.
+
+```ts
+import type { AnyActor } from "@jambudipa/xstate-effect"
+import { Deferred, Effect, Fiber, Scope } from "effect"
+
+export const makeStartCoordinator = (actor: AnyActor, supervisor: Scope.Scope) =>
+  Effect.gen(function* () {
+    const requested = yield* Deferred.make<void>()
+    const worker = yield* Effect.forkIn(
+      Effect.andThen(Deferred.await(requested), actor.start),
+      supervisor,
+      { startImmediately: true },
+    )
+    return {
+      request: Deferred.succeed(requested, undefined),
+      completion: Fiber.join(worker),
+    }
+  })
+```
+
+Use `request` in the finalizer. Await `completion` for the old actor in the supervisor, outside
+the cleanup cycle. To replace the old actor, create and start a new actor in the supervisor
+scope after that wait.
+
+For an independent stop, wait for request acceptance in the finalizer. Observe completion
+outside the cleanup cycle. Follow the supervisor requirements for [makeStopRequest](#makestoprequest).
+To close the owner, follow the requirements for [makeOwnerCloseRequest](#makeownercloserequest).
+
+## makeOwnerCloseRequest
+
+The root exports `makeOwnerCloseRequest(owner, closeExit?, witnesses?)`. It returns
+`Effect.Effect<OwnerCloseRequest, Errors.OwnerCloseSupervisorError, Scope.Scope>`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `owner` | `Scope.Closeable` | The scope the worker will close on request. |
+| `closeExit` | `Exit.Exit<unknown, unknown>` | The exit that the owner's finalizers receive. Defaults to `Exit.void`. |
+| `witnesses` | `ReadonlyArray<OwnerCloseScopeWitness>` | Actor and lifetime pairs. Defaults to an empty array. |
+
+The current Effect scope supervises the worker and interrupts it when the scope closes.
+The worker uses an independent scheduler with the current execution mode.
+Application services remain available to their captured finalizers.
+
+If the supervisor is the owner or its descendant, every scope between them must close sequentially.
+The constructor fails with `Errors.OwnerCloseSupervisorError` when that path contains a parallel
+scope. Effect 4.0.0 can otherwise make a parallel scope wait for the worker that is closing it.
+Create the worker in the owner's parent or in another independently owned scope for a parallel
+owner. Keep the supervisor alive until the request is accepted.
+
+Updated actors identify the worker by its fiber and supervisor scope. An independent fork cannot
+inherit that worker's closing exemption. An older copy can supply a closing actor without its
+lifetime. In that case, the constructor fails with `OwnerCloseSupervisorError`; its `unknownActors`
+field contains the missing actor identities.
+
+Pass an `OwnerCloseScopeWitness` for each missing actor in the optional third argument. Each entry
+has an `actor: ActorRef.ActorRefBase` field and a `scope: Scope.Scope` field for its lifetime.
+During actor startup,
+capture `ActorScope.self` and `Effect.scope` before entering a child scope or providing a different
+scope. Keep those pairs when nested actors can close. A finalizer can inherit a child scope, so its
+current `Effect.scope` is not necessarily the actor's lifetime.
+
+The constructor accepts extra pairs, but rejects duplicate actors and pairs that conflict with a
+known lifetime. It trusts the supplied scope. An incorrect pair can make completion return early or
+leave the worker waiting. An older copy's processing-only context keeps its existing behavior unless
+the caller supplies a witness for that actor. If a witnessed older actor owns the supervisor, the
+worker retains its closing marker. That older actor cannot identify the worker's fiber. An independent
+fork can inherit the marker, so the application must coordinate that fork separately.
+
+This example captures the lifetime before it registers a finalizer in a child scope:
+
+```ts
+import { ActorScope, Snapshot, makeActorLogic, makeOwnerCloseRequest } from "@jambudipa/xstate-effect"
+import { Effect, Exit, Scope } from "effect"
+
+export const makeWitnessedLogic = (owner: Scope.Closeable, supervisor: Scope.Scope) =>
+  makeActorLogic<Snapshot, { readonly type: "PING" }, void>({
+    startupCleanupOrder: "resource-first",
+    getInitialSnapshot: () => Effect.succeed(Snapshot.active()),
+    transition: (snapshot) => Effect.succeed(snapshot),
+    getPersistedSnapshot: (snapshot) => Effect.succeed(snapshot),
+    start: () => Effect.gen(function* () {
+      const actor = (yield* ActorScope).self
+      const lifetime = yield* Effect.scope
+      const child = yield* Scope.fork(lifetime, "sequential")
+
+      yield* Scope.provide(Effect.addFinalizer(() => Effect.gen(function* () {
+        const request = yield* Effect.orDie(Scope.provide(
+          makeOwnerCloseRequest(owner, Exit.void, [{ actor, scope: lifetime }]),
+          supervisor
+        ))
+        const accepted = yield* request.request
+        if (accepted === "unavailable") yield* Effect.logWarning("Owner close worker unavailable")
+      })), child)
+    })
+  })
+```
+
+| `OwnerCloseRequest` field | Type |
+|---|---|
+| `request` | `Effect.Effect<"accepted" \| "unavailable">` |
+| `completion` | `Effect.Effect<OwnerCloseCompletion>` |
+
+`request` returns `"accepted"` when the worker accepts the request. It returns `"unavailable"`
+if the worker ends before it accepts the request. An accepted request does not wait for cleanup.
+The owner close can interrupt startup before startup observes the acknowledgement. Repeated
+requests return the same acknowledgement.
+
+`completion` reports this worker's close attempt as `OwnerCloseCompletion`. The result has a
+`claimed: boolean` field and an `exit: Exit.Exit<void>` field. When `claimed` is true,
+the worker claimed the owner close and `exit` records its finalizers' result. When `claimed` is
+false, another close may still be running. Its result and cleanup defects belong to that close, not
+to this worker. Observe that close separately when its result matters. Wait for `completion` outside
+startup; waiting for it inside startup can block the cleanup that interrupts startup.
+
+```ts
+import { Snapshot, createActor, makeActorLogic, makeOwnerCloseRequest } from "@jambudipa/xstate-effect"
+import { Effect, Scope } from "effect"
+
+export const requestOwnerClose = Effect.scoped(Effect.gen(function* () {
+  const owner = yield* Scope.fork(yield* Effect.scope, "sequential")
+  const closeRequest = yield* makeOwnerCloseRequest(owner)
+  const logic = makeActorLogic<Snapshot, { readonly type: "PING" }, void>({
+    getInitialSnapshot: () => Effect.succeed(Snapshot.active()),
+    transition: (snapshot) => Effect.succeed(snapshot),
+    getPersistedSnapshot: (snapshot) => Effect.succeed(snapshot),
+    start: () => Effect.flatMap(closeRequest.request, (result) =>
+      result === "accepted" ? Effect.void : Effect.die("owner close worker unavailable"))
+  })
+  const actor = yield* Scope.provide(createActor(logic), owner)
+  yield* actor.start
+  return yield* closeRequest.completion
+}))
+```
+
+## makeStopRequest
+
+The root export `makeStopRequest(actor: AnyActor)` is also available as `Actor.makeStopRequest`.
+It returns `Effect.Effect<StopRequest, Errors.StopRequestSupervisorError, Scope.Scope>`.
+The current Effect scope supervises the stop worker. It must outlive the actor finalizer that
+requests the stop. The constructor rejects the actor's enclosing scope and its descendants as
+supervisors. It also rejects an actor from another installed package copy,
+because it cannot inspect that actor's scope. Both cases fail with
+`Errors.StopRequestSupervisorError`. The application must avoid other scope dependencies that
+the constructor cannot inspect.
+
+| `StopRequest` field | Type |
+|---|---|
+| `request` | `Effect.Effect<"accepted" \| "unavailable">` |
+| `completion` | `Effect.Effect<Exit.Exit<void>>` |
+
+`request` returns `"accepted"` when the worker accepts the request, or `"unavailable"` when the
+worker ends first. Repeated requests return the same result. Acceptance does not mean that stop
+or cleanup has completed. A finalizer in the actor's cleanup cycle can await `request`, but it
+must return without awaiting `completion`.
+
+A request for a child can be accepted. The worker then defects because `actor.stop` only stops
+root actors, and the child continues running. The worker's `completion` reports that defect.
+
+`completion` returns the worker's actual `Exit` after its child cleanup. It includes the worker's
+defect or interruption. It does not report the result of a competing stop. Observe it outside the
+cleanup cycle. Closing the supervisor can interrupt its worker; the supervisor must stay alive
+through the request and any cleanup that the application needs to observe. The worker keeps
+application services and uses an independent scheduler with the creator's execution mode.
+The worker reports only the exit that `actor.stop` gives it. If that stop remains pending after a
+cleanup defect, `completion` remains pending too. If that stop returns success, `completion`
+does not reconstruct a defect that the stop did not report.
+
+The helper is opt-in. An unmarked `actor.stop` raced from a context-cleared finalizer can still
+wait for that finalizer. Ordinary independent `actor.stop` calls retain their cleanup barrier.
+
+```ts
+import { makeStopRequest, type AnyActor } from "@jambudipa/xstate-effect"
+import { Effect, Scope } from "effect"
+
+export const registerStopRequest = (actor: AnyActor, supervisor: Scope.Scope) =>
+  Effect.gen(function* () {
+    const stopRequest = yield* Scope.provide(makeStopRequest(actor), supervisor)
+    yield* Effect.addFinalizer(() => Effect.flatMap(stopRequest.request, (status) =>
+      status === "accepted" ? Effect.void : Effect.die("stop request unavailable")))
+    return stopRequest
+  })
+```
+
+Register this finalizer in the scope that needs the request. Give it an independent supervisor.
+An observer outside that finalizer can await `stopRequest.completion` after the finalizer returns.
 
 ## Type helpers
 

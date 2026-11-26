@@ -202,6 +202,10 @@ An actor without a `clock` option starts its timers on the Effect clock. In a te
 is `TestClock`: time stands still until the test calls `TestClock.adjust`. The delivery of a
 fired timer runs in its own fiber, so wait for the expected state with `waitFor`.
 
+If two timers share a deadline, check both outcomes without assuming their delivery order on the
+default Effect clock. Use a `SimulatedClock` when the test needs explicit timer ordering. A
+`waitFor` timeout still uses the Effect clock, even when the actor uses a `SimulatedClock`.
+
 `it.effect` of `@effect/vitest` provides `TestClock` already; leave out the `Effect.provide`
 line there.
 

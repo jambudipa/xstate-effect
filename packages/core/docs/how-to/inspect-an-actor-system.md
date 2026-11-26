@@ -1,7 +1,7 @@
 ---
 title: How to inspect a running actor system
 doc-type: how-to
-sources: [packages/core/src/inspection.ts, packages/core/src/ActorSystem.ts, packages/core/src/dev/]
+sources: [packages/core/src/inspection.ts, packages/core/src/Actor.ts, packages/core/src/ActorSystem.ts, packages/core/src/internal/diagnostics.ts, packages/core/src/dev/]
 ---
 
 # How to inspect a running actor system
@@ -16,8 +16,9 @@ sources: [packages/core/src/inspection.ts, packages/core/src/ActorSystem.ts, pac
 ## When you need this
 
 You want to see what a running system does: which actors exist, which events they receive, which
-transitions and actions they take, and which snapshots they publish. Typical uses are debug
-logging, metrics, a visualiser, or a dev tools extension.
+transitions and actions they take, and which snapshots they publish. Use inspection for an event
+trace or a dev tools extension. To measure the system with Effect metrics, see
+[Collect Effect diagnostics](#collect-effect-diagnostics).
 
 ## Before you start
 
@@ -195,6 +196,43 @@ void Effect.runPromise(Effect.scoped(program))
 ```
 
 ## Variations
+
+### Collect Effect diagnostics
+
+1. Pass `diagnostics: true` to `createActor` for the root actor. The setting applies to actors in
+   that system. Diagnostics are off by default.
+2. Run the workload and read `Metric.snapshot` in the same Effect metric registry that the root
+   used at creation. Pass your application's registry to export the measurements with its other
+   metrics.
+3. Provide `References.MinimumLogLevel` as `"Debug"` when you run the actor if you need cleanup
+   summaries. Import `References` from `effect`. Search the logs for `xstate.diagnostics.cleanup`.
+   Read the existing Error-level report for the full cleanup cause.
+
+This example measures a single system in a fresh registry:
+
+```ts
+import { createActor, createMachine } from "@jambudipa/xstate-effect"
+import { Console, Effect, Metric } from "effect"
+
+const worker = createMachine({ on: { WORK: {} } })
+
+const program = Effect.gen(function* () {
+  const actor = yield* createActor(worker, { diagnostics: true })
+  yield* actor.start
+  yield* actor.send({ type: "WORK" })
+  yield* actor.stop
+
+  const samples = yield* Metric.snapshot
+  yield* Console.log(samples.filter(({ id }) => id.startsWith("xstate.")))
+})
+
+void Effect.runPromise(Effect.scoped(program).pipe(
+  Effect.provideService(Metric.MetricRegistry, new Map())
+))
+```
+
+See the [diagnostics reference](../reference/create-actor.md#optional-diagnostics) for metric names,
+sample points and summary fields.
 
 ### Connect a dev tools extension
 

@@ -1,7 +1,7 @@
 ---
 title: How to spawn and stop child actors
 doc-type: how-to
-sources: [packages/core/src/actions/spawnChild.ts, packages/core/src/actions/stopChild.ts]
+sources: [packages/core/src/Actor.ts, packages/core/src/actions/spawnChild.ts, packages/core/src/actions/stopChild.ts]
 ---
 
 # How to spawn and stop child actors
@@ -21,7 +21,7 @@ Use `spawnChild` when the number of children, or their lifetime, does not follow
 
 1. **Declare the logic** in `setup({ actors: { download } })`.
 2. **Spawn the child** with `spawnChild("download", { id, input })`. Both `id` and `input` may be functions of the action arguments, so they can read the event and the context.
-3. **Handle its end.** A child that finishes sends its parent `xstate.done.actor.<id>`; one that fails sends `xstate.error.actor.<id>`. A transition on `xstate.done.actor.*` catches the done event of every child.
+3. **Handle its end.** After cleanup, a child that finishes sends its parent `xstate.done.actor.<id>`. A child that fails sends `xstate.error.actor.<id>`. A transition on `xstate.done.actor.*` catches the done event of every child.
 4. **Stop the child** with `stopChild(id)`, or with a function that returns the id or the reference.
 5. **Remove finished children.** A child that is done stays in `snapshot.children` until it is stopped, so stop it in the transition that handles its done event.
 
@@ -258,4 +258,5 @@ export const pool = createMachine({
 - [stopChild, stop and stopAllChildren](../reference/actions/stop-child.md): every target form.
 - [Invoke and spawn child actors](../tutorials/05-child-actors.md): the tutorial that introduces children.
 - [How to send events between actors](./send-events-between-actors.md): talking to the children you spawn.
+- [How to stop an actor and wait for cleanup](stop-an-actor.md): stopping the root actor.
 - [About the actor model](../explanation/actor-model.md) and [Actor lifetimes and scopes](../explanation/actor-lifetimes-and-scopes.md).

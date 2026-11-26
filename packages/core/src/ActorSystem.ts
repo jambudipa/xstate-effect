@@ -6,6 +6,7 @@
  */
 import {
   Array as Arr,
+  Cause,
   Clock as EffectClock,
   Effect,
   Context,
@@ -19,6 +20,7 @@ import {
   Fiber,
   Predicate,
   Record,
+  Scheduler as EffectScheduler,
   Scope,
   Duration,
   pipe,
@@ -28,7 +30,8 @@ import type { EventObject } from "./Event.js"
 import type { InspectionEvent, InspectionEventInput } from "./inspection.js"
 import type { ActorSystemService, ScheduledEvent, SchedulerService } from "./ActorLogic.js"
 import { ActorError } from "./Errors.js"
-import { DrainKey, hasDrain, hasSettle, hasWaitingDelivery, type Settle, SettleKey, WaitingDeliveryKey } from "./internal/delivery.js"
+import { canRegister, DrainKey, hasDrain, hasSettle, hasWaitingDelivery, type Settle, SettleKey, WaitingDeliveryKey } from "./internal/delivery.js"
+import * as Diagnostics from "./internal/diagnostics.js"
 import * as Outbox from "./internal/outbox.js"
 import { isolateCallback } from "./internal/reportError.js"
 import { SimulatedClock } from "./testing/SimulatedClock.js"
@@ -144,7 +147,9 @@ const removeActor = (registry: Registry, actor: ActorRefBase): Registry => ({
   sessions: HashMap.remove(registry.sessions, actor.sessionId),
   keyed: Option.match(HashMap.get(registry.systemIds, actor.sessionId), {
     onNone: () => registry.keyed,
-    onSome: (systemId) => Record.remove(registry.keyed, systemId),
+    onSome: (systemId) => Option.exists(Record.get(registry.keyed, systemId), (current) => current === actor)
+      ? Record.remove(registry.keyed, systemId)
+      : registry.keyed,
   }),
   systemIds: HashMap.remove(registry.systemIds, actor.sessionId),
 })
@@ -155,18 +160,28 @@ const removeActor = (registry: Registry, actor: ActorRefBase): Registry => ({
  */
 type Deliver = (source: ActorRefBase, target: ActorRefBase, event: EventObject, waiting: boolean) => Effect.Effect<void>
 
-/**
- * Starts one timer on a clock: after `delayMs` it runs `fire` (with whether the delivery may
- * wait for its macrostep) and it gives the effect that clears the timer.
- */
-type StartTimer = (delayMs: number, fire: (waiting: boolean) => Effect.Effect<void>) => Effect.Effect<Effect.Effect<void>>
+/** Claims cancellation and returns the Effect that completes it. */
+type ClearTimer = () => Effect.Effect<void>
+
+/** The operations of one timer installation, separate from its shared logical key. */
+interface TimerAttempt {
+  /** Removes the logical record and delivers an eligible callback. */
+  readonly fire: (waiting: boolean, eligible?: () => boolean) => Effect.Effect<void>
+  /** Publishes the physical handle returned by a native clock. */
+  readonly setClear: (clear: ClearTimer) => void
+  /** Marks the attempt failed and restores the earlier valid record when possible. */
+  readonly fail: () => void
+}
+
+/** Reserves the logical record and starts its timer on the selected clock. */
+type StartTimer = (delayMs: number, register: (clear?: ClearTimer) => TimerAttempt) => Effect.Effect<void>
 
 /**
  * The timers of one clock: how to start one, and the clock's time now in milliseconds, which
  * a scheduled event records as its `startedAt` (P4).
  */
 interface Timers {
-  /** Starts one timer and gives the effect that clears it. */
+  /** Registers and starts one timer. */
   readonly start: StartTimer
   /** The clock's time now, in milliseconds. */
   readonly now: Effect.Effect<number>
@@ -178,11 +193,26 @@ interface Timers {
  * pending, and `TestClock` drives them in tests. The time is the Effect clock's.
  */
 const effectClockTimers = (systemScope: Scope.Scope): Timers => ({
-  start: (delayMs, fire) =>
-    Effect.map(
-      Effect.forkIn(Effect.andThen(Effect.sleep(Duration.millis(delayMs)), fire(false)), systemScope),
-      (fiber) => Effect.asVoid(Fiber.interrupt(fiber))
-    ),
+  start: (delayMs, register) =>
+    Effect.uninterruptible(Effect.gen(function* () {
+      let canceled = false
+      let clear = Effect.void
+      const attempt = register(() => {
+        canceled = true
+        return clear
+      })
+      const fiber = yield* Effect.onError(
+        Effect.suspend(() => Effect.forkIn(
+          Effect.andThen(Effect.sleep(Duration.millis(delayMs)), attempt.fire(false, () => !canceled)),
+          systemScope
+        )),
+        () => Effect.sync(attempt.fail)
+      )
+      const interrupt = Effect.asVoid(Fiber.interrupt(fiber))
+      // Cancellation can claim the timer while the caller still waits for the fiber handle.
+      if (canceled) return yield* interrupt
+      clear = interrupt
+    })),
   now: EffectClock.currentTimeMillis,
 })
 
@@ -197,21 +227,39 @@ const hasNow = (clock: Clock): clock is Clock & { readonly now: () => number } =
  * the clock's own `now()` when it has one (a `SimulatedClock`), else the Effect clock's.
  */
 const clockTimers = (clock: Clock, outbox: Outbox.Outbox): Timers => ({
-  start: (delayMs, fire) =>
-    Effect.sync(() => {
-      const timeout =
-        clock instanceof SimulatedClock
-          ? clock._setEffectTimeout(fire(true), delayMs)
-          : clock.setTimeout(() => outbox.post(fire(false)), delayMs)
-      return Effect.sync(() => clock.clearTimeout(timeout))
-    }),
+  start: (delayMs, register) =>
+    Effect.uninterruptible(Effect.suspend(() => {
+      let rollback = () => {}
+      return Effect.try({
+        try: () => {
+          const attempt = register()
+          rollback = attempt.fail
+          const timeout = clock instanceof SimulatedClock
+            ? clock._setEffectTimeout(attempt.fire(true), delayMs)
+            : clock.setTimeout(() => outbox.post(attempt.fire(false)), delayMs)
+          attempt.setClear(() => {
+            clock.clearTimeout(timeout)
+            return Effect.void
+          })
+        },
+        catch: (defect) => {
+          rollback()
+          return Cause.die(defect)
+        },
+      }).pipe(Effect.catch(Effect.failCause))
+    })),
   now: hasNow(clock) ? Effect.sync(() => clock.now()) : EffectClock.currentTimeMillis,
 })
 
+/** A failed replacement retains its predecessor so another rollback can bypass it. */
+type TimerRegistration =
+  | { readonly clear: ClearTimer }
+  | { readonly clear: ClearTimer; readonly previous: Option.Option<PendingEvent> }
+
 /** One pending scheduled event (upstream `ScheduledEvent`) and the effect that clears its timer. */
 interface PendingEvent extends ScheduledEvent {
-  /** Clears the event's timer so it never fires; `cancel` runs it after it drops the key. */
-  readonly clear: Effect.Effect<void>
+  /** The timer's clear effect, or a no-op until the clock returns its handle. */
+  readonly timer: MutableRef.MutableRef<TimerRegistration>
   /**
    * When its key was first recorded, among the scheduler's keys: upstream keeps the pending
    * events in an object, so `_scheduledEvents` lists keys in that order, and assigning a key
@@ -232,49 +280,103 @@ const scheduledEventId = (source: ActorRefBase, id: string): string => `${source
  * only when it knows the key (issue #5001). Each pending event records its source, target,
  * event, delay, id and `startedAt`, the clock's time when it was scheduled (P4).
  */
-const makeScheduler = (timers: Timers, deliver: Deliver): Effect.Effect<SchedulerService> =>
+const makeScheduler = (
+  timers: Timers,
+  deliver: Deliver,
+  diagnostics: Option.Option<Context.Context<never>>
+): Effect.Effect<SchedulerService> =>
   Effect.gen(function* () {
-    const scheduled = yield* Ref.make(HashMap.empty<string, PendingEvent>())
+    const scheduled = MutableRef.make(HashMap.empty<string, PendingEvent>())
+    const pending = Effect.sync(() => MutableRef.get(scheduled))
+    /** Gives an operation a capture point and publishes the captured depth when it ends. */
+    const observeTimers = Option.match(diagnostics, {
+      onNone: () => (operation: (capture?: () => void) => Effect.Effect<void>) => operation(),
+      onSome: (metrics) => (operation: (capture?: () => void) => Effect.Effect<void>) =>
+        Effect.suspend(() => {
+          let depth = Option.none<number>()
+          const capture = () => { depth = Option.some(HashMap.size(MutableRef.get(scheduled))) }
+          return Effect.ensuring(
+            operation(capture),
+            Effect.suspend(() => Option.match(depth, {
+              onNone: () => Effect.void,
+              onSome: (count) => Diagnostics.timers(metrics, count),
+            }))
+          )
+        }),
+    })
     // The next `order` a newly recorded key gets
-    const insertions = yield* Ref.make(0)
+    const insertions = MutableRef.make(0)
     const anonymousIds = yield* Ref.make(0)
 
     const cancel = (source: ActorRefBase, id: string): Effect.Effect<void> =>
-      Effect.flatMap(
-        Ref.modify(scheduled, (events) => {
-          const key = scheduledEventId(source, id)
-          return [HashMap.get(events, key), HashMap.remove(events, key)] as const
-        }),
-        Option.match({ onNone: () => Effect.void, onSome: (event) => event.clear })
-      )
+      observeTimers((capture) => Effect.suspend(() => {
+        const key = scheduledEventId(source, id)
+        const events = MutableRef.get(scheduled)
+        MutableRef.set(scheduled, HashMap.remove(events, key))
+        capture?.()
+        // Read the handle when the key is removed. It may still be unavailable.
+        return Option.match(HashMap.get(events, key), {
+          onNone: () => Effect.void,
+          onSome: (entry) => MutableRef.get(entry.timer).clear(),
+        })
+      }))
 
     /** The next anonymous id that no pending event of `source` holds. */
     const anonymousId = (source: ActorRefBase): Effect.Effect<string> =>
       Effect.gen(function* () {
         while (true) {
           const id = `xstate.scheduled.${yield* Ref.getAndUpdate(anonymousIds, (n) => n + 1)}`
-          if (!HashMap.has(yield* Ref.get(scheduled), scheduledEventId(source, id))) {
+          if (!HashMap.has(MutableRef.get(scheduled), scheduledEventId(source, id))) {
             return id
           }
         }
       })
 
-    /** Starts the timer of `event` for `remainingMs` and records it under its key. */
+    /** Records the event before the clock can fire or cancel its timer. */
     const startPending = (event: ScheduledEvent, remainingMs: number): Effect.Effect<void> =>
-      Effect.gen(function* () {
+      observeTimers((capture) => timers.start(remainingMs, (clear = () => Effect.void) => {
         const key = scheduledEventId(event.source, event.id)
-        const fire = (waiting: boolean) =>
-          Effect.andThen(Ref.update(scheduled, HashMap.remove(key)), deliver(event.source, event.target, event.event, waiting))
-        const clear = yield* timers.start(remainingMs, fire)
-        const fresh = yield* Ref.getAndUpdate(insertions, (n) => n + 1)
-        yield* Ref.update(scheduled, (events) =>
-          HashMap.set(events, key, {
-            ...event,
-            clear,
-            order: Option.match(HashMap.get(events, key), { onNone: () => fresh, onSome: (pending) => pending.order }),
-          })
-        )
-      })
+        const timer = MutableRef.make<TimerRegistration>({ clear })
+        const events = MutableRef.get(scheduled)
+        const previous = HashMap.get(events, key)
+        const fresh = MutableRef.getAndIncrement(insertions)
+        const order = Option.match(previous, { onNone: () => fresh, onSome: (entry) => entry.order })
+        MutableRef.set(scheduled, HashMap.set(events, key, { ...event, timer, order }))
+        capture?.()
+
+        // Both duplicate timers still fire. Either may remove their shared logical key.
+        const fire: TimerAttempt["fire"] = (waiting, eligible = () => true) =>
+          observeTimers((captureRemoval) => Effect.suspend(() => {
+            if ("previous" in MutableRef.get(timer) || !eligible()) return Effect.void
+            MutableRef.update(scheduled, HashMap.remove(key))
+            captureRemoval?.()
+            return deliver(event.source, event.target, event.event, waiting)
+          }))
+        const fail = () => {
+          MutableRef.set(timer, { clear: () => Effect.void, previous })
+          const current = MutableRef.get(scheduled)
+          if (!Option.exists(HashMap.get(current, key), (entry) => entry.timer === timer)) return
+
+          let earlier = previous
+          while (Option.isSome(earlier)) {
+            const registration = MutableRef.get(earlier.value.timer)
+            if (!("previous" in registration)) {
+              MutableRef.set(scheduled, HashMap.set(current, key, earlier.value))
+              return
+            }
+            earlier = registration.previous
+          }
+          MutableRef.set(scheduled, HashMap.remove(current, key))
+        }
+        return {
+          fire,
+          setClear: (clear) => { MutableRef.set(timer, { clear }) },
+          fail: capture === undefined ? fail : () => {
+            fail()
+            capture()
+          },
+        }
+      }))
 
     return {
       schedule: (source, target, event, delayMs, id) =>
@@ -287,7 +389,7 @@ const makeScheduler = (timers: Timers, deliver: Deliver): Effect.Effect<Schedule
       cancel,
 
       cancelAll: (actor) =>
-        Effect.flatMap(Ref.get(scheduled), (events) =>
+        Effect.flatMap(pending, (events) =>
           Effect.forEach(
             Array.from(HashMap.values(events)).filter((event) => event.source === actor),
             (event) => cancel(actor, event.id),
@@ -300,11 +402,14 @@ const makeScheduler = (timers: Timers, deliver: Deliver): Effect.Effect<Schedule
           const remainingMs = event.startedAt + event.delay - now
           return remainingMs > 0
             ? startPending(event, remainingMs)
-            : deliver(event.source, event.target, event.event, false)
+            : observeTimers((capture) => {
+              capture?.()
+              return deliver(event.source, event.target, event.event, false)
+            })
         }),
 
       // In the order the keys were first recorded, as upstream's object lists them
-      scheduledEvents: Effect.map(Ref.get(scheduled), (events) =>
+      scheduledEvents: Effect.map(pending, (events) =>
         Object.fromEntries(
           Arr.sortWith(Array.from(events), ([, pending]) => pending.order, Order.Number).map(
             ([key, { source, target, event, delay, id, startedAt }]) => [key, { source, target, event, delay, id, startedAt }]
@@ -517,14 +622,17 @@ const makeSystem = (
       ),
 
       register: (sessionId, actor) =>
-        Ref.update(registry, (current) => ({ ...current, sessions: HashMap.set(current.sessions, sessionId, actor) })).pipe(
+        Ref.update(registry, (current) => canRegister(actor)
+          ? { ...current, sessions: HashMap.set(current.sessions, sessionId, actor) }
+          : current).pipe(
           Effect.as(sessionId)
         ),
 
       unregister: (actor) => Ref.update(registry, (current) => removeActor(current, actor)),
 
       _set: (systemId, actor) =>
-        Ref.modify(registry, (current) => setSystemId(current, systemId, actor)).pipe(
+        Ref.modify(registry, (current) =>
+          canRegister(actor) ? setSystemId(current, systemId, actor) : [Option.none(), current] as const).pipe(
           Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: Effect.fail }))
         ),
 
@@ -559,8 +667,12 @@ const makeSystem = (
 /**
  * The outbox of a system, in the system's scope: what a clock's plain timer callback posts runs
  * at once, inside the callback (upstream relays inside it).
+ * Keep the creator's execution mode while giving these callbacks their own scheduler lifetime.
  */
-const makeSystemOutbox: Effect.Effect<Outbox.Outbox, never, Scope.Scope> = Outbox.make
+const makeSystemOutbox: Effect.Effect<Outbox.Outbox, never, Scope.Scope> =
+  Effect.flatMap(EffectScheduler.Scheduler, ({ executionMode }) =>
+    Effect.provideService(Outbox.make, EffectScheduler.Scheduler, new EffectScheduler.MixedScheduler(executionMode))
+  )
 
 // ============================================================
 // SCHEDULER LIVE LAYER
@@ -576,7 +688,7 @@ const makeSystemOutbox: Effect.Effect<Outbox.Outbox, never, Scope.Scope> = Outbo
 export const SchedulerLive: Layer.Layer<Scheduler> = Layer.effect(
   Scheduler,
   Effect.flatMap(Effect.scope, (scope) =>
-    makeScheduler(effectClockTimers(scope), (_source, target, event) => target.sendUntyped(event))
+    makeScheduler(effectClockTimers(scope), (_source, target, event) => target.sendUntyped(event), Option.none())
   )
 )
 
@@ -626,6 +738,8 @@ export const Live: Layer.Layer<ActorSystem | Scheduler> = Layer.merge(
  * @category Models
  */
 export interface ActorSystemOptions {
+  /** Enables optional measurements for the system and the actors that join it. */
+  readonly diagnostics?: boolean
   /** The clock every delayed event of the system starts on; the Effect clock without one. */
   readonly clock?: Clock
   /**
@@ -650,17 +764,23 @@ export const makeActorSystem = (options?: ActorSystemOptions): Effect.Effect<Act
     const outbox = yield* makeSystemOutbox
     const inspection = yield* makeInspection
     const clock = Option.fromNullishOr(options?.clock)
+    const diagnostics = options?.diagnostics === true
+      ? Option.some(yield* Diagnostics.capture)
+      : Option.none()
     const scheduler = yield* makeScheduler(
       Option.match(clock, {
         onNone: () => effectClockTimers(systemScope),
         onSome: (given) => clockTimers(given, outbox),
       }),
-      relayThrough(inspection)
+      relayThrough(inspection),
+      diagnostics
     )
-    return yield* makeSystem(
+    const system = yield* makeSystem(
       scheduler,
       inspection,
       Option.getOrElse(clock, () => effectClock(outbox, systemScope)),
       Option.fromNullishOr(options?.logger)
     )
+    if (Option.isSome(diagnostics)) Diagnostics.enable(system, diagnostics.value)
+    return system
   })

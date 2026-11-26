@@ -1,17 +1,15 @@
 ---
 title: How failures surface
 doc-type: explanation
-sources: [packages/core/src/Errors.ts, packages/core/src/Actor.ts, packages/core/src/stateUtils.ts]
+sources: [packages/core/src/Errors.ts, packages/core/src/Actor.ts, packages/core/src/stateUtils.ts, packages/core/src/internal/reportError.ts]
 ---
 
 # How failures surface
 
-> **TL;DR:** A failure inside a running actor — in an action, a guard, an assigner or the actor's
-> logic — does not throw and does not fail `send`. It gives the actor status `error`, keeps the
-> raw value in `snapshot.error`, ends the actor, and reaches the parent as
-> `xstate.error.actor.<id>`, as in XState. A machine definition error fails each Effect that
-> computes a snapshot, with XState's message. The Effect APIs fail with typed errors, and an
-> error that nothing handles is logged once through the Effect logger.
+> **TL;DR:** A failure in actor logic gives the actor status `error` and ends it. The actor
+> keeps the original error in its snapshot and sends it to its parent after cleanup. The
+> runtime reports a cleanup defect with its full Effect `Cause` and preserves the actor's
+> outcome. APIs that evaluate a machine outside an actor can fail with typed errors.
 
 ## The question
 
@@ -36,9 +34,10 @@ throws, returns an Effect that fails, or dies, the package follows XState's mode
 - The actor ends: its mailbox closes, later sends are dropped with a warning, its delayed events
   are cancelled, and its scope closes, so its children stop (see
   [Actor lifetimes and scopes](actor-lifetimes-and-scopes.md)).
-- Its `changes` streams fail with the original value, and so do `toEffect` and a `waitFor` that
-  had not matched yet. A `changes` stream started later fails with it too.
-- Its parent receives `xstate.error.actor.<id>`, whose `error` is the raw value.
+- After cleanup, its `changes` streams fail with the original value. A stream started after
+  cleanup fails with it too. `toEffect` fails with that value, as does a `waitFor` that is
+  still waiting for a match.
+- After cleanup, its parent receives `xstate.error.actor.<id>`, whose `error` is the raw value.
 
 A parent decides what the failure means. An invocation takes the event with `onError`, and any
 transition can take it by its type. A parent that takes no transition for it errors itself, with
@@ -136,6 +135,11 @@ throws; `assertEvent` fails with an `EventAssertionError`; `getPersistedSnapshot
 selects it. Several of them set `name` to `"Error"`, so that they print as XState's errors do;
 match on `_tag`, never on `name`.
 
+The supervised close and stop helpers can fail while they set up the worker. They use
+`OwnerCloseSupervisorError` and `StopRequestSupervisorError` for those failures. These
+tags are separate from the established `XStateError` union. See
+[Errors](../reference/errors.md#ownerclosesupervisorerror).
+
 ## Programming errors are defects
 
 A few failures mean that the calling code is wrong, not that the world failed, and the package
@@ -145,22 +149,30 @@ under a `systemId` that is in use. Each dies with XState's message. A defect is 
 cause of the Effect, but it is not part of its declared error type, because no program should
 handle it as an expected outcome.
 
-## What nothing handles is logged, not rethrown
+## Reporting actor and observer errors
 
 XState rethrows an actor error that nobody handles asynchronously, from a timer, so that it
 cannot go unnoticed. A library on Effect cannot do that: an exception from a timer escapes the
 program's fibers, its error handling and its supervision, and can bring down the process. The
 package reports such an error once, with `Effect.logError`, through the Effect `Logger` of the
-fiber that meets it. A root actor reports its error when no `changes` stream reads it, or when a
-`subscribe` callback watches it, since a callback never receives the error. A child hands its
-error to its parent instead, unless a `subscribe` callback watches the child. To route these
-reports to your monitoring, provide an Effect `Logger`. The actor's `logger` option is not the
-place: as in XState, it is the function that `log` actions call, and no error reaches it.
+fiber that meets it. A root actor reports an error when it has no error observer. When a
+`subscribe` callback watches the actor, the runtime also logs the error because that callback
+only receives snapshots. A child still sends its error to its parent. An Effect `Logger`
+receives these reports. The actor's `logger` option supplies the function for `log` actions.
 
 Failures in your observers follow the same path. A `subscribe` callback, an `actor.on` listener,
 an inspection function or a callback actor's clean-up that throws, fails or dies is logged once,
 and the actor's status does not change for it. An observer is a bystander: its failure says
 nothing about the actor's state, so it must not change the actor's status.
+
+## Cleanup has a separate report
+
+The runtime logs the full Effect `Cause` when an actor's scope finalizers fail or die. It
+also logs the full cause when interruption of a startup hook includes a cleanup defect. This
+preserves the reasons for the cleanup failure, even if several finalizers fail. The actor
+keeps its original outcome. After cleanup, the runtime releases waiting senders and the
+`changes` stream completes or fails with the actor's original error. See
+[Actor lifetimes and scopes](actor-lifetimes-and-scopes.md).
 
 ## Consequences for you
 

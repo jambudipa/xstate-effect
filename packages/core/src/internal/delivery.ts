@@ -101,3 +101,25 @@ export type Settle = Effect.Effect<void>
  */
 export const hasSettle = (system: object): system is { readonly [SettleKey]: Settle } =>
   Predicate.hasProperty(system, SettleKey) && Effect.isEffect(system[SettleKey])
+
+/**
+ * The private actor registration guard, shared across matching runtime copies.
+ *
+ * @since 0.4.0
+ * @category Internal
+ */
+export const RegistrationAllowedKey: unique symbol = Symbol.for("@jambudipa/xstate-effect/RegistrationAllowed")
+
+/** Identifies the private registration predicate installed by this runtime. */
+const isRegistrationGuard = (value: unknown): value is () => boolean => typeof value === "function"
+
+/**
+ * Allows ordinary references and rejects a runtime actor whose registration was revoked.
+ *
+ * @since 0.4.0
+ * @category Internal
+ */
+export const canRegister = (target: unknown): boolean =>
+  !Predicate.hasProperty(target, RegistrationAllowedKey) ||
+  !isRegistrationGuard(target[RegistrationAllowedKey]) ||
+  target[RegistrationAllowedKey]() !== false

@@ -1,16 +1,14 @@
 ---
 title: Actor lifetimes and scopes
 doc-type: explanation
-sources: [packages/core/src/Actor.ts]
+sources: [packages/core/src/Actor.ts, packages/core/src/ActorLogic.ts, packages/core/src/OwnerClose.ts]
 ---
 
 # Actor lifetimes and scopes
 
-> **TL;DR:** Every actor lives in an Effect `Scope`. A root actor's scope is a child of the scope
-> you create it in, and a child actor's scope is a child of its parent's, so the scopes form the
-> same tree as the actors. An actor ends when it is stopped, when it is done or errors, or when
-> the scope that owns it closes; each way cancels its delayed events, stops its children and runs
-> its finalizers once. The price is that an actor cannot outlive the scope you created it in.
+> **TL;DR:** A root actor lives under its creator's Effect `Scope`. A child actor lives under its
+> parent's scope. The actor owns startup and its resources, and its scope runs cleanup when the
+> actor stops, finishes, or fails. A terminal snapshot can be visible before cleanup finishes.
 
 ## The question
 
@@ -41,6 +39,10 @@ of a `fromEffect` actor, the Stream of a `fromStream` actor, the subscription of
 `fromObservable` actor, the clean-up function that a `fromCallback` actor returns. Each of them
 is attached to the actor's lifetime, and so released when that lifetime closes.
 
+The actor owns its startup fiber too. An outside call to `start` waits for startup, and
+interruption of that caller ends its wait. Startup can continue while the owning scope stays
+open. A stop or scope close can interrupt startup and release its resources.
+
 `createActor` describes a creation; it does not perform one. Each run of the same Effect value
 creates a new actor, with its own lifetime. A root actor also creates its own actor system —
 registry, scheduler and inspection functions — even when an `ActorSystemLive` layer is in scope,
@@ -51,26 +53,27 @@ so two root actors never share a system.
 | How the actor ends | The logic receives the stop event | Status afterwards | The parent hears |
 |---|---|---|---|
 | `yield* actor.stop` (root actors only) | yes | `stopped` for most logic | nothing |
-| The snapshot reaches status `done` | no | `done` | `xstate.done.actor.<id>` |
+| The started actor reaches status `done` | no | `done` | `xstate.done.actor.<id>` |
 | The actor errors | no | `error` | `xstate.error.actor.<id>` |
-| The scope that owns the actor closes | no | `stopped` | nothing |
+| The scope that owns the actor closes | no | `stopped` if the actor was running and active | nothing |
 
-Whatever the way, the end follows the same procedure. The mailbox closes, so later sends are
-dropped (see [How an actor processes events](event-processing.md)). The delayed events that the
-actor scheduled are cancelled. The actor leaves its system, which frees its `systemId`. Then its
-lifetime closes: the lifetimes of its children close with it, so the whole subtree stops, and
-every finalizer in that subtree runs, once. Last, its `changes` streams end — or fail, for an
-actor that errored — its `emissions` streams end after the last event they give, and any
-sender still waiting for a macrostep returns.
+Termination closes the mailbox, cancels pending delayed events and frees the actor's
+`systemId`. Closing the actor's scope also closes its children's scopes and runs each
+finalizer once. After cleanup, `changes` completes or fails with the actor's original error.
+External sends still waiting on termination can then return. The `emissions` stream drains
+its buffered events and can end while child cleanup is still running during owner closure.
+See [How an actor processes events](event-processing.md).
 
 The differences between the ways are small but deliberate:
 
 - **`stop`** is XState's stop. The macrostep in progress commits, the queued events are dropped,
   and the logic receives XState's stop event: a machine stops its children and takes status
   `stopped`, while a `fromTransition` logic gives what its reducer returns for that event.
-- **Done and error** keep their snapshot. A done actor hands its output to its parent; an errored
-  one hands its error (see [How failures surface](failure-model.md)). In XState the children of an
-  actor that errors can keep running; here the actor's lifetime closes, so they stop.
+- **Done and error** keep their snapshot. A done actor hands its output to its parent. An actor
+  that fails hands its error to its parent. An initially done actor exposes its snapshot
+  immediately, even before `start`. Its `changes` stream gives that snapshot once and stays
+  open until cleanup finishes. The snapshot gives the logic's result. Stream termination
+  marks the end of cleanup. See [How failures surface](failure-model.md).
 - **A scope close** has no counterpart in XState, so the logic is not asked: a running, active
   actor simply ends with status `stopped`. This is what makes `Effect.scoped(program)` enough to
   clean up every actor the program created.
@@ -80,6 +83,22 @@ an actor that has a parent dies with `A non-root actor cannot be stopped directl
 throws. Its parent owns its lifetime, so stop it through the parent — with `stopChild`, by
 leaving the state that invoked it, or by ending the parent. Second, an actor that is stopped
 before it starts keeps its snapshot and never starts.
+
+## Cleanup can depend on startup
+
+When a stop interrupts startup, the default waits for startup's interruption cleanup before
+closing actor resources. This lets startup release its own work while those resources remain
+available. A custom logic can use `startupCleanupOrder: "resource-first"` when interruption
+cleanup waits for an actor resource to close. With that policy, resources can close while
+uninterruptible startup work or the stop transition still runs. External callers wait for both
+cleanups. See [Startup cleanup order](../reference/actors/custom-logic.md#startup-cleanup-order).
+
+A startup hook or finalizer that waits for its own cleanup creates a cycle. The supervised
+request helpers let that code ask a separate worker to close the owner or stop the root
+actor. The requesting code can wait for acceptance and then return. A caller outside the
+cleanup cycle can wait for completion. The supervisor scope must stay open so the worker
+can run. See [makeOwnerCloseRequest](../reference/actors/custom-logic.md#makeownercloserequest)
+and [makeStopRequest](../reference/actors/custom-logic.md#makestoprequest).
 
 ## Resources follow the actor
 
@@ -118,9 +137,10 @@ runs it only on a stop.
 `subscribe`, `on` and the `subscribe` of `actor.select(...)` need a `Scope` too, but it is the
 caller's scope, not the actor's. A subscription ends when the scope it ran in closes, which is
 why the package has no `Subscription` objects and no `unsubscribe`: closing the scope is the
-unsubscribe. A subscription also stops receiving anything once the actor ends. The `changes`
-stream is tied to the actor instead: it ends when the actor is done or stopped, and fails when it
-errors.
+unsubscribe. A subscription also stops receiving anything once the actor ends. The actor
+lifetime determines when the `changes` stream completes. A finalizer that needs the current
+state can read `getSnapshot` while cleanup runs. Waiting for stream completion in that
+finalizer creates a cycle because the stream waits for the finalizer to finish.
 
 ## Alternatives and trade-offs
 

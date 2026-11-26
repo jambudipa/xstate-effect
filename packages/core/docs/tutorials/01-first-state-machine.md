@@ -46,14 +46,14 @@ mkdir turnstile
 cd turnstile
 npm init -y
 npm pkg set type=module
-npm install @jambudipa/xstate-effect effect
+npm install @jambudipa/xstate-effect effect@4.1.4
 npm install --save-dev tsx typescript
 ```
 
 `@jambudipa/xstate-effect` is the state machine library, and `effect` is the library it is built
-on; your project needs both. `tsx` runs a TypeScript file directly, and `typescript` checks your
-types. The library ships as ES modules only, so `npm pkg set type=module` makes your project an ES
-module project too.
+on. The tutorial uses Effect 4.1.4. `tsx` runs a TypeScript file directly. The TypeScript compiler
+checks its types. The library ships as ES modules, so `npm pkg set type=module` makes your
+project an ES module project too.
 
 **What you should see:** each `npm install` ends without an error. `package.json` now lists
 `@jambudipa/xstate-effect` and `effect` under `dependencies`, `tsx` and `typescript` under

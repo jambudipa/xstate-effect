@@ -17,7 +17,7 @@
  * `stopped`, so its parent receives the event; the port runs it after, and drops the event.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber, Layer, Logger, Option, Predicate, References, Schedule, Scheduler, Schema, type Scope, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Predicate, References, Schedule, Scheduler, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { type ActorLogic, ActorLogicTypeId, ActorScope, type ActorScopeService, type AnyActorLogic } from "../../src/ActorLogic.js"
 import { AgentRunError } from "../../src/Errors.js"
@@ -48,6 +48,7 @@ import {
   fromTransitionWithInput,
   getInitialSnapshot,
   getNextSnapshot,
+  makeOwnerCloseRequest,
   type Observer,
   setup,
   setupWithSchema,
@@ -511,6 +512,61 @@ describe("COV-2 actor logic creators (src/actors)", () => {
     })
   )
 
+  it.effect("[COV-2] fromCallback: an independent owner close waits for an interrupted listener and ends the changes stream", () =>
+    Effect.gen(function* () {
+      const owner = yield* Scope.fork(yield* Effect.scope, "sequential")
+      const closeRequest = yield* makeOwnerCloseRequest(owner)
+      const emitter = yield* Deferred.make<(event: { readonly type: "notice" }) => void>()
+      const accepted = yield* Deferred.make<"accepted" | "unavailable">()
+      const cleanupStarted = yield* Deferred.make<void>()
+      const releaseCleanup = yield* Deferred.make<void>()
+      const order: Array<string> = []
+
+      yield* Scope.addFinalizer(owner, Effect.sync(() => { order.push("owner released") }))
+      const logic = fromCallback<EventObject, unknown, { readonly type: "notice" }>(({ emit }) => {
+        Deferred.doneUnsafe(emitter, Exit.succeed(emit))
+        return () => { order.push("disposed") }
+      })
+      const actor = yield* Scope.provide(createActor(logic), owner)
+      yield* actor.on("notice", () =>
+        Effect.gen(function* () {
+          order.push("listener")
+          yield* Deferred.succeed(accepted, yield* closeRequest.request)
+          return yield* Effect.never
+        }).pipe(
+          Effect.onInterrupt(() => Effect.gen(function* () {
+            yield* Deferred.succeed(cleanupStarted, undefined)
+            yield* Deferred.await(releaseCleanup)
+            order.push("listener interrupted")
+          }))
+        ))
+      yield* actor.start
+      const changes = yield* Effect.forkChild(Stream.runCollect(actor.changes), { startImmediately: true })
+      const completion = yield* Effect.forkChild(closeRequest.completion, { startImmediately: true })
+      const emit = yield* Deferred.await(emitter)
+      emit({ type: "notice" })
+      yield* Deferred.await(cleanupStarted)
+      const beforeRelease = [...order]
+      const closePending = completion.pollUnsafe() === undefined
+      yield* Deferred.succeed(releaseCleanup, undefined)
+
+      const result = yield* Fiber.join(completion)
+      order.push("close completed")
+      assert.strictEqual(yield* Deferred.await(accepted), "accepted")
+      assert.deepStrictEqual(beforeRelease, ["listener", "disposed"])
+      assert.isTrue(closePending)
+      assert.isTrue(result.claimed)
+      assert.isTrue(Exit.isSuccess(result.exit))
+      const snapshots = yield* Fiber.join(changes)
+      assert.deepStrictEqual(snapshots.map((snapshot) => snapshot.status), ["active", "stopped"])
+      assert.strictEqual((yield* actor.getSnapshot).status, "stopped")
+
+      emit({ type: "notice" })
+      yield* settle
+      assert.deepStrictEqual(order, ["listener", "disposed", "listener interrupted", "owner released", "close completed"])
+    })
+  )
+
   it.effect("[COV-2] fromEffect: start runs the Effect for an active snapshot only, and relays its end only while the actor is active", () =>
     Effect.gen(function* () {
       const runs: Array<number> = []
@@ -625,6 +681,68 @@ describe("COV-2 actor logic creators (src/actors)", () => {
       assert.deepStrictEqual(created, ["values", "events", "stream"])
       assert.deepStrictEqual(relayed, [])
     })
+  )
+
+  it.effect("[COV-2] a reducer starts scope work immediately and joins it before sending or stopping completes", () =>
+    Effect.forEach(["re-entry", "stop"], (outcome) => Effect.gen(function* () {
+      const trace: Array<string> = []
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let reenter = Effect.void
+      const logic = fromTransition((count: number, event: { readonly type: string }, { actionExecutor, self, system }) => {
+        if (event.type === "WORK") {
+          trace.push("reducer-enter")
+          actionExecutor({
+            type: "held",
+            params: undefined,
+            info: { context: count, event, self, system },
+            exec: Effect.gen(function* () {
+              trace.push("work-enter")
+              yield* Deferred.succeed(entered, undefined)
+              yield* Deferred.await(release)
+              trace.push("work-exit")
+              if (outcome === "re-entry") yield* reenter
+            }),
+          })
+          trace.push("reducer-return")
+          return count + 1
+        }
+        if (event.type === "REENTER") {
+          trace.push("reentered")
+          return count + 1
+        }
+        return count
+      }, 0)
+      const actor = yield* createActor(logic)
+      reenter = actor.send({ type: "REENTER" })
+      yield* actor.start
+      const sending = yield* Effect.forkChild(actor.send({ type: "WORK" }), { startImmediately: true })
+      yield* Deferred.await(entered)
+      const stopping = outcome === "stop"
+        ? yield* Effect.forkChild(actor.stop, { startImmediately: true })
+        : undefined
+      yield* settle
+      const traceWhileHeld = [...trace]
+      const countWhileHeld = (yield* actor.getSnapshot).context
+      const sendWaited = sending.pollUnsafe() === undefined
+      const stopWaited = stopping?.pollUnsafe() === undefined
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(sending)
+
+      assert.deepStrictEqual(traceWhileHeld, ["reducer-enter", "work-enter", "reducer-return"])
+      assert.strictEqual(countWhileHeld, 0)
+      assert.isTrue(sendWaited)
+      assert.isTrue(stopWaited)
+      if (stopping === undefined) {
+        yield* actor.send({ type: "BARRIER" })
+        assert.deepStrictEqual(trace, [...traceWhileHeld, "work-exit", "reentered"])
+        assert.strictEqual((yield* actor.getSnapshot).context, 2)
+      } else {
+        yield* Fiber.join(stopping)
+        assert.deepStrictEqual(trace, [...traceWhileHeld, "work-exit"])
+        assert.strictEqual((yield* actor.getSnapshot).context, 1)
+      }
+    }), { discard: true })
   )
 
   it.effect("[COV-2] fromTransition: interrupting a transition interrupts the work its reducer started", () =>
@@ -839,6 +957,17 @@ const firstOf = <T>(items: ReadonlyArray<T>): T => {
 
 /** Fifty seeds, for the order and timing cases (TS-119). */
 const seeds = Array.from({ length: Number(process.env.AGENT_SEEDS ?? 50) }, (_, index) => index + 1)
+
+assert.isNotEmpty(seeds)
+
+/** Reports the schedule in the test name, even when a seed cannot finish. */
+const finalTurnSchedules = seeds.map((seed): [number, number] => [seed, Math.floor(seeded(seed)() * 10)])
+
+/** Generates timer registration order and scheduler turns for each deadline case. */
+const deadlineSchedules = seeds.map((seed): [number, boolean, number] => {
+  const random = seeded(seed)
+  return [seed, random() < 0.5, Math.floor(random() * 10)]
+})
 
 describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
   it.effect("[COV-2] fromAgent: a move on turn 1 exits the state, so the agent is prompted once and outputs nothing (S5, CONC-1)", () =>
@@ -1082,30 +1211,24 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
     })
   )
 
-  it.effect("[COV-2] fromAgent: a legal move queued as the final turn ends is resolved the same way across 50 seeded runs (CONC-2, TS-119)", () =>
-    Effect.gen(function* () {
-      const results: Array<string> = []
-      for (const seed of seeds) {
-        const random = seeded(seed)
-        const yields = Math.floor(random() * 10)
-        const agent = fromAgent({
-          budget: 1,
-          deadline: 1000,
-          tools: hostTools,
-          turn: (_input: number) =>
-            Effect.gen(function* () {
-              const agent = yield* AgentTurn
-              yield* Effect.forkDetach(agent.transition({ type: "GO" }), { startImmediately: true })
-              for (let turn = 0; turn < yields; turn++) yield* Effect.yieldNow
-            }),
-        })
-        const outputs: Array<Option.Option<Unsettled>> = []
-        const snapshot = yield* Effect.scoped(runHost(agent, (value) => value === "moved" || value === "stalled", outputs))
-        results.push(`${String(snapshot.value)}:${outputs.length}`)
-      }
-      assert.deepStrictEqual(new Set(results), new Set(["moved:0"]), `seeds ${seeds.join(",")}`)
-    })
-  )
+  for (const [seed, yields] of finalTurnSchedules) {
+    it.effect(`[COV-2] fromAgent: a final-turn move is resolved (CONC-2, TS-119, seed ${seed}, yields ${yields})`, () => Effect.gen(function* () {
+      const agent = fromAgent({
+        budget: 1,
+        deadline: 1000,
+        tools: hostTools,
+        turn: (_input: number) =>
+          Effect.gen(function* () {
+            const agent = yield* AgentTurn
+            yield* Effect.forkDetach(agent.transition({ type: "GO" }), { startImmediately: true })
+            for (let turn = 0; turn < yields; turn++) yield* Effect.yieldNow
+          }),
+      })
+      const outputs: Array<Option.Option<Unsettled>> = []
+      const snapshot = yield* Effect.scoped(runHost(agent, (value) => value === "moved" || value === "stalled", outputs))
+      assert.deepStrictEqual([snapshot.value, outputs.length], ["moved", 0])
+    }))
+  }
 
   it.effect("[COV-2] fromAgent: the deadline cancels the request in flight and no later call reaches the machine (CONC-3)", () =>
     Effect.gen(function* () {
@@ -1133,51 +1256,43 @@ describe("COV-2 fromAgent (agent-settlement T1.3)", () => {
     })
   )
 
-  it.effect("[COV-2] fromAgent: a tool call that arrives at the deadline instant never moves the machine, whichever timer fires first, across 50 seeded runs (CONC-3, TS-119)", () =>
-    Effect.gen(function* () {
-      const results: Array<string> = []
-      for (const seed of seeds) {
-        // The seed decides whether the provider stream's timer is registered before or after the
-        // agent's deadline timer, and how many turns the fibers take first
-        const random = seeded(seed)
-        const streamFirst = random() < 0.5
-        const yields = Math.floor(random() * 10)
-        const captured: Array<AgentTurnService> = []
-        const replies: Array<TransitionReply> = []
-        // Budget 2: the second attempt is still running, so the refusal can only be the deadline
-        const agent = fromAgent({
-          budget: 2,
-          deadline: 1000,
-          tools: hostTools,
-          turn: (_input: number) =>
-            Effect.gen(function* () {
-              captured.push(yield* AgentTurn)
-              return yield* Effect.never
-            }),
-        })
-        // The provider stream delivers its tool call exactly at the deadline instant
-        const stream = Effect.gen(function* () {
-          yield* Effect.sleep(1000)
-          replies.push(yield* firstOf(captured).transition({ type: "GO" }))
-        })
-        const run = Effect.gen(function* () {
-          const early = streamFirst ? Option.some(yield* Effect.forkChild(stream, { startImmediately: true })) : Option.none()
-          const actor = yield* createActor(agentHost(agent))
-          yield* actor.start
-          for (let turn = 0; turn < yields; turn++) yield* Effect.yieldNow
-          const late = streamFirst ? early : Option.some(yield* Effect.forkChild(stream, { startImmediately: true }))
-          yield* TestClock.adjust(1000)
-          if (Option.isSome(late)) yield* Fiber.join(late.value)
-          if (Option.isSome(early)) yield* Fiber.join(early.value)
-          yield* settle
-          return yield* actor.getSnapshot
-        })
-        const snapshot = yield* Effect.scoped(run)
-        results.push(`${JSON.stringify(snapshot.value)}:${replies.map((reply) => (reply.status === "refused" ? reply.reason : reply.status)).join(",")}`)
-      }
-      assert.deepStrictEqual(new Set(results), new Set(['{"thinking":"idle"}:overdue']), `seeds ${seeds.join(",")}`)
-    })
-  )
+  for (const [seed, streamFirst, yields] of deadlineSchedules) {
+    it.effect(`[COV-2] fromAgent: a tool call at the deadline cannot move (CONC-3, TS-119, seed ${seed}, stream first ${streamFirst}, yields ${yields})`, () => Effect.gen(function* () {
+      const captured: Array<AgentTurnService> = []
+      const replies: Array<TransitionReply> = []
+      // Budget 2: the second attempt is still running, so the refusal can only be the deadline
+      const agent = fromAgent({
+        budget: 2,
+        deadline: 1000,
+        tools: hostTools,
+        turn: (_input: number) =>
+          Effect.gen(function* () {
+            captured.push(yield* AgentTurn)
+            return yield* Effect.never
+          }),
+      })
+      // The provider stream delivers its tool call exactly at the deadline instant
+      const stream = Effect.gen(function* () {
+        yield* Effect.sleep(1000)
+        replies.push(yield* firstOf(captured).transition({ type: "GO" }))
+      })
+      const run = Effect.gen(function* () {
+        const early = streamFirst ? Option.some(yield* Effect.forkChild(stream, { startImmediately: true })) : Option.none()
+        const actor = yield* createActor(agentHost(agent))
+        yield* actor.start
+        for (let turn = 0; turn < yields; turn++) yield* Effect.yieldNow
+        const late = streamFirst ? early : Option.some(yield* Effect.forkChild(stream, { startImmediately: true }))
+        yield* TestClock.adjust(1000)
+        if (Option.isSome(late)) yield* Fiber.join(late.value)
+        if (Option.isSome(early)) yield* Fiber.join(early.value)
+        yield* settle
+        return yield* actor.getSnapshot
+      })
+      const snapshot = yield* Effect.scoped(run)
+      assert.deepStrictEqual(snapshot.value, { thinking: "idle" })
+      assert.deepStrictEqual(replies, [{ status: "refused", event: "GO", reason: "overdue" }])
+    }))
+  }
 
   it.effect("[COV-2] fromAgent: a delivery that outlasts the deadline and then moves stops the agent with one prompt (CONC-3)", () =>
     Effect.gen(function* () {

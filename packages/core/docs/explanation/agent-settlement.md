@@ -63,6 +63,15 @@ a spread into `states` with an explicit key keeps the type of a valid config. A 
 `unknown` also compiles, so the proofs and the runtime stop it. See
 [Limits of the compile-time proof](../reference/setup.md#limits-of-the-compile-time-proof).
 
+## Why the type proof adds work
+
+The proof uses a second inference path to capture the config as written. It also inspects the
+state structure to check progress. Both operations add work for the compiler.
+
+In the 0.4.0 comparison, a 35-state agent machine took 340,673 type instantiations on
+TypeScript 6.0.3. The baseline took 319,264, an increase of 6.71%. The benchmark measured type
+instantiations. See the [0.4.0 release notes](../../CHANGELOG.md#040).
+
 ## One copy of the library
 
 Agent logic needs one copy of the library in a program. A brand and a stop target are registered

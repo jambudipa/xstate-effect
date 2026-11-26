@@ -19,15 +19,18 @@ import {
   type ActorType,
   type AnyActorLogic,
   assign,
+  cancel,
   createActor,
   createMachine,
   type EventObject,
   fromEffectBackground,
   isActor,
+  raise,
+  SimulatedClock,
   spawnChild,
   stopChild,
 } from "../../src/index.js"
-import { fromEffectRetry } from "../../src/actors/fromEffect.js"
+import { fromEffect, fromEffectRetry } from "../../src/actors/fromEffect.js"
 
 /** Lets every other ready fiber take ten turns. */
 const settle = Effect.gen(function* () {
@@ -313,6 +316,48 @@ describe("C24 fromEffectBackground and fromEffectRetry follow the actor lifecycl
       yield* settle
       assert.strictEqual(attempts, 2)
       assert.deepStrictEqual(yield* receivedBy(actor), [])
+    })
+  )
+
+  it.effect("[C24] a statechart exposes its retry delay and cancels it on state exit", () =>
+    Effect.gen(function* () {
+      const clock = new SimulatedClock()
+      let attempts = 0
+      const work = fromEffect(() => Effect.andThen(
+        Effect.sync(() => { attempts += 1 }),
+        Effect.fail("retry")
+      ))
+      const machine = createMachine({
+        initial: "working",
+        states: {
+          working: { invoke: { src: work, onError: "retrying" } },
+          retrying: {
+            entry: raise({ type: "RETRY" }, { delay: 50, id: "retry" }),
+            exit: cancel("retry"),
+            on: { RETRY: "working", CANCEL: "cancelled" },
+          },
+          cancelled: {},
+        },
+      })
+      const actor = yield* startedWithin(createActor(machine, { clock }))
+      const pending = Effect.map(actor.system.scheduler.scheduledEvents, (events) =>
+        Object.values(events).map(({ id, event }) => ({ id, type: event.type }))
+      )
+      assert.isTrue(yield* eventually(Effect.map(pending, (events) => events.length === 1)))
+      assert.strictEqual((yield* actor.getSnapshot).value, "retrying")
+      assert.deepStrictEqual(yield* pending, [{ id: "retry", type: "RETRY" }])
+      yield* clock.increment(49)
+      assert.strictEqual(attempts, 1)
+      yield* clock.increment(1)
+      assert.isTrue(yield* eventually(Effect.map(pending, (events) => attempts === 2 && events.length === 1)))
+      assert.strictEqual((yield* actor.getSnapshot).value, "retrying")
+      assert.deepStrictEqual(yield* pending, [{ id: "retry", type: "RETRY" }])
+
+      yield* actor.send({ type: "CANCEL" })
+      assert.deepStrictEqual(yield* pending, [])
+      yield* clock.increment(50)
+      assert.strictEqual(attempts, 2)
+      assert.strictEqual((yield* actor.getSnapshot).value, "cancelled")
     })
   )
 

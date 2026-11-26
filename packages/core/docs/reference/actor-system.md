@@ -221,21 +221,26 @@ export const ping = (system: ActorSystemService, from: AnyActorRef, to: AnyActor
 
 ## SchedulerService
 
-`system.scheduler`. Every member is an Effect that completes at once and never fails.
+`system.scheduler`. The Effects have no typed errors. A throw from the custom clock is a defect.
 
 | Member | Type | Description |
 |---|---|---|
 | `schedule` | `(source: ActorRefBase, target: ActorRefBase, event: EventObject, delayMs: number, id: Option.Option<string>) => Effect.Effect<void>` | Schedules `event` from `source` to `target` after `delayMs` milliseconds, under `id`, or under a new id `xstate.scheduled.<n>` that no pending event of `source` holds. |
-| `cancel` | `(source: ActorRefBase, id: string) => Effect.Effect<void>` | Clears the pending event `id` of `source`: it never fires. An id that is not pending changes nothing. |
-| `cancelAll` | `(actor: ActorRefBase) => Effect.Effect<void>` | Cancels every pending event that `actor` scheduled. Events that other actors scheduled for `actor` stay. An actor's end runs it. |
+| `cancel` | `(source: ActorRefBase, id: string) => Effect.Effect<void>` | Removes the pending record for `id` of `source` and clears its timer when the handle is available. |
+| `cancelAll` | `(actor: ActorRefBase) => Effect.Effect<void>` | Cancels the pending records that name `actor` as their source. An actor's end runs it. |
 | `resume` | `(scheduled: ScheduledEvent) => Effect.Effect<void>` | Schedules a restored event again with its id, `delay` and `startedAt`: it fires after `startedAt + delay` minus the clock's time now, or at once when that time has passed. |
 | `scheduledEvents` | `Effect.Effect<Readonly<Record<string, ScheduledEvent>>>` | A new record of the pending events, keyed `<sessionId>.<id>`, in the order their keys were first recorded. |
 
 - An event is keyed `<sessionId>.<id>` of the actor that scheduled it.
 - An `after` transition uses the id `xstate.after.<delay>.<state node id>`.
-- Scheduling an id that is already pending keeps the older timer running: both events fire, and
-  `cancel` of the id clears only the newer one.
-- A timer that fires removes its key before it delivers the event.
+- The scheduler records an event before it starts the timer. If timer registration defects, the
+  scheduler rolls back that registration and preserves later changes to the key.
+- Scheduling a duplicate id keeps both timers eligible. The key refers to the newer timer until
+  either timer removes it. A cancel before either timer fires clears the newer timer.
+- A timer removes its key before delivery. A cancel with no pending record has no effect.
+- With a custom clock, cancellation can remove a record before `setTimeout` returns its handle.
+  Without the handle, the scheduler cannot clear the timer. A callback already submitted for
+  delivery can still deliver its event.
 
 ```ts
 import { Option } from "effect"
@@ -322,6 +327,11 @@ export const greet = (system: AppSystem) => system.get("receiver")
 
 - Pass a clock to a root actor with the `clock` option: its system then starts every delayed
   event on it. Without one, timers run on the Effect clock (`TestClock` in tests).
+- Host clock callbacks submit delivery to the system in callback order. They do not wait for the
+  receiving actor's macrostep. [`SimulatedClock`](./testing/simulated-clock.md) waits for the
+  system to settle after each delivery.
+- On the default Effect clock, timers run in separate fibers. Their order at the same deadline
+  depends on the Effect scheduler.
 - A clock that also has a `now()` method, as `SimulatedClock` has, gives the `startedAt` of
   each scheduled event. Otherwise `startedAt` comes from the Effect clock.
 
@@ -366,9 +376,10 @@ interrupts the timers.
 |---|---|---|
 | `clock` | `ActorSystem.Clock` | The clock every delayed event of the system starts on. Default: the Effect clock. |
 | `logger` | `(...args: ReadonlyArray<unknown>) => void` | The function every `log` action of the system calls, unless its actor has its own. Errors that nothing handles do not reach it. Default: Effect logging. |
+| `diagnostics` | `boolean` | Captures the Effect metric registry and records pending timer counts for this system. Default: `false`. See [optional diagnostics](./create-actor.md#optional-diagnostics). |
 
-Each root actor creates its own system in this way, with its `clock` and `logger` options. A
-system that `makeActorSystem` creates has no actors, and `createActor` does not use it.
+Each root actor creates a separate system with its `clock`, `logger` and `diagnostics` options.
+A direct call to `makeActorSystem` creates a standalone system.
 
 ```ts
 import { Effect } from "effect"

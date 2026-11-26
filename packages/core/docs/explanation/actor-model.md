@@ -49,9 +49,9 @@ request–reply exchange between two actors becomes two events.
 ## One event at a time
 
 Each started actor processes its events in its own fiber, one macrostep at a time. Events that
-arrive while a macrostep is running wait in the actor's queue. Inside an actor, then, there is
-no concurrency to reason about: actions and guards always see a consistent snapshot, however
-many fibers send to the actor at once.
+arrive while a macrostep is running wait in the actor's queue. The mailbox serializes actions
+and guards, even when many fibers send at once. Startup also runs under the actor's ownership.
+An interrupted `start` caller can leave while the actor continues startup.
 
 ```ts
 import { Effect } from "effect"
@@ -109,6 +109,12 @@ Lookups through the system are Effects: `system.get(systemId)` gives an
 reference is all a sender needs, and a reference carries the types of the events the actor
 accepts, so the compiler checks a send against the receiver.
 
+A root can opt in to Effect metrics and bounded cleanup summaries with `diagnostics: true`.
+Its children share that setting. An application can also opt in to timer metrics on a
+standalone system made with `makeActorSystem`. See
+[Optional diagnostics](../reference/create-actor.md#optional-diagnostics) and
+[makeActorSystem](../reference/actor-system.md#makeactorsystem).
+
 ## Parents and children
 
 Actors form a tree. A machine creates children in two ways: it **invokes** an actor for as long
@@ -118,12 +124,12 @@ or fails, its children stop with it, and their finalizers run. No child outlives
 that owns it, so a stopped machine cannot leave a timer or a connection running behind it.
 [Actor lifetimes and scopes](actor-lifetimes-and-scopes.md) explains the scopes in depth.
 
-Information flows back up the tree as events. A child that completes sends its parent
-`xstate.done.actor.<id>`, with its output as an `Option`; a child that fails sends
-`xstate.error.actor.<id>`, with the original error. A parent machine reacts to these like any other event, typically in an
-invocation's `onDone` and `onError`. An error event that the parent does not handle fails the
-parent in turn, so an unexpected failure travels up the tree until some machine takes
-responsibility for it, or reaches the root.
+Information flows back up the tree as events. A child that finishes sends
+`xstate.done.actor.<id>` with its output as an `Option`. A child that fails sends
+`xstate.error.actor.<id>` with the original error. The child sends either event after
+cleanup. A parent machine reacts in its transitions, typically in an invocation's `onDone`
+or `onError`. An unhandled error event fails the parent in turn. The failure travels up the
+tree until a machine takes responsibility for it or the failure reaches the root.
 
 This is supervision expressed in the machine itself. The package has no automatic restart
 strategy: what to do after a failure (retry after a delay, fall back, give up) is a set of

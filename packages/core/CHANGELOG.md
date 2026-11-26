@@ -1,5 +1,17 @@
 # @jambudipa/xstate-effect
 
+## 0.5.0
+
+### Minor Changes
+
+- Align actor startup, termination, timers, and delivery with Effect v4.
+
+  - An initially done actor exposes its snapshot immediately. Its `changes` stream ends after cleanup. Update code that used stream completion before startup as a readiness signal.
+  - Startup continues under actor ownership when the calling fiber is interrupted. Terminal cleanup preserves the original actor error and releases waiting callers.
+  - Custom logic can set `startupCleanupOrder` to `"resource-first"`. Use `makeOwnerCloseRequest` and `makeStopRequest` for supervised requests from work that participates in cleanup.
+  - Enable Effect metrics and bounded cleanup summaries with `diagnostics: true` on a root actor. The release also improves waiting-send and callback queues and verifies compatibility with Effect 4.0.0.
+  - Regenerate settlement certificates for 0.5.0. Their hashes include the library version.
+
 ## 0.4.2
 
 ### Patch Changes

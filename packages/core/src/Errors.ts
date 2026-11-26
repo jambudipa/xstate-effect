@@ -5,6 +5,7 @@
  * All error types for xstate-effect using Data.TaggedError for type-safe error handling.
  */
 import { Data } from "effect"
+import type { ActorRefBase } from "./ActorRef.js"
 
 /**
  * Error that occurs during state machine transitions.
@@ -173,6 +174,30 @@ export class StartError extends Data.TaggedError("StartError")<{
 }> {}
 
 /**
+ * The owner close worker cannot use a supervisor inside a parallel owner close.
+ *
+ * @since 0.4.2
+ * @category Errors
+ */
+export class OwnerCloseSupervisorError extends Data.TaggedError("OwnerCloseSupervisorError")<{
+  readonly message: string
+  /** Inherited closing actors whose lifetime needs a witness. */
+  readonly unknownActors?: ReadonlyArray<ActorRefBase>
+}> {}
+
+/**
+ * A stop-request worker cannot be supervised safely by the supplied scope.
+ *
+ * This helper error is not part of the existing `XStateError` union.
+ *
+ * @since 0.4.2
+ * @category Errors
+ */
+export class StopRequestSupervisorError extends Data.TaggedError("StopRequestSupervisorError")<{
+  readonly message: string
+}> {}
+
+/**
  * Error that occurs when an invoke configuration is invalid.
  *
  * @since 0.1.0
@@ -305,7 +330,7 @@ export class ProgressDelayError extends Data.TaggedError("ProgressDelayError")<{
 }> {}
 
 /**
- * Union type of all XState Effect errors.
+ * Established union of actor and machine errors; owner-close setup errors remain separate.
  *
  * @since 0.1.0
  * @category Errors

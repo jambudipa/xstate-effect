@@ -1,7 +1,7 @@
 ---
 title: How this package differs from XState
 doc-type: explanation
-sources: [packages/core/README.md, packages/core/test/upstream/CONFORMANCE.md]
+sources: [packages/core/README.md, packages/core/test/upstream/CONFORMANCE.md, packages/core/src/Actor.ts, packages/core/src/ActorLogic.ts]
 ---
 
 # How this package differs from XState
@@ -129,21 +129,24 @@ the observable form of an actor.
 This closes the gaps where XState can leave work running: the children of an actor that errors, a
 child replaced by a later spawn with the same id, and an actor created with the `parent` option
 after its parent stops. Here each of them stops, because its scope is inside its parent's.
-[Actor lifetimes and scopes](actor-lifetimes-and-scopes.md) explains the model and its cost: an
-actor cannot outlive its scope.
+
+The actor owns its startup. An interrupted caller can stop waiting for `start` while startup
+continues. A root stop or owner scope close can interrupt startup and run cleanup. Custom
+logic can opt in to resource-first cleanup when startup interruption cleanup needs a resource
+to close. See [Actor lifetimes and scopes](actor-lifetimes-and-scopes.md).
 
 ## A send waits for its macrostep
 
 XState processes an event inside `send`, so the snapshot is up to date when `send` returns. Each
 actor here processes events in its own fiber. An external `yield* actor.send` therefore waits
-until the macrostep of its event commits, which gives the same guarantee for that actor. Sends
-from inside an actor only queue, so two actors can never wait for each other.
+for the macrostep or for termination to drop its event. Terminal cleanup releases any sends
+still waiting. Sends from inside an actor only queue. That lets actors exchange events without
+waiting on each other's mailboxes.
 [How an actor processes events](event-processing.md) explains where this differs in practice: a
 cascade to other actors can still be in flight when `send` returns.
 
-A `subscribe` callback starts in the processing that publishes the snapshot. A callback that
-never waits therefore ends before `send` returns, as XState's synchronous call does. A callback
-that waits goes on in its own fiber, and the actor does not wait for it.
+An available `subscribe` callback starts during snapshot publication. A suspended callback
+runs in its own fiber, and its later calls wait in order. The actor continues processing events.
 
 ## Where the package goes further
 
@@ -164,8 +167,10 @@ XState's behaviour loses information:
   child's done event to its parent included, as with XState's synchronous clock. So a timer that
   a fired event starts can fire in the same `increment`.
 - **Streams.** `changes`, `emissions` and `select(...).changes` give snapshots, emitted events and
-  selected values as Effect `Stream`s. `emissions` ends when the actor stops, is done or errors;
-  `changes` ends when the actor stops or is done, and fails with the actor's error.
+  selected values as Effect `Stream`s. `emissions` drains buffered events at termination.
+  `changes` completes or fails with the original actor error after cleanup. An initially
+  done actor gives its snapshot before `start`, and the stream remains open through cleanup.
+  See [changes](../reference/create-actor.md#changes).
 - **Agent logic.** `fromAgent` runs a model call that must move its state, and the package proves
   a machine with agent logic at compile time and at run time. See
   [Why agent machines must settle](./agent-settlement.md).

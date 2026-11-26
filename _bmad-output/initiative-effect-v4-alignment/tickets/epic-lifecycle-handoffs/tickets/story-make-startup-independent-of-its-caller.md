@@ -60,7 +60,7 @@ The actor owns one startup operation even when a caller is interrupted.
    **When** the calling fiber is interrupted at either handoff
    **Then** actor-owned startup reaches a working mailbox or owner termination releases every waiter.
 
-Verify: Run `pnpm test -- test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` from `packages/core`. Add deterministic latch tests for each race. Run the relevant actor, spawn and invocation conformance checks. Check each new Effect API on the peer floor and development version.
+Verify: Run `CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts` from `packages/core`. Add deterministic latch tests for each race. Run the relevant actor, spawn and invocation conformance checks. Check each new Effect API on the peer floor and development version.
 
 ## Boundaries
 

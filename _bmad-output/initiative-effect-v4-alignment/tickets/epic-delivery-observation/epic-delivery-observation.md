@@ -8,6 +8,7 @@ companions: [_bmad-output/initiative-effect-v4-alignment/architecture-effect-v4-
 after: ["epic-time-native-adapters"]
 refined: true
 risk: high
+status: done
 ---
 
 # Delivery and observation
@@ -64,21 +65,27 @@ The package behavior and its checks meet the owned initiative requirements witho
 
 | Requirement | Outcome | Evidence and verification |
 | --- | --- | --- |
-| R7 | Pending | Pending |
-| R8 | Pending | Pending |
-| R15 | Pending | Pending |
-| R16 | Pending | Pending |
-| R17 | Pending | Pending |
-| R18 | Pending | Pending |
-| R20 | Pending | Pending |
-| R21 | Pending | Pending |
-| R22 | Pending | Pending |
-| R24 | Pending | Pending |
-| R25 | Pending | Pending |
-| R26 | Pending | Pending |
-| R38 | Pending | Pending |
+| R7 | Evaluated | The FiberHandle prototype changed runSync stop and stranded child startup and send callers. [Results](tickets/story-evaluate-scoped-fiber-collections-plan.md#auto-run-result) |
+| R8 | Evaluated | FiberSet preserved burst and nested order, changed pre-registration interruption and retained the self-close cycle. [Results](tickets/story-evaluate-scoped-fiber-collections-plan.md#auto-run-result) |
+| R15 | Evaluated | Retain run-to-completion. A statechart entry action held stop. A scoped invoked Effect interrupted on stop. [Results](tickets/story-measure-queue-pressure-and-stop-latency-plan.md#results) |
+| R16 | Retained | Atomic claims and recursive callbacks passed CONC-3 and the COV-1 registration cases. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R17 | Retained | Deferred acknowledgements passed held, interrupted, dropped and worker-failure cases in COV-1 and CONC-2. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R18 | Retained | Single-cell registry and mailbox updates preserve their boundary. The optimized waiter map remains actor-local. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R20 | Retained | FIFO, recursive actor sends, stop drops and lifecycle delivery passed COV-1, CONC-2, CONC-3, A3 and C13b. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R21 | Retained | A second held macrostep proved individual acknowledgement. Pre-start and internal delivery passed COV-1 and CONC-2. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R22 | Retained | A held deferred effect verified current state, `changes` replay and `subscribe` timing. [Verification](tickets/story-verify-mailbox-and-snapshot-contracts-plan.md#auto-run-result) |
+| R24 | Evaluated | The callback stream prototype preserved bursts and terminal outcomes. The existing bridge preserves inline nested delivery. [Results](tickets/story-verify-native-stream-boundaries-plan.md#auto-run-result) |
+| R25 | Retained | The bounded source queue and independently draining actor mailbox passed separate flow control probes. [Results](tickets/story-verify-native-stream-boundaries-plan.md#auto-run-result) |
+| R26 | Evaluated | Measured waiting sends, slow snapshot and emission readers, callback delivery and a wide actor tree. [Results](tickets/story-measure-queue-pressure-and-stop-latency-plan.md#results) |
+| R38 | Evaluated | Adopted the measured FIFO. Kept the runner and verified the independent owner request. [Results](tickets/story-evaluate-the-callback-outbox-plan.md#auto-run-result) |
+
+## Closure
+
+The closure review checked six completed stories, 13 requirement outcomes, 43 local links and all three benchmark datasets. The current package passed 4,068 tests, with 98.42% lines and 95.44% branches. The compiled checks passed on Effect 4.0.0 and 4.1.4. The actor execution epic owns the older-parent and independent-fork cases.
 
 ## Notes
 
 - Decision: 2026-11-17 — Measure queue pressure and stop latency is the tracer; the stream prototype precedes fiber collection changes, and both follow measurement.
 - Decision: 2026-11-17 — Compare outbox replacements after pressure measurement; prototype Stream.callback before refactoring compatibility adapters.
+- Evidence: See the initiative Notes for the re-entrant outbox close probes. Include the direct sequence in the R38 comparison.
+- Story 4.5 compared the tracked raw close cases and two direct repairs on both Effect peers. The supported supervised request completes after the disposer and listener interruption. [Recorded comparison](tickets/story-evaluate-the-callback-outbox-plan.md#direct-closure-comparison)

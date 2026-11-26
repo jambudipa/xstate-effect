@@ -51,9 +51,9 @@ An `ActionDefinition` with `type: "xstate.cancel"`.
 - The scheduler cancels the event once the macrostep commits, in order with the delayed sends of the same macrostep. A `cancel` in a state's exit actions therefore runs before a delayed event with the same id that the re-entry of that state schedules.
 - The scheduler keys each delayed event by the actor that scheduled it and the id. A `cancel` reaches only the events of its own actor.
 - An id that names no pending event (never scheduled, already delivered, or already cancelled) does nothing. It is not an error.
-- When two pending events of one actor have the same id, both timers run. A `cancel` of that id clears the newer one only.
+- When two events of one actor have the same id, both timers remain eligible. Either timer can remove the shared record. A cancel before either fires clears the newer timer.
 - A delayed event without an `id` gets an id from the scheduler, which the machine does not know.
-- When the actor stops, the scheduler cancels every delayed event that the actor scheduled, with no `cancel` action.
+- When the actor stops, the scheduler cancels its remaining timer records. See [SchedulerService](../actor-system.md#schedulerservice) for cancellation during custom clock registration.
 - **Inspection.** The `@xstate.action` inspection event has `type: "xstate.cancel"` and `params: { sendId }`.
 
 ### Errors

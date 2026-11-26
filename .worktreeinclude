@@ -1,4 +1,5 @@
 # Local BMad workflows and the installed package dependencies used by this repository.
+AGENTS.md
 _bmad/
 .agents/skills/
 packages/core/node_modules/

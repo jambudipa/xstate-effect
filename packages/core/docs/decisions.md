@@ -561,10 +561,14 @@ amendment changes its decision from that date on.
   macrostep sets status `error` or `done`, or when stop drops the event. Events sent before
   `start` are queued and processed at `start` (C23). `start` on a stopped, done or errored
   actor changes nothing.
-- **SD-24 Subscription emission.** `actor.subscribe(fn)` follows XState: `fn` receives each
-  published snapshot after subscription and nothing at subscription time (C16b). The port's
-  `changes` stream keeps its documented "current, then each change" semantics; tests that
-  count snapshots use `subscribe`.
+- **SD-24 Subscription emission.** `actor.subscribe(fn)` gives each published snapshot after
+  subscription and emits nothing at subscription time (C16b). The port's `changes` stream
+  gives the latest published snapshot, then subsequent published snapshots.
+  - Amendment (2026-11-20, Effect v4 alignment R12 and R13): publish terminal notifications
+    after actor cleanup, including when a finalizer defects. An initially done snapshot is
+    available to `changes` before startup. Natural stream completion still waits for cleanup.
+    Send the parent's terminal event after cleanup. Keep the raw actor error and report the
+    separate cleanup cause. See DEV-24 and the [actor reference](reference/create-actor.md).
 - **SD-25 One system per root actor.** Each root actor owns its registry, scheduler and
   inspection observers; the v4 shared layer memo map never shares a system between root
   actors (SVC-06, C20b).

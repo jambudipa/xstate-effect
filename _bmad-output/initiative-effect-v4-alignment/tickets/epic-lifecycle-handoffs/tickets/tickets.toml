@@ -3,7 +3,7 @@ id = 1
 type = "story"
 title = "Make startup independent of its caller"
 description = "The actor owns one startup operation even when a caller is interrupted."
-verify = "In packages/core, run pnpm test -- test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts. Latch startup; interrupt a caller; race another start, send, stop and owner closure; check mailbox delivery or the terminal outcome. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+verify = "In packages/core, run CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts. Latch startup; interrupt a caller; race another start, send, stop and owner closure; check mailbox delivery or the terminal outcome. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
 covers = ["R10", "R11"]
 after = []
 hitl = false
@@ -15,7 +15,7 @@ id = 2
 type = "story"
 title = "Complete termination after cleanup defects"
 description = "Terminal readers, sends and parent stop complete after cleanup, including defects."
-verify = "In packages/core, run pnpm test -- test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts. Inject defective finalizers across termination paths; check cleanup order, original error, reporting and released waiters. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
+verify = "In packages/core, run CI=true pnpm exec vitest run test/verify/verify-xstate-5-33-2-port-COV-1.spec.ts. Inject defective finalizers across termination paths; check cleanup order, original error, reporting and released waiters. Before closing, record and run the exact package test or benchmark command and its expected result in the story plan."
 covers = ["R12", "R13"]
 after = [1]
 hitl = false

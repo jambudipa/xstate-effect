@@ -31,11 +31,12 @@ Task-oriented recipes for a goal you already have. Each assumes you know the bas
 
 ## Running and observing actors
 
-- [How to react to snapshot changes](./react-to-snapshot-changes.md) — Run `actor.changes` as a `Stream` to receive the current snapshot and then each new one, until the actor is done or stopped.
+- [How to react to snapshot changes](./react-to-snapshot-changes.md) — Read the current snapshot and its updates. The stream ends or fails after cleanup.
 - [How to wait for a state or an output](./wait-for-a-state.md) — `yield* waitFor(actor, predicate, { timeout })` gives the first snapshot that satisfies the predicate, the current snapshot included.
+- [How to stop an actor and wait for cleanup](./stop-an-actor.md) — Stop a root actor from outside its work, or close the scope that owns it.
 - [How to persist and restore an actor](./persist-and-restore-an-actor.md) — Read `actor.getPersistedSnapshot`, turn it into text with `JSON.stringify`, and store the text.
 - [How to handle actor errors](./handle-actor-errors.md) — Recover from a child's failure in its parent with `onError`, or with a transition on `xstate.error.actor.<id>` for a spawned child; the event's `error` is the raw value.
-- [How to inspect a running actor system](./inspect-an-actor-system.md) — Pass an `inspect` function to the root actor's `createActor`.
+- [How to inspect a running actor system](./inspect-an-actor-system.md) — Trace events with `inspect`, or collect Effect metrics with `diagnostics: true`.
 
 ## Testing
 

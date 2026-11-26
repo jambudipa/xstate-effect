@@ -26,6 +26,8 @@ import * as StateValueModule from "./StateValue.js"
  * @since 0.1.0
  */
 export * as Errors from "./Errors.js"
+export { makeOwnerCloseRequest } from "./OwnerClose.js"
+export type { OwnerCloseCompletion, OwnerCloseRequest, OwnerCloseScopeWitness } from "./OwnerClose.js"
 export type {
   TransitionError,
   InitializationError,
@@ -37,6 +39,8 @@ export type {
   RestoreError,
   InvalidPersistedSnapshotError,
   StartError,
+  OwnerCloseSupervisorError,
+  StopRequestSupervisorError,
   InvokeError,
   DelayError,
   AgentSpawnError,
@@ -675,6 +679,14 @@ export declare namespace Actor {
    * @since 0.1.0
    */
   export type MakeActor = ActorModule.MakeActor
+
+  /**
+   * A supervised actor stop request.
+   *
+   * @since 0.4.2
+   * @category Actors
+   */
+  export type StopRequest = ActorModule.StopRequest
   /**
    * A selected value of an actor's snapshot.
    *
@@ -698,6 +710,7 @@ export type {
   Actor as ActorType,
   AnyActor,
   Readable,
+  StopRequest,
 } from "./Actor.js"
 export type {
   ActorSystemService,
@@ -708,6 +721,7 @@ export {
   isActor,
   make as makeActor,
   createActor,
+  makeStopRequest,
 } from "./Actor.js"
 
 /**

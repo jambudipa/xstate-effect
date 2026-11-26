@@ -6,8 +6,8 @@ sources: [packages/core/src/Actor.ts]
 
 # How to react to snapshot changes
 
-> **TL;DR:** Run `actor.changes` as a `Stream` to receive the current snapshot and then each new
-> one, until the actor is done or stopped. Pass `actor.subscribe` a function that returns an
+> **TL;DR:** Run `actor.changes` as a `Stream` to receive the current snapshot and its updates.
+> The stream ends or fails after terminal cleanup. Pass `actor.subscribe` a function that returns an
 > Effect to run it for each snapshot published after the call; a callback that does not wait has
 > run when the `send` returns. Use `actor.select` to react to one derived value only when it
 > changes. On an actor that runs already, fork a stream with `{ startImmediately: true }`.
@@ -22,9 +22,10 @@ for one state, use [How to wait for a state or an output](wait-for-a-state.md) i
 
 - You create the actor with `createActor` inside a `Scope`, as usual.
 - Pick the form that fits:
-  - `actor.changes` is a `Stream`: it starts with the snapshot the actor holds, ends after the
-    done or stopped snapshot, and fails with the actor's error. Use it when you need Stream
-    operators, or need to know that the actor ended.
+  - `actor.changes` starts with the current snapshot. After cleanup, it gives the terminal
+    snapshot and ends, or fails with the actor's original error. An initially done snapshot is
+    visible before startup, and the stream gives it once. Use the stream when you need Stream
+    operators or need to wait for cleanup.
   - `actor.subscribe(callback)` runs the callback for each snapshot published after the call,
     until the caller's scope closes. A callback that does not wait has run when the `send` of
     the event returns. It never receives a snapshot with status `error` or `stopped`.
@@ -34,12 +35,11 @@ for one state, use [How to wait for a state or an output](wait-for-a-state.md) i
 ## Steps
 
 1. Create the actor.
-2. Fork `actor.changes` with `Stream.runForEach` and `Effect.forkScoped`, before you start the
-   actor. The fiber then lives until the actor ends or the scope closes.
+2. Fork `actor.changes` with `Stream.runForEach` and `Effect.forkScoped({ startImmediately: true })`
+   before you start the actor. The fiber lives until the actor ends or the scope closes.
 3. Start the actor and send it events. The handler receives each snapshot the actor publishes, one
    for each event the actor processes.
-4. Join the fiber when you need to wait until the actor ends. The stream ends after the snapshot
-   with status `done` or `stopped`.
+4. Join the fiber when you need to wait for cleanup. The stream ends after the terminal snapshot.
 
 ```ts
 import { Effect, Fiber, Stream } from "effect"
@@ -68,7 +68,7 @@ const program = Effect.gen(function* () {
   // 2. Fork the stream before `start`
   const watcher = yield* actor.changes.pipe(
     Stream.runForEach((snapshot) => Effect.log(snapshot.value, snapshot.context.count, snapshot.status)),
-    Effect.forkScoped
+    Effect.forkScoped({ startImmediately: true })
   )
 
   // 3. Start the actor and send it events
@@ -171,10 +171,10 @@ void Effect.runPromise(Effect.scoped(program))
 
 ### Handle the actor's error
 
-The `changes` stream fails with the value the actor failed with (the raw error, not a wrapper),
-also when the stream runs after the error. Catch it on the Effect that runs the stream. A running
-`changes` stream counts as an error listener, so the actor then reports nothing through the Effect
-logger.
+Catch the error on the Effect that runs the stream. After cleanup, `changes` fails with the
+actor's original error. A running `changes` stream counts as an error listener. A root actor then
+skips its unhandled error report unless a `subscribe` callback also watches it. The runtime logs
+cleanup defects separately.
 
 ```ts
 import { Effect, Fiber, Stream } from "effect"
@@ -197,7 +197,7 @@ const program = Effect.gen(function* () {
   const watcher = yield* actor.changes.pipe(
     Stream.runForEach((snapshot) => Effect.log(snapshot.status)),
     Effect.catch((error) => Effect.logError("the actor failed", error)),
-    Effect.forkScoped
+    Effect.forkScoped({ startImmediately: true })
   )
   yield* actor.start
   yield* actor.send({ type: "run" })
@@ -208,6 +208,13 @@ void Effect.runPromise(Effect.scoped(program))
 ```
 
 [How to handle actor errors](handle-actor-errors.md) covers the other places an error reaches.
+
+### Read an actor that starts done
+
+Read `actor.getSnapshot` when you need its initial result. A machine whose initial state is final
+already gives a `done` snapshot at creation. If you run `changes` before startup, it gives this
+snapshot immediately. Start or stop the actor before you join the watcher. Cleanup ends the stream
+without repeating the initial snapshot.
 
 ### React to some snapshots only
 
@@ -236,7 +243,7 @@ const program = Effect.gen(function* () {
     Stream.map((snapshot) => snapshot.hasTag("go")),
     Stream.changes,
     Stream.runForEach((canGo) => Effect.log(canGo ? "go" : "stop")),
-    Effect.forkScoped
+    Effect.forkScoped({ startImmediately: true })
   )
   yield* actor.start
   yield* actor.send({ type: "next" })

@@ -1,7 +1,7 @@
 ---
 title: How to use delayed transitions and delayed events
 doc-type: how-to
-sources: [packages/core/src/StateMachine.ts, packages/core/src/actions/raise.ts, packages/core/src/actions/cancel.ts]
+sources: [packages/core/src/StateMachine.ts, packages/core/src/ActorSystem.ts, packages/core/src/actions/raise.ts, packages/core/src/actions/cancel.ts]
 ---
 
 # How to use delayed transitions and delayed events
@@ -22,9 +22,10 @@ sources: [packages/core/src/StateMachine.ts, packages/core/src/actions/raise.ts,
 
 - A machine built with `createMachine` or `setup(...).createMachine`. If you have not built
   one yet, start with [Build your first state machine](../tutorials/01-first-state-machine.md).
-- Delays run on the actor's clock. Unless you pass a `clock` option to `createActor`, that is
-  the Effect clock, so a program sees a delayed transition once that much Effect time has
-  passed. To control time in tests, see
+- Delays run on the actor system's clock. The system uses the Effect clock unless you pass a
+  `clock` option to the root actor. After a timer fires, the actor still has to process the
+  event. Wait for the state with [`waitFor`](wait-for-a-state.md) if your program needs its result.
+  To control time in tests, see
   [How to test delayed transitions](test-delayed-transitions.md).
 
 ## Leave a state after a fixed time
@@ -36,7 +37,7 @@ sources: [packages/core/src/StateMachine.ts, packages/core/src/actions/raise.ts,
 
 ```ts
 import { Effect } from "effect"
-import { createActor, createMachine } from "@jambudipa/xstate-effect"
+import { createActor, createMachine, waitFor } from "@jambudipa/xstate-effect"
 
 const toastMachine = createMachine({
   id: "toast",
@@ -57,8 +58,7 @@ const program = Effect.gen(function* () {
   const actor = yield* createActor(toastMachine)
   yield* actor.start
 
-  yield* Effect.sleep("3100 millis")
-  const snapshot = yield* actor.getSnapshot
+  const snapshot = yield* waitFor(actor, (snapshot) => snapshot.matches("hidden"), { timeout: "5 seconds" })
   console.log(snapshot.value) // "hidden"
 })
 
@@ -250,7 +250,9 @@ export const searchMachine = setup({
 ```
 
 The engine applies the cancel and the new schedule in action order when the macrostep
-finishes. A `SEARCH` therefore arrives only after 300 ms pass with no new `TYPE`.
+finishes. If the earlier timer already delivered its event, cancellation cannot withdraw that
+delivery. To discard outdated events already in the queue, include a generation in each event.
+Check that it still matches the current generation when you handle the event.
 
 ## Variations
 

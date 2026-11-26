@@ -8,7 +8,7 @@
   "test/verify/skip-scan.ts": "830d1571fa42e364fdb4e60ad8604cd50e38332dcf2980bb4345c814abd34dd7",
   "test/verify/verify-xstate-5-33-2-port-BASELINE-1.spec.ts": "77f1760477c53f78799bbd8068f878e17f259378bfdab6ef9ce41917a49a5b7d",
   "test/verify/verify-xstate-5-33-2-port-COMPAT-1.spec.ts": "09d3baeb097c1170cd8b011f50eb66ebc80164ac79b432af63240f11f2a553b9",
-  "test/verify/verify-xstate-5-33-2-port-CONF-8.spec.ts": "969c91489fde694b26a20426b1c69ec31634b12918fd0f3eb9813b96a7893221",
+  "test/verify/verify-xstate-5-33-2-port-CONF-8.spec.ts": "1e6e4084e51bed6e33ecca8694a7a2a6796e88cf461d266f52689c243228af88",
   "test/verify/verify-xstate-5-33-2-port-DELIVERY-1.spec.ts": "18c3bf1782e4be65b9a7a71c8c6048a88c5a3c5e8e3d5a7055e7c673c9f7110f",
   "test/verify/verify-xstate-5-33-2-port-DELIVERY-2.spec.ts": "5eb9683903410b39c0b9dbe3b009cdb2b892abd26f6cd6a93bd27f676d45c18d",
   "test/verify/verify-xstate-5-33-2-port-HARNESS-1.spec.ts": "d4699b22521c364cd6b8ed6d74bcf500e8c15e726313f9648adec0c6df425141",

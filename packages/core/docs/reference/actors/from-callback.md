@@ -94,6 +94,40 @@ A callback actor never has status `done`, and its `output` is always `Option.non
 - When the scope that owns the actor closes without a stop, the cleanup runs as the scope
   closes and the snapshot gets status `stopped`.
 
+### Requesting owner closure from a listener
+
+Use `makeOwnerCloseRequest` in an independent supervisor scope. The parent of the actor's
+owner scope can supervise the request. Call `request` from an `actor.on` listener to ask the
+supervisor to close the owner.
+
+The listener can await acceptance. A raw `Scope.close` from the listener can wait for that
+same listener to finish. Await `completion` outside the listener because closing the owner
+interrupts the listener and waits for its cleanup. When the worker claims the close, completion
+reports the result after the native cleanup and listener interruption finish.
+
+```ts
+import { createActor, fromCallback, makeOwnerCloseRequest } from "@jambudipa/xstate-effect"
+import { Effect, Option, Scope } from "effect"
+
+export const runUntilClosed = (subscribe: (notify: () => void) => () => void) =>
+  Effect.scoped(Effect.gen(function* () {
+    const owner = yield* Scope.fork(yield* Effect.scope, "sequential")
+    const closeRequest = yield* makeOwnerCloseRequest(owner)
+    const logic = fromCallback(({ emit }) => subscribe(() => emit({ type: "close" })))
+    const actor = yield* Scope.provide(createActor(logic), owner)
+    yield* actor.on("close", () => Effect.asVoid(closeRequest.request))
+    yield* actor.start
+    const snapshot = yield* actor.getSnapshot
+    if (snapshot.status === "error") {
+      return yield* Effect.fail(Option.getOrThrow(snapshot.error))
+    }
+    return yield* closeRequest.completion
+  }))
+```
+
+See the [startup example](./custom-logic.md#makeownercloserequest) for the same request from
+custom actor logic.
+
 ### Errors
 
 | Condition | Result |
