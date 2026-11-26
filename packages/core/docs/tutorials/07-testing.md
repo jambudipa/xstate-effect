@@ -479,10 +479,10 @@ To add agent logic to the station, go to
 
 - [How to test a machine without running an actor](../how-to/test-machines-without-actors.md)
   and [How to test delayed transitions](../how-to/test-delayed-transitions.md) cover more testing
-  cases. The [how-to guides](../how-to/index.md) list every task.
+  cases. The [how-to guides](../how-to/README.md) list every task.
 - [Pure transition functions](../reference/testing/get-next-snapshot.md) describes
   `getNextSnapshot`, `transition` and the other functions that compute snapshots.
 - [SimulatedClock](../reference/testing/simulated-clock.md) and
   [waitFor, toEffect and toPromise](../reference/testing/wait-for.md) describe every option of
   the tools in this tutorial.
-- The [explanation pages](../explanation/index.md) explain why the library works as it does.
+- The [explanation pages](../explanation/README.md) explain why the library works as it does.

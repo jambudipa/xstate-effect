@@ -5,6 +5,10 @@ doc-type: reference
 
 # Effect v4 feature alignment
 
+> **TL;DR:** Keep the scoped actor tree and the ordered mailbox. Fix the startup handoff and the
+> termination signals first (P1). Then end emissions with `PubSub.end` and check timer ownership
+> (P2). Do not start all children in parallel: that changes observable XState behaviour.
+
 Keep the scoped actor tree and the ordered mailbox. Fix the startup and termination gaps
 before changing how the port spawns actors. The port already runs sibling actor work
 concurrently. Starting all children in parallel would change observable XState behaviour.

@@ -6,7 +6,7 @@ doc-type: index
 # Reference
 
 Exact descriptions of the package's API: signatures, options, behaviour and errors. Look an item
-up while you work; the [how-to guides](../how-to/index.md) show how to use them together.
+up while you work; the [how-to guides](../how-to/README.md) show how to use them together.
 
 ## Machines and actors
 
@@ -19,6 +19,8 @@ up while you work; the [how-to guides](../how-to/index.md) show how to use them 
 - [Inspection events](./inspection.md) — the events an inspection function receives, and their order.
 
 ## Actions
+
+The [action reference](./actions/README.md) lists these pages on their own.
 
 - [assign and assignProperty](./actions/assign.md) — merge new values into the machine's context.
 - [raise](./actions/raise.md) — send an event to the machine itself, at once or after a delay.
@@ -35,6 +37,8 @@ up while you work; the [how-to guides](../how-to/index.md) show how to use them 
 - [Guards](./guards.md) — `stateIn`, `stateNotIn`, `and`, `or`, `not`, `evaluateGuard` and the guard types.
 
 ## Actor logic
+
+The [actor logic reference](./actors/README.md) lists the creators on their own.
 
 - [fromPromise](./actors/from-promise.md) — actor logic from a function that returns a Promise.
 - [fromCallback](./actors/from-callback.md) — actor logic from a callback that can send, receive and clean up.
@@ -56,6 +60,8 @@ up while you work; the [how-to guides](../how-to/index.md) show how to use them 
 - [Errors](./errors.md) — every error class of the package and what raises it.
 
 ## Testing
+
+The [testing reference](./testing/README.md) lists the `./testing` helpers on their own.
 
 - [Pure transition functions](./testing/get-next-snapshot.md) — compute snapshots and actions without an actor.
 - [SimulatedClock](./testing/simulated-clock.md) — a clock whose time moves only when you move it.

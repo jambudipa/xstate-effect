@@ -98,7 +98,7 @@ Pre-1.0. A minor version may change the API. Read the CHANGELOG before upgrading
 
 - Repository: https://github.com/jambudipa/xstate-effect
 - README: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/README.md
-- Documentation: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/docs/index.md
+- Documentation: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/docs/README.md
 - Entry points: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/docs/reference/entry-points.md
 - Graph proof limits: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/src/graph/README.md#known-limits-found-by-a-consumer-041
 - Conformance ledger: https://github.com/jambudipa/xstate-effect/blob/main/packages/core/test/upstream/CONFORMANCE.md

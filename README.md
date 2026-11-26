@@ -28,15 +28,15 @@ See the [quick start](./packages/core/README.md#quick-start) or the
 
 ## Documentation
 
-The [documentation](./packages/core/docs/index.md) of the package is in four parts:
+The [documentation](./packages/core/docs/README.md) of the package is in four parts:
 
-- [Tutorials](./packages/core/docs/tutorials/index.md) — learn the package step by step, from a
+- [Tutorials](./packages/core/docs/tutorials/README.md) — learn the package step by step, from a
   first machine to child actors and tests.
-- [How-to guides](./packages/core/docs/how-to/index.md) — get a task done: persist an actor, give
+- [How-to guides](./packages/core/docs/how-to/README.md) — get a task done: persist an actor, give
   a machine Effect services, test delayed transitions, port XState code, and more.
-- [Reference](./packages/core/docs/reference/index.md) — every entry point, function, option and
+- [Reference](./packages/core/docs/reference/README.md) — every entry point, function, option and
   type.
-- [Explanation](./packages/core/docs/explanation/index.md) — the design: actors and scopes, how
+- [Explanation](./packages/core/docs/explanation/README.md) — the design: actors and scopes, how
   events are processed, how failures surface, and how the package differs from XState.
 
 See [`llms.txt`](./packages/core/llms.txt) for a compact API guide. See the

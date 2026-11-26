@@ -29,22 +29,22 @@ you rely on a green compile.
 
 ## Start here
 
-[Tutorials](./tutorials/index.md) — seven lessons that take you from a first machine to context,
+[Tutorials](./tutorials/README.md) — seven lessons that take you from a first machine to context,
 guards, side effects, child actors, tests and agents, with one running example.
 
 ## Get a task done
 
-[How-to guides](./how-to/index.md) — recipes for real tasks: type a machine, give its actions
+[How-to guides](./how-to/README.md) — recipes for real tasks: type a machine, give its actions
 Effect services, invoke asynchronous work, persist and restore an actor, react to snapshots,
 test delayed transitions, port XState code, and more.
 
 ## Look something up
 
-[Reference](./reference/index.md) — every entry point, function, option, action, guard, actor
+[Reference](./reference/README.md) — every entry point, function, option, action, guard, actor
 logic creator, error and type, with its exact signature and behaviour.
 
 ## Understand the design
 
-[Explanation](./explanation/index.md) — why the package is built on Effect, how actor lifetimes
+[Explanation](./explanation/README.md) — why the package is built on Effect, how actor lifetimes
 follow scopes, how an actor processes events, how failures surface, how services reach actions,
 and how the package differs from XState.

@@ -164,7 +164,7 @@ the gate, the hook and where a new test goes.
 
 ## Documentation
 
-- [`docs/`](./docs/index.md) — tutorials, how-to guides, reference and explanation pages.
+- [`docs/`](./docs/README.md) — tutorials, how-to guides, reference and explanation pages.
   `pnpm check-docs` compiles and lints the TypeScript samples.
 - [`test/upstream/CONFORMANCE.md`](./test/upstream/CONFORMANCE.md) — the conformance ledger.
 - [`docs/decisions.md`](./docs/decisions.md) — the decisions D1–D20 and SD-1–SD-53.

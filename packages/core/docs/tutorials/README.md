@@ -15,4 +15,4 @@ Learning-oriented lessons. Start with the first one: each builds on the one befo
 6. [Test your machine](./07-testing.md) — You write Vitest tests for the turnstile and the station of the two previous tutorials.
 7. [Add an agent that must settle](./08-agent-that-must-settle.md) — You give the station an inspector, agent logic that must move its state, and you prove the machine.
 
-When you have finished, the [how-to guides](../how-to/index.md) cover real tasks, and the [explanation](../explanation/index.md) pages cover the design.
+When you have finished, the [how-to guides](../how-to/README.md) cover real tasks, and the [explanation](../explanation/README.md) pages cover the design.

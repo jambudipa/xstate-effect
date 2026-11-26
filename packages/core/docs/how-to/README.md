@@ -5,7 +5,7 @@ doc-type: index
 
 # How-to guides
 
-Task-oriented recipes for a goal you already have. Each assumes you know the basics from the [tutorials](../tutorials/index.md).
+Task-oriented recipes for a goal you already have. Each assumes you know the basics from the [tutorials](../tutorials/README.md).
 
 ## Types and services
 
