@@ -790,17 +790,17 @@ export const makeStopRequest = (
     const supervisor = yield* Effect.scope
     const internals = internalsOf(actor)
     if (Option.isNone(internals)) {
-      return yield* Effect.fail(new Errors.StopRequestSupervisorError({
+      return yield* new Errors.StopRequestSupervisorError({
         message: "The actor's scope is not available in this package copy",
-      }))
+      })
     }
     const enclosing = internals.value.lifetime.parent ?? internals.value.lifetime
     let ancestor: Scope.Scope | undefined = supervisor
     while (ancestor !== undefined) {
       if (ancestor === enclosing) {
-        return yield* Effect.fail(new Errors.StopRequestSupervisorError({
+        return yield* new Errors.StopRequestSupervisorError({
           message: "The actor cannot supervise its own stop-request worker",
-        }))
+        })
       }
       ancestor = ancestor.parent
     }

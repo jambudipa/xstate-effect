@@ -3009,7 +3009,7 @@ const runMacrostep =<TContext, TEvent extends EventObject>(
     while (nextSnapshot.status === "active") {
       iterationCount++
       if (iterationCount > maxIterations) {
-        return yield* Effect.fail(new TransitionError({ message: infiniteLoopMessage(maxIterations), event, snapshot }))
+        return yield* new TransitionError({ message: infiniteLoopMessage(maxIterations), event, snapshot })
       }
 
       let enabledTransitions: ReadonlyArray<MicrostepTransition<TContext, TEvent>> = yield* shouldSelectEventlessTransitions

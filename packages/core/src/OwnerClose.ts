@@ -86,9 +86,9 @@ export const makeOwnerCloseRequest = (
       parallel = parallel || ancestor.strategy === "parallel"
       if (ancestor === owner) {
         if (parallel) {
-          return yield* Effect.fail(new Errors.OwnerCloseSupervisorError({
+          return yield* new Errors.OwnerCloseSupervisorError({
             message: "A parallel owner close cannot supervise its own close worker",
-          }))
+          })
         }
         break
       }
@@ -97,14 +97,14 @@ export const makeOwnerCloseRequest = (
 
     for (const witness of witnesses) {
       if (witnesses.filter((entry) => entry.actor === witness.actor).length > 1) {
-        return yield* Effect.fail(new Errors.OwnerCloseSupervisorError({
+        return yield* new Errors.OwnerCloseSupervisorError({
           message: "An actor has more than one owner-close scope witness",
-        }))
+        })
       }
       if (Option.exists(actorLifetime(witness.actor), (known) => known !== witness.scope)) {
-        return yield* Effect.fail(new Errors.OwnerCloseSupervisorError({
+        return yield* new Errors.OwnerCloseSupervisorError({
           message: "An owner-close scope witness conflicts with the actor's lifetime",
-        }))
+        })
       }
     }
 
@@ -114,10 +114,10 @@ export const makeOwnerCloseRequest = (
       !witnesses.some((witness) => witness.actor === actor)
     )
     if (unknownActors.length > 0) {
-      return yield* Effect.fail(new Errors.OwnerCloseSupervisorError({
+      return yield* new Errors.OwnerCloseSupervisorError({
         message: "An inherited closing actor needs an owner-close scope witness",
         unknownActors,
-      }))
+      })
     }
     const ownsSupervisor = (actor: ActorRefBase): boolean => {
       const known = actorLifetime(actor)

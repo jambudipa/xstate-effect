@@ -229,7 +229,7 @@ export const evaluateGuard = <TContext, TEvent extends EventObject>(
   Effect.gen(function* () {
     const depth = yield* GuardDepth
     if (depth >= maxGuardDepth) {
-      return yield* Effect.fail(new GuardError({ message: stackOverflowMessage, guard: guardTypeOf(guard) }))
+      return yield* new GuardError({ message: stackOverflowMessage, guard: guardTypeOf(guard) })
     }
     return yield* Effect.provideService(evaluateNested(guard, context, event, scope), GuardDepth, depth + 1)
   })
