@@ -142,7 +142,10 @@ const setSystemId = (
     })
   )
 
-/** The registry without `actor`: neither its session id nor its systemId (upstream `_unregister`). */
+/**
+ * The registry without `actor`: neither its session id nor its systemId (upstream
+ * `_unregister`). The systemId entry is removed only while it still names `actor`.
+ */
 const removeActor = (registry: Registry, actor: ActorRefBase): Registry => ({
   sessions: HashMap.remove(registry.sessions, actor.sessionId),
   keyed: Option.match(HashMap.get(registry.systemIds, actor.sessionId), {
@@ -738,7 +741,11 @@ export const Live: Layer.Layer<ActorSystem | Scheduler> = Layer.merge(
  * @category Models
  */
 export interface ActorSystemOptions {
-  /** Enables optional measurements for the system and the actors that join it. */
+  /**
+   * Records Effect metrics (`xstate.actor.*` lifecycle, macrostep and mailbox samples,
+   * `xstate.system.pending_timers`) and a debug log for each failed actor cleanup, for the
+   * system and every actor that joins it. Off by default.
+   */
   readonly diagnostics?: boolean
   /** The clock every delayed event of the system starts on; the Effect clock without one. */
   readonly clock?: Clock

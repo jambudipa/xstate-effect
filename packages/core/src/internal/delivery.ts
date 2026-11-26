@@ -105,7 +105,7 @@ export const hasSettle = (system: object): system is { readonly [SettleKey]: Set
 /**
  * The private actor registration guard, shared across matching runtime copies.
  *
- * @since 0.4.0
+ * @since 0.5.0
  * @category Internal
  */
 export const RegistrationAllowedKey: unique symbol = Symbol.for("@jambudipa/xstate-effect/RegistrationAllowed")
@@ -116,7 +116,7 @@ const isRegistrationGuard = (value: unknown): value is () => boolean => typeof v
 /**
  * Allows ordinary references and rejects a runtime actor whose registration was revoked.
  *
- * @since 0.4.0
+ * @since 0.5.0
  * @category Internal
  */
 export const canRegister = (target: unknown): boolean =>

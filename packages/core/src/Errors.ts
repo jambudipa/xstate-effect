@@ -174,9 +174,13 @@ export class StartError extends Data.TaggedError("StartError")<{
 }> {}
 
 /**
- * The owner close worker cannot use a supervisor inside a parallel owner close.
+ * `makeOwnerCloseRequest` refuses to create its close worker. The current scope sits inside
+ * the owner behind a parallel scope, a scope witness is duplicated or conflicts with the
+ * actor's own lifetime, or an inherited closing actor has no witness (`unknownActors`).
  *
- * @since 0.4.2
+ * This helper error is not part of the existing `XStateError` union.
+ *
+ * @since 0.5.0
  * @category Errors
  */
 export class OwnerCloseSupervisorError extends Data.TaggedError("OwnerCloseSupervisorError")<{
@@ -186,11 +190,12 @@ export class OwnerCloseSupervisorError extends Data.TaggedError("OwnerCloseSuper
 }> {}
 
 /**
- * A stop-request worker cannot be supervised safely by the supplied scope.
+ * `makeStopRequest` refuses to create its stop worker. The actor comes from another package
+ * copy, or the current scope sits inside the actor's enclosing scope.
  *
  * This helper error is not part of the existing `XStateError` union.
  *
- * @since 0.4.2
+ * @since 0.5.0
  * @category Errors
  */
 export class StopRequestSupervisorError extends Data.TaggedError("StopRequestSupervisorError")<{

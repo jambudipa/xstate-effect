@@ -3305,7 +3305,10 @@ export interface ActorOptions<TLogic extends AnyLogicSlot> {
    * the actor's scope is open. An actor with a parent ignores it, as upstream.
    */
   readonly inspect?: (event: InspectionEvent) => Effect.Effect<void>
-  /** Enables Effect diagnostics for a new root system. A child inherits its parent's setting. */
+  /**
+   * Turns on the system's Effect metrics and cleanup summaries (`ActorSystemOptions.diagnostics`)
+   * for a new root system. A child ignores it and inherits its parent's setting.
+   */
   readonly diagnostics?: boolean
   /**
    * The function that `log` actions call (upstream `logger`): `(label, value)` for a log with

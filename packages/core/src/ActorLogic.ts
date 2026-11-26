@@ -260,19 +260,24 @@ export interface ActorSystemService {
   /** Books the next session id of this system: `x:0`, `x:1`, … (upstream `_bookId`, SD-9) */
   readonly generateId: Effect.Effect<string>
 
-  /** Registers an actor under its session id (upstream `_register`); gives the session id back */
+  /**
+   * Registers an actor under its session id (upstream `_register`); gives the session id back.
+   * An actor whose registration was revoked (it stopped or gave up its IDs) is not recorded.
+   */
   readonly register: (sessionId: string, actor: ActorRefBase) => Effect.Effect<string>
 
   /**
    * Unregisters an actor (upstream `_unregister`): drops its session id and, when it has
-   * one, its systemId, which is then free for another actor.
+   * one, its systemId, which is then free for another actor. A systemId that another actor
+   * holds now stays with that actor.
    */
   readonly unregister: (actor: ActorRefBase) => Effect.Effect<void>
 
   /**
    * Registers `actor` under `systemId` (upstream `_set`). Registering the same actor again
    * changes nothing; another actor under a systemId in use fails with the upstream message
-   * `Actor with system ID '<systemId>' already exists.`.
+   * `Actor with system ID '<systemId>' already exists.`. An actor whose registration was
+   * revoked changes nothing and does not fail.
    */
   readonly _set: (systemId: string, actor: ActorRefBase) => Effect.Effect<void, ActorError>
 

@@ -683,7 +683,7 @@ export declare namespace Actor {
   /**
    * A supervised actor stop request.
    *
-   * @since 0.4.2
+   * @since 0.5.0
    * @category Actors
    */
   export type StopRequest = ActorModule.StopRequest

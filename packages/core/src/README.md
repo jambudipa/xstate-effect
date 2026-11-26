@@ -34,9 +34,10 @@ needs neither the engine nor the runtime goes in `internal/`.
   `ActorSystem.ts` (registry, scheduler, clock, inspection) and `ActorRef.ts` (the reference
   interfaces). The runtime does not import the engine: a machine is one `ActorLogic` among
   the others in `actors/`.
-- **Owner close requests**: `OwnerClose.ts` creates a scope-owned worker that accepts a close
-  request without making startup wait for its own cleanup. Its result describes that worker's
-  close attempt; a competing close has a separate result.
+- **Owner close requests**: `OwnerClose.ts` (`makeOwnerCloseRequest`) creates a scope-owned
+  worker that closes an owner scope on request; the requester waits for acceptance, not for the
+  owner's cleanup. `makeStopRequest` in `Actor.ts` does the same for a root actor's `stop`.
+  Each result describes only that worker's attempt; a competing close has a separate result.
 - **Contract between them**: `ActorLogic.ts` holds the `ActorLogic` interface and the service
   interfaces (`ActorScopeService`, `ActorSystemService`, `SchedulerService`). It declares them
   ahead of their implementations so that the imports stay acyclic.

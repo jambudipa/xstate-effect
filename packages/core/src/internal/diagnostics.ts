@@ -1,5 +1,8 @@
 /**
- * @since 0.4.2
+ * The opt-in Effect metrics and cleanup summaries of an actor system (`diagnostics: true`).
+ * A telemetry failure never reaches actor delivery or cleanup.
+ *
+ * @since 0.5.0
  * @module internal/diagnostics
  */
 import { Clock, Context, Duration, Effect, Exit, Metric, Option, Predicate, References } from "effect"
@@ -80,10 +83,13 @@ export const cleanup = (
     }), summaryContext))
   )
 
-/** Reads the monotonic clock synchronously and keeps clock defects in the measurement. */
+/** Reads the monotonic clock as an Exit, so a failing clock skips the sample, not the work. */
 const timestamp = Effect.exit(Effect.map(Clock.Clock, (clock) => clock.monotonicTimeNanosUnsafe()))
 
-/** Measures one completed macrostep and preserves the operation's result and cause. */
+/**
+ * Measures one macrostep and preserves the operation's result and cause. `depth` is sampled
+ * by the caller when the event leaves the queue; a failed macrostep records neither sample.
+ */
 export const macrostep = Effect.fnUntraced(function* <A, E, R>(
   metrics: Context.Context<never>,
   depth: number,

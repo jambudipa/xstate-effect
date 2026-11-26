@@ -1,7 +1,7 @@
 /**
  * An owned, acknowledged request to close an actor's owner scope.
  *
- * @since 0.4.2
+ * @since 0.5.0
  * @module OwnerClose
  */
 import { Deferred, Effect, Exit, Fiber, Option, Scheduler, Scope } from "effect"
@@ -10,7 +10,7 @@ import * as Errors from "./Errors.js"
 import { ActorLifetimeKey, CapturedClosingActors, ClosingActors, OwnerCloseSupervisor } from "./internal/actorOwnership.js"
 import { ProcessingActors } from "./internal/processingActors.js"
 
-/** Gets the lifetime supplied by an updated actor copy. */
+/** The lifetime an actor of a current package copy publishes; none for an older copy. */
 const actorLifetime = (actor: ActorRefBase): Option.Option<Scope.Scope> => {
   const descriptor = Object.getOwnPropertyDescriptor(actor, ActorLifetimeKey)
   return descriptor !== undefined && "value" in descriptor
@@ -21,7 +21,7 @@ const actorLifetime = (actor: ActorRefBase): Option.Option<Scope.Scope> => {
 /**
  * The result of this request worker's own close attempt.
  *
- * @since 0.4.2
+ * @since 0.5.0
  * @category Actors
  */
 export interface OwnerCloseCompletion {
@@ -34,7 +34,7 @@ export interface OwnerCloseCompletion {
 /**
  * A request and the result of the worker that handles it.
  *
- * @since 0.4.2
+ * @since 0.5.0
  * @category Actors
  */
 export interface OwnerCloseRequest {
@@ -47,7 +47,7 @@ export interface OwnerCloseRequest {
 /**
  * Pairs an actor from an older package copy with its captured lifetime scope.
  *
- * @since 0.4.2
+ * @since 0.5.0
  * @category Actors
  */
 export interface OwnerCloseScopeWitness {
@@ -58,7 +58,8 @@ export interface OwnerCloseScopeWitness {
 }
 
 /**
- * Creates a close worker owned by the current scope.
+ * Creates a close worker owned by the current scope. Creation closes nothing: the worker
+ * closes `owner` with `closeExit` only when `request` runs.
  *
  * The request acknowledges the worker without waiting for owner cleanup. The
  * completion describes only this worker's attempt. If another close claimed
@@ -66,8 +67,10 @@ export interface OwnerCloseScopeWitness {
  * A supervisor inside the owner cannot use parallel closure along that path.
  * Scope witnesses identify closing actors from older copies. Supply each actor's
  * actual lifetime; a wrong scope can cause an early result or a wait cycle.
+ * Creation fails with `OwnerCloseSupervisorError` for a parallel path to the owner, a
+ * duplicate or conflicting witness, or an inherited closing actor without a witness.
  *
- * @since 0.4.2
+ * @since 0.5.0
  * @category Actors
  */
 export const makeOwnerCloseRequest = (

@@ -2,7 +2,7 @@
  * The actor lifetime and closure context shared by independent package copies.
  * These markers have no upstream counterpart.
  *
- * @since 0.4.2
+ * @since 0.5.0
  * @module actorOwnership
  */
 import { Context, Option } from "effect"

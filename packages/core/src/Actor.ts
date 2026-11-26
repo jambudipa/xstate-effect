@@ -742,7 +742,7 @@ interface ActorInternals {
   readonly stopping: Deferred.Deferred<void>
   /** Prevents delayed registry writes after the actor gives up its IDs. */
   readonly revokeRegistration: Effect.Effect<void>
-  /** Stops the actor at once (the actor's `stop`). */
+  /** Stops the actor and waits for its termination, as a root actor's `stop` does, child or not. */
   readonly stop: Effect.Effect<void>
   /**
    * Stops a running actor after the events already in its mailbox (upstream `_stop`, whose
@@ -755,11 +755,14 @@ interface ActorInternals {
 /**
  * A scoped request to stop an actor and the exit of its worker.
  *
- * @since 0.4.2
+ * @since 0.5.0
  * @category Actors
  */
 export interface StopRequest {
-  /** Reports whether the supervisor accepted the request. */
+  /**
+   * Releases the worker and gives `accepted` once it takes the request, or `unavailable` when
+   * the worker ended first. It does not wait for the stop.
+   */
   readonly request: Effect.Effect<"accepted" | "unavailable">
   /** Observes the worker's own final exit, including defects and interruption. */
   readonly completion: Effect.Effect<Exit.Exit<void>>
@@ -777,7 +780,7 @@ export interface StopRequest {
  * The constructor rejects a supervisor inside the actor's enclosing scope and actors
  * from another package copy. The application must avoid other scope dependencies.
  *
- * @since 0.4.2
+ * @since 0.5.0
  * @category Actors
  */
 export const makeStopRequest = (
@@ -928,7 +931,9 @@ const internalsOf = (ref: unknown): Option.Option<ActorInternals> =>
 
 /**
  * Unregisters `ref` and every actor below it from the system, the children first (upstream
- * `unregisterRecursively` in `stopChild`), so their systemIds are free at once.
+ * `unregisterRecursively` in `stopChild`), so their systemIds are free at once. With
+ * `revokeRegistration`, each actor of this package copy first refuses later registry writes,
+ * so a delayed `register` or `_set` cannot bring it back.
  */
 const unregisterRecursively = (
   system: ActorSystemService,
@@ -1672,8 +1677,8 @@ const build = <
 
     /**
      * Queues the entry that `makeEntry` builds around a new waiter and waits until the
-     * processing releases it, or until the actor finishes. Gives `false` at once when the
-     * mailbox refuses the entry.
+     * processing releases it, or until the actor finishes. Gives `false` when the mailbox
+     * refuses the entry, after the termination that refused it has ended.
      */
     const queueAndWait = (
       makeEntry: (processed: Waiter) => Envelope<TEvent>
@@ -1753,9 +1758,9 @@ const build = <
      * (upstream `_process` of `xstate.stop`, then `update`): the snapshot the logic gives is
      * held (machine, promise, callback and observable logic give status `stopped`, a machine
      * without its children; transition logic gives what its reducer returns for the event,
-     * still `active`), its deferred effects run (the stops of a machine's children), then the
-     * `changes` streams receive it and an active or done snapshot reaches the `subscribe`
-     * observers, and the inspection functions see `@xstate.snapshot` with the stop event. What
+     * still `active`), its deferred effects run (the stops of a machine's children), and the
+     * inspection functions see `@xstate.snapshot` with the stop event. The `changes` streams
+     * and an active snapshot's `subscribe` observers receive it only after cleanup. What
      * the logic throws, fails or dies with is the actor's error, with the snapshot it had
      * (SD-4), and no `@xstate.snapshot`; an error or done snapshot ends the actor as a
      * macrostep's does.
@@ -1859,9 +1864,13 @@ const build = <
      * Ends a stopped, done or errored actor, once (upstream `_stopProcedure`): an actor that
      * was running and is still active hands the stop event to its logic (`processStop`), or,
      * released by the close of the scope that owns it, gets status `stopped` without it; its
-     * scheduled events are cancelled, it leaves the system, its scope closes (its finalizers
-     * run once, its children stop: SD-27), its `changes` streams end (upstream `_complete`)
-     * and every send that waits for a macrostep returns. A done or errored snapshot stays as
+     * scheduled events are cancelled, it leaves the system, and its scope closes (its
+     * finalizers run once, its children stop: SD-27). After the close, the terminal delivery
+     * runs (final observer call, parent done or error event), the `changes` and `emissions`
+     * streams end (upstream `_complete`) and every send that waits for a macrostep returns.
+     * With `"resource-first"` and a startup still running, the stop transition runs in its own
+     * fiber after the close claim. A failed stop transition or lifetime close makes `finish`
+     * end with that cause, both combined when both fail. A done or errored snapshot stays as
      * it is, and so does the snapshot of an actor that never started (upstream).
      */
     const finish = (wasRunning: boolean): Effect.Effect<void> =>
@@ -2116,7 +2125,8 @@ const build = <
      * `snapshot`, and the ones after it never run; otherwise the `changes` streams receive
      * ordinary updates after the deferred effects. The initial snapshot is already available
      * to streams. Done, error and stop updates publish their final observations after cleanup.
-     * Inspection still sees `@xstate.snapshot` at the macrostep boundary.
+     * Inspection still sees `@xstate.snapshot` at the macrostep boundary. Gives whether the
+     * actor goes on: false once it is done or errored.
      */
     const update = (snapshot: TSnapshot, event: EventObject, streamsHoldIt = false): Effect.Effect<boolean> =>
       Effect.gen(function* () {
@@ -2175,9 +2185,13 @@ const build = <
     /**
      * Stops the actor (D12, upstream `_stop`). The queued events are dropped and later sends
      * warn. A running actor's processing fiber ends after the macrostep in progress commits;
-     * then the actor finishes. Called from inside the actor's own processing or callbacks,
-     * stop returns at once and the processing fiber finishes the stop after its macrostep.
+     * then the actor finishes. An external caller waits until termination has ended, and a
+     * concurrent external stop waits for the same termination. Called from inside the actor's
+     * own processing or callbacks, from a fiber that closes its lifetime, or where waiting
+     * would form a startup cycle, stop returns at once and the stop completes later.
      * A not-started actor keeps its snapshot and never runs its initial actions.
+     * `fromFinalizer` marks the call from the lifetime's own stop finalizer, which never
+     * waits for termination; `claimed` is the status a caller already swapped for `Stopped`.
      */
     const stopActor = (fromFinalizer: boolean, claimed?: ProcessingStatus): Effect.Effect<void> => Effect.gen(function* () {
       const adapterFiber = Ref.getUnsafe(terminalAdapterFiberId)
