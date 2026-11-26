@@ -1,0 +1,6 @@
+{
+  "diataxis": { "commit": "51da9c6fe59c38652656439c62e3b34a75d48961", "root": "packages/core/docs" },
+  "inline": { "commit": "51da9c6fe59c38652656439c62e3b34a75d48961" },
+  "agent": { "commit": null },
+  "llm": { "commit": "51da9c6fe59c38652656439c62e3b34a75d48961" }
+}
