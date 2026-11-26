@@ -332,6 +332,11 @@ pull request to split.
 worktrees, for a solo branch with nothing to merge against. It is the better choice if
 the user wants `main` updated after each phase.
 
+Amendment (2026-11-26, owner): the justification held while the port was built. The repo now
+has a GitHub remote, `jambudipa/xstate-effect`, and publishes to npm, so it no longer has "no
+remote". CI runs on every push and pull request to `main`. The choice stays as the record of how
+the port was built; it does not bind later work.
+
 **Verified by** — none — a process choice; AC 26 checks the branch is fully committed.
 
 ## Spec decisions (SD-1–SD-28)
