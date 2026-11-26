@@ -20,8 +20,8 @@ XState v4 must first move to v5 with XState's own migration guide.
 
 ## Before you start
 
-- Your project is an ES module project on Node.js 20 or later. The package ships no CommonJS
-  build.
+- Your project is an ES module project on Node.js 22.19 or later, which Effect 4.1.4 needs. The
+  package ships no CommonJS build.
 - Install the package and its peer dependency:
 
   ```bash

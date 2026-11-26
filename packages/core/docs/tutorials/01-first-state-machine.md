@@ -31,7 +31,8 @@ after PUSH: locked (active)
 
 ## Before you start
 
-- Node.js 20 or later, with npm. `node --version` prints the version you have.
+- Node.js 22.19 or later, with npm. `node --version` prints the version you have. The package
+  itself declares Node.js 20, but Effect 4.1.4 needs Node.js 22.19.
 - A terminal and a text editor.
 - Some TypeScript. You do not need to know Effect: this tutorial explains the few parts of it
   that it uses.
