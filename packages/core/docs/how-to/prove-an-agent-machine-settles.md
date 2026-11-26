@@ -19,7 +19,7 @@ TypeScript 6.0.3 or later.
 
 Build the machine with `setup` or `setupWithSchema`, and write the config inline in the
 `createMachine` call. Give each agent invocation an `onDone` that leaves the state, and accept
-each tool in the state's `on`.
+each tool in the state's `on`. Put the machine in `src/review.ts` and export it.
 
 ```ts
 import { fromAgent, setupWithSchema } from "@jambudipa/xstate-effect"
@@ -57,16 +57,18 @@ The [error table](../reference/settlement.md#the-type-proof) names each compile 
 ## Run the structural proof and the explorer
 
 Name every input that the machine can get. Map each context field that the machine reads to a
-finite class.
+finite class. Add the environment to `src/review.ts` and export it: the certificate config
+imports both the machine and the environment from that module.
 
 ```ts
 import type { AnyStateMachine } from "@jambudipa/xstate-effect"
 import { explore, proveSettlement, type ExploreEnvironment } from "@jambudipa/xstate-effect/graph"
 import { Effect } from "effect"
 
+// The machine that src/review.ts exports
 declare const review: AnyStateMachine
 
-const environment: ExploreEnvironment = {
+export const environment: ExploreEnvironment = {
   catalogue: ["settle", "approve"],
   inputs: {
     settle: () => [{ type: "xstate.done.actor.reviewer", output: { reason: "silent", attempts: 3 } }],
@@ -87,7 +89,7 @@ export const proof = Effect.gen(function* () {
 
 ## Generate and check a certificate
 
-1. Write a config module. It must import the machine and its environment.
+1. Write a config module. It imports the machine and the environment that `src/review.ts` exports.
 
    ```js
    import { environment, review } from "./review.js"
