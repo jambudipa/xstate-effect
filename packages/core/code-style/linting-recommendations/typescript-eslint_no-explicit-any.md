@@ -33,7 +33,7 @@ This is an Effect-first repo where correct type inference is paramount. `any` de
 4. **Use Effect Schema for runtime validation** - For external data
    ```ts
    const MySchema = Schema.Struct({ name: Schema.String })
-   const parsed = Schema.decodeUnknown(MySchema)(externalData)
+   const parsed = Schema.decodeUnknownEffect(MySchema)(externalData)
    ```
 
 5. **Use branded types or newtypes** - For domain-specific constraints
@@ -41,7 +41,7 @@ This is an Effect-first repo where correct type inference is paramount. `any` de
 ## Common scenarios
 
 - **Catch blocks**: Use `unknown` - errors can be anything
-- **JSON parsing**: Use `Schema.decodeUnknown` with a schema
+- **JSON parsing**: Use `Schema.decodeUnknownEffect(Schema.fromJsonString(MySchema))`
 - **Third-party APIs**: Define interfaces matching the API response
 - **Event handlers**: Type the event properly (`MouseEvent`, `KeyboardEvent`, etc.)
 - **Dynamic object access**: Use `Record<string, T>` or index signatures
