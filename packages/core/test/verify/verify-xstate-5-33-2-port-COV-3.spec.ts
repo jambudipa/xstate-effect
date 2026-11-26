@@ -12,7 +12,7 @@
  * special built-in actions (upstream `ExecutableActionsFrom`).
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Logger, Option } from "effect"
+import { Cause, Effect, Exit, identity, Logger, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { GuardError, TransitionError } from "../../src/Errors.js"
 import { ACTOR_REF_TYPE } from "../../src/persistence.js"
@@ -142,7 +142,7 @@ describe("COV-3 test helpers (src/testing)", () => {
       assert.strictEqual(self.sessionId, "inert-session")
       yield* self.sendUntyped({ type: "PING" })
       assert.strictEqual(yield* self.getSnapshotUntyped, snapshot)
-      assert.strictEqual(self.pipe(), self)
+      assert.strictEqual(self.pipe(identity), self)
       assert.deepStrictEqual(self.toJSON(), { xstate$$type: ACTOR_REF_TYPE, id: "inert" })
       assert.isTrue(Option.isNone(self._parent))
 

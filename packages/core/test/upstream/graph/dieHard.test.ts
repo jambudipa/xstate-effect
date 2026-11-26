@@ -175,9 +175,7 @@ describe('die hard example', () => {
     paths.forEach((path) => {
       describe(`path ${getDescription(path.state)}`, () => {
         // upstream: src/graph/test/dieHard.test.ts > die hard example > testing a model (shortestPathsTo) > path ${getDescription(path.state)} > path ${getDescription(path.state)}
-        it.effect(`path ${getDescription(path.state)}`, () => Effect.gen(function* () {
-          yield* dieHardModel.model.testPath(path, dieHardModel.options);
-        }));
+        it.effect(`path ${getDescription(path.state)}`, () => dieHardModel.model.testPath(path, dieHardModel.options));
       });
     });
   });
@@ -200,9 +198,7 @@ describe('die hard example', () => {
         path.state.value
       )} (${JSON.stringify(path.state.context)})`, () => {
         // upstream: src/graph/test/dieHard.test.ts > die hard example > testing a model (simplePathsTo) > reaches state ${JSON.stringify(path.state.value)} (${JSON.stringify(path.state.context)}) > path ${getDescription(path.state)}
-        it.effect(`path ${getDescription(path.state)}`, () => Effect.gen(function* () {
-          yield* dieHardModel.model.testPath(path, dieHardModel.options);
-        }));
+        it.effect(`path ${getDescription(path.state)}`, () => dieHardModel.model.testPath(path, dieHardModel.options));
       });
     });
   });
@@ -228,9 +224,7 @@ describe('die hard example', () => {
       path.state.value
     )} (${JSON.stringify(path.state.context)})`, () => {
       // upstream: src/graph/test/dieHard.test.ts > die hard example > testing a model (getPathFromEvents) > reaches state ${JSON.stringify(path.state.value)} (${JSON.stringify(path.state.context)}) > path ${getDescription(path.state)}
-      it.effect(`path ${getDescription(path.state)}`, () => Effect.gen(function* () {
-        yield* dieHardModel.model.testPath(path, dieHardModel.options);
-      }));
+      it.effect(`path ${getDescription(path.state)}`, () => dieHardModel.model.testPath(path, dieHardModel.options));
     });
 
     // upstream: src/graph/test/dieHard.test.ts > die hard example > testing a model (getPathFromEvents) > should return no paths if the target does not match the last entered state
@@ -267,9 +261,7 @@ describe('die hard example', () => {
       )} (${JSON.stringify(path.state.context)})`, () => {
         describe(`path ${getDescription(path.state)}`, () => {
           // upstream: src/graph/test/dieHard.test.ts > die hard example > .testPath(path) > reaches state ${JSON.stringify(path.state.value)} (${JSON.stringify(path.state.context)}) > path ${getDescription(path.state)} > reaches the target state
-          it.effect(`reaches the target state`, () => Effect.gen(function* () {
-            yield* dieHardModel.model.testPath(path, dieHardModel.options);
-          }));
+          it.effect(`reaches the target state`, () => dieHardModel.model.testPath(path, dieHardModel.options));
         });
       });
     });

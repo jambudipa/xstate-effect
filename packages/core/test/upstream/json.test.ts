@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import { createMachine, assign } from "../../src/index.js";
 import machineSchema from "./fixtures/machine.schema.json" with { type: "json" };
 
@@ -8,6 +8,9 @@ import { Ajv } from 'ajv';
 
 const ajv = new Ajv();
 const validate = ajv.compile(machineSchema);
+
+/** A validator throw, re-raised with its message pretty-printed, as upstream rethrows it. */
+class SchemaValidationError extends Data.TaggedError("SchemaValidationError")<{ readonly message: string }> {}
 
 describe('json', () => {
   // upstream: test/json.test.ts > json > should serialize the machine
@@ -98,11 +101,10 @@ describe('json', () => {
 
     const json = JSON.parse(JSON.stringify(machine.definition));
 
-    try {
-      validate(json);
-    } catch (err: any) {
-      throw new Error(JSON.stringify(JSON.parse(err.message), null, 2));
-    }
+    yield* Effect.try({
+      try: () => validate(json),
+      catch: (err: any) => new SchemaValidationError({ message: JSON.stringify(JSON.parse(err.message), null, 2) })
+    });
 
     expect(validate.errors).toBeNull();
   }));

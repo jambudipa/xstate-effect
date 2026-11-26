@@ -5442,7 +5442,7 @@ describe("COV-1 actor-owned startup", () => {
           }))
           yield* Deferred.succeed(startupEntered, undefined)
           yield* Deferred.await(startupRelease)
-          return yield* Effect.fail(error)
+          return yield* error
         }),
       })
       const parent = yield* Scope.provide(createActor(createMachine({
@@ -7842,7 +7842,7 @@ describe("COV-1 actor-owned startup", () => {
           }))
           yield* Deferred.succeed(startupEntered, undefined)
           yield* Deferred.await(startupRelease)
-          return yield* Effect.fail(error)
+          return yield* error
         }),
       })
       const actor = yield* Scope.provide(createActor(logic), owner)
