@@ -2,7 +2,7 @@
  * @since 0.1.0
  * @module testing
  *
- * Testing utilities for effect-xstate.
+ * Testing utilities for xstate-effect.
  */
 
 // SimulatedClock

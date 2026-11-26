@@ -1,5 +1,5 @@
 {
-  "name": "effect-xstate",
+  "name": "xstate-effect",
   "private": true,
   "scripts": {
     "test": "cd packages/core && pnpm test",
