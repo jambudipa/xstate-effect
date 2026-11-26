@@ -1,5 +1,11 @@
 # @jambudipa/xstate-effect
 
+## 0.5.1
+
+### Patch Changes
+
+- Internal Effect v4 idiom changes with no public API change: actors raise yieldable errors with `yield*`, `stopActor` uses `Effect.fnUntraced`, and `ActorScope` is supplied with `Effect.provideService` instead of a per-run layer. JSDoc for the 0.5.0 actor lifecycle changes is corrected.
+
 ## 0.5.0
 
 ### Minor Changes
