@@ -1,0 +1,45 @@
+# xstate-effect
+
+> An Effect-native port of XState 5.33.2, published as `@jambudipa/xstate-effect`. For developers who build state machines, statecharts and actors on Effect 4, and for contributors to the port.
+
+The package lives in `packages/core`; its documentation is in four Diátaxis sections under `packages/core/docs`. Effect 4.1.4 needs Node.js 22.19 or later. Start with the first tutorial to learn, the how-to index for a task, and the entry points reference to find where a name is exported. `packages/core/llms.txt` is the shorter summary that ships with the npm package.
+
+## Start here
+
+- [Package README](packages/core/README.md): install, quick start, entry points and the documentation upkeep rules.
+- [Documentation landing page](packages/core/docs/README.md): the four sections, chosen by reader need.
+- [Build your first state machine](packages/core/docs/tutorials/01-first-state-machine.md): the first tutorial, from an empty folder to a running turnstile.
+- [Tutorials](packages/core/docs/tutorials/README.md): seven lessons, from context and guards to child actors, tests and an agent that must settle.
+
+## Get a task done
+
+- [How-to guides](packages/core/docs/how-to/README.md): every task guide, from typing a machine to persisting an actor.
+- [Port XState code](packages/core/docs/how-to/migrate-from-xstate.md): what changes when you move XState v5 code to this package.
+- [Give a machine Effect services](packages/core/docs/how-to/provide-services-to-a-machine.md): provide the services that actions and actors need.
+- [Persist and restore an actor](packages/core/docs/how-to/persist-and-restore-an-actor.md): save a snapshot through a Schema codec and restore it.
+- [Test delayed transitions](packages/core/docs/how-to/test-delayed-transitions.md): drive timers with the simulated clock.
+- [Prove that an agent machine settles](packages/core/docs/how-to/prove-an-agent-machine-settles.md): the compile-time proof, `proveSettlement`, `explore` and certificates in CI.
+
+## Look something up
+
+- [Reference](packages/core/docs/reference/README.md): every reference page, grouped by machines, actions, guards, actor logic, snapshots, testing and types.
+- [Entry points](packages/core/docs/reference/entry-points.md): the six entry points, the package manifest, and every exported name.
+- [setup and setupWithSchema](packages/core/docs/reference/setup.md): the setup options and the limits of the compile-time settlement proof.
+- [createActor and the actor](packages/core/docs/reference/create-actor.md): the actor options and every member of a running actor.
+- [Action reference](packages/core/docs/reference/actions/README.md): the built-in actions.
+- [Actor logic reference](packages/core/docs/reference/actors/README.md): the logic creators, including `fromEffect`, `fromStream` and `fromAgent`.
+- [Errors](packages/core/docs/reference/errors.md): every error class and what raises it.
+
+## Understand the design
+
+- [Explanation](packages/core/docs/explanation/README.md): actors and scopes, event processing, failures and agent settlement.
+- [How this package differs from XState](packages/core/docs/explanation/differences-from-xstate.md): every intended difference from upstream behaviour.
+- [How failures surface](packages/core/docs/explanation/failure-model.md): typed failures, defects and where each one appears.
+
+## Optional
+
+- [Effect v4 feature alignment](packages/core/docs/reference/effect-v4-feature-alignment.md): maintainer reference on Effect APIs, actor lifecycle gaps and the planned order of fixes.
+- [Design decisions](packages/core/docs/decisions.md): the D and SD decisions that the conformance ledger cites.
+- [Graph folder and its known limits](packages/core/src/graph/README.md): the explorer's cost and the machine types the proofs accept.
+- [Testing guide](docs/testing.md): how to run the suite and which COV spec covers each source folder.
+- [Changelog](packages/core/CHANGELOG.md): release notes.
